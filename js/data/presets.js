@@ -3,20 +3,23 @@
 
 export const DEFAULT_CATEGORIES = [
   // ---- CHI ----
-  { id: 'an-uong', name: 'Ăn uống', icon: '🍜', kind: 'chi', keywords: ['ăn', 'cơm', 'phở', 'bún', 'cà phê', 'cafe', 'trà sữa', 'nhà hàng', 'quán', 'ăn sáng', 'ăn trưa', 'ăn tối', 'đồ ăn', 'grabfood', 'shopeefood', 'bánh', 'nước uống', 'lẩu', 'nướng', 'bia', 'nhậu', 'cơm trưa', 'bún chả', 'trà', 'sinh tố', 'ăn vặt'] },
+  { id: 'an-uong', name: 'Ăn uống', icon: '🍜', kind: 'chi', keywords: ['ăn', 'cơm', 'phở', 'bún', 'cà phê', 'cafe', 'cf', 'highland', 'highlands', 'phúc long', 'katinat', 'cộng cà phê', 'mì cay', 'pizza', 'gà rán', 'kfc', 'lotteria', 'trà sữa', 'nhà hàng', 'quán', 'ăn sáng', 'ăn trưa', 'ăn tối', 'đồ ăn', 'grabfood', 'shopeefood', 'bánh', 'nước uống', 'lẩu', 'nướng', 'bia', 'nhậu', 'cơm trưa', 'bún chả', 'trà', 'sinh tố', 'ăn vặt'] },
   { id: 'di-cho', name: 'Đi chợ, siêu thị', icon: '🛒', kind: 'chi', keywords: ['đi chợ', 'chợ', 'siêu thị', 'thịt', 'rau', 'cá', 'trứng', 'gạo', 'winmart', 'bách hóa xanh', 'coopmart', 'thực phẩm'] },
-  { id: 'nha-cua', name: 'Nhà cửa', icon: '🏠', kind: 'chi', keywords: ['tiền nhà', 'thuê nhà', 'phòng', 'sửa nhà', 'đồ gia dụng', 'nội thất', 'phí dịch vụ', 'phí quản lý', 'chung cư'] },
-  { id: 'hoa-don', name: 'Điện, nước, internet', icon: '💡', kind: 'chi', keywords: ['tiền điện', 'điện', 'tiền nước', 'nước sạch', 'internet', 'wifi', 'mạng', 'cước', 'cước điện thoại', 'nạp điện thoại', 'nạp tiền điện thoại', 'gas', 'truyền hình'] },
+  { id: 'nha-cua', name: 'Nhà cửa', icon: '🏠', kind: 'chi', keywords: ['tiền nhà', 'thuê nhà', 'phòng', 'sửa nhà', 'đồ gia dụng', 'nội thất', 'phí dịch vụ', 'phí quản lý', 'chung cư', 'giúp việc', 'osin', 'dọn nhà', 'giặt đồ', 'giặt là', 'sửa ti vi', 'sửa tivi', 'sửa điều hòa', 'sửa máy giặt', 'sửa tủ lạnh', 'thợ'] },
+  { id: 'hoa-don', name: 'Điện, nước, internet', icon: '💡', kind: 'chi', keywords: ['tiền điện', 'điện', 'tiền nước', 'nước sạch', 'internet', 'wifi', 'mạng', 'cước', 'cước điện thoại', 'nạp điện thoại', 'nạp tiền điện thoại', 'gas', 'truyền hình', '4g', '5g', 'data', 'gói cước', 'nạp 4g'] },
   { id: 'di-lai', name: 'Đi lại', icon: '🛵', kind: 'chi', keywords: ['xăng', 'grab', 'taxi', 'xe ôm', 'be', 'gửi xe', 'vé xe', 'bus', 'xe buýt', 'sửa xe', 'rửa xe', 'vé tàu', 'vé máy bay', 'thu phí', 'vetc', 'máy bay', 'đổ xăng', 'gửi xe tháng'] },
   { id: 'con-cai', name: 'Con cái', icon: '🧒', kind: 'chi', keywords: ['con', 'học phí', 'cho con', 'sữa', 'bỉm', 'đồ chơi', 'quỹ lớp', 'học thêm', 'trường'] },
   { id: 'bao-hiem', name: 'Bảo hiểm', icon: '🛡️', kind: 'chi', keywords: ['bảo hiểm', 'bhyt', 'bhxh', 'bảo hiểm y tế', 'bảo hiểm nhân thọ', 'prudential', 'manulife', 'aia', 'bảo việt'] },
   { id: 'suc-khoe', name: 'Sức khỏe', icon: '💊', kind: 'chi', keywords: ['thuốc', 'khám', 'bệnh viện', 'nha khoa', 'xét nghiệm', 'phòng khám', 'vitamin', 'gym', 'yoga', 'thể thao', 'răng', 'khám răng', 'nhổ răng', 'mắt kính'] },
   { id: 'hoc-tap', name: 'Học tập, phát triển', icon: '📚', kind: 'chi', keywords: ['sách', 'khóa học', 'học', 'lớp', 'tiếng anh', 'tiếng trung', 'hội thảo', 'workshop', 'udemy', 'coursera'] },
-  { id: 'mua-sam', name: 'Mua sắm', icon: '🛍️', kind: 'chi', keywords: ['quần áo', 'giày', 'túi', 'mỹ phẩm', 'shopee', 'lazada', 'tiki', 'tiktok shop', 'mua', 'son', 'đồ', 'áo', 'quần', 'điện thoại mới', 'laptop'] },
-  { id: 'giai-tri', name: 'Giải trí, du lịch', icon: '🎬', kind: 'chi', keywords: ['phim', 'xem phim', 'du lịch', 'khách sạn', 'karaoke', 'netflix', 'spotify', 'youtube', 'game', 'vé', 'đi chơi', 'resort'] },
-  { id: 'hieu-hi', name: 'Hiếu hỉ, biếu tặng', icon: '🎁', kind: 'chi', keywords: ['đám cưới', 'mừng cưới', 'đám hiếu', 'phúng viếng', 'sinh nhật', 'quà', 'biếu', 'mừng', 'lì xì', 'tặng'] },
+  { id: 'mua-sam', name: 'Mua sắm', icon: '🛍️', kind: 'chi', keywords: ['quần áo', 'giày', 'túi', 'shopee', 'lazada', 'tiki', 'tiktok shop', 'mua', 'son', 'đồ', 'áo', 'quần', 'điện thoại mới', 'laptop'] },
+  { id: 'giai-tri', name: 'Giải trí, du lịch', icon: '🎬', kind: 'chi', keywords: ['phim', 'xem phim', 'du lịch', 'khách sạn', 'karaoke', 'netflix', 'spotify', 'youtube', 'game', 'vé', 'đi chơi', 'resort', 'bar', 'pub', 'bi-a', 'bida', 'bi a'] },
+  { id: 'hieu-hi', name: 'Hiếu hỉ, biếu tặng', icon: '🎁', kind: 'chi', keywords: ['đám cưới', 'mừng cưới', 'đám hiếu', 'phúng viếng', 'sinh nhật', 'quà', 'biếu', 'mừng', 'lì xì', 'tặng', 'viếng', 'đám ma', 'đám tang', 'phúng', 'tân gia', 'thôi nôi', 'đầy tháng'] },
   { id: 'tu-thien', name: 'Từ thiện, cho đi', icon: '🤲', kind: 'chi', keywords: ['từ thiện', 'ủng hộ', 'quyên góp', 'công đức', 'chùa', 'cúng dường', 'giúp đỡ'] },
   { id: 'tiet-kiem', name: 'Tiết kiệm, đầu tư', icon: '🐷', kind: 'chi', keywords: ['tiết kiệm', 'gửi tiết kiệm', 'đầu tư', 'chứng chỉ quỹ', 'vàng', 'cổ phiếu', 'tích lũy', 'quỹ hưu', 'gửi tk', 'mua vàng'] },
+  { id: 'tho-cung', name: 'Thờ cúng, lễ, giỗ', icon: '🕯️', kind: 'chi', keywords: ['giỗ', 'đồ lễ', 'rằm', 'mùng một', 'mồng một', 'thắp hương', 'hương hoa', 'vàng mã', 'cúng', 'lễ chùa', 'ông công ông táo'] },
+  { id: 'phung-duong', name: 'Phụng dưỡng bố mẹ', icon: '👵', kind: 'chi', keywords: ['phụng dưỡng', 'biếu bố', 'biếu mẹ', 'biếu bố mẹ', 'gửi về cho mẹ', 'gửi về cho bố', 'gửi bố mẹ', 'tiền cho bố mẹ', 'biếu ông bà'] },
+  { id: 'lam-dep', name: 'Làm đẹp, cá nhân', icon: '💇', kind: 'chi', keywords: ['cắt tóc', 'gội đầu', 'làm tóc', 'spa', 'nail', 'làm móng', 'mỹ phẩm'] },
   { id: 'tra-no', name: 'Trả nợ, trả góp', icon: '💳', kind: 'chi', keywords: ['trả nợ', 'trả góp', 'thẻ tín dụng', 'khoản vay', 'lãi vay', 'trả tiền vay', 'trả góp xe', 'góp'] },
   { id: 'khac-chi', name: 'Chi khác', icon: '📦', kind: 'chi', keywords: [] },
   // ---- THU ----
@@ -40,11 +43,11 @@ export const PRESET_FORMULAS = [
     id: 'preset-6-hu', name: '6 chiếc hũ', author: 'T. Harv Eker', builtin: true, goalType: 'tu-do',
     description: 'Chia thu nhập vào 6 hũ: thiết yếu, tự do tài chính, giáo dục, tiết kiệm dài hạn, hưởng thụ, cho đi.',
     buckets: [
-      { id: 'nec', name: 'Thiết yếu', icon: '🏠', color: 'b1', mode: 'percent', value: 55, categoryIds: ['an-uong', 'di-cho', 'nha-cua', 'hoa-don', 'di-lai', 'con-cai', 'bao-hiem', 'suc-khoe', 'tra-no', 'khac-chi'] },
+      { id: 'nec', name: 'Thiết yếu', icon: '🏠', color: 'b1', mode: 'percent', value: 55, categoryIds: ['an-uong', 'di-cho', 'nha-cua', 'hoa-don', 'tho-cung', 'phung-duong', 'di-lai', 'con-cai', 'bao-hiem', 'suc-khoe', 'tra-no', 'khac-chi'] },
       { id: 'ffa', name: 'Tự do tài chính', icon: '🌱', color: 'b2', mode: 'percent', value: 10, categoryIds: ['tiet-kiem'] },
       { id: 'edu', name: 'Giáo dục', icon: '📚', color: 'b3', mode: 'percent', value: 10, categoryIds: ['hoc-tap'] },
       { id: 'ltss', name: 'Tiết kiệm dài hạn', icon: '🐷', color: 'b4', mode: 'percent', value: 10, categoryIds: [] },
-      { id: 'play', name: 'Hưởng thụ', icon: '🎉', color: 'b5', mode: 'percent', value: 10, categoryIds: ['giai-tri', 'mua-sam'] },
+      { id: 'play', name: 'Hưởng thụ', icon: '🎉', color: 'b5', mode: 'percent', value: 10, categoryIds: ['giai-tri', 'mua-sam', 'lam-dep'] },
       { id: 'give', name: 'Cho đi', icon: '🤲', color: 'b6', mode: 'percent', value: 5, categoryIds: ['tu-thien', 'hieu-hi'] },
     ],
   },
@@ -52,8 +55,8 @@ export const PRESET_FORMULAS = [
     id: 'preset-50-30-20', name: '50/30/20', author: 'Elizabeth Warren', builtin: true, goalType: 'tu-do',
     description: '50% nhu cầu thiết yếu, 30% mong muốn, 20% tiết kiệm và trả nợ. Đơn giản, dễ bắt đầu.',
     buckets: [
-      { id: 'needs', name: 'Nhu cầu', icon: '🏠', color: 'b1', mode: 'percent', value: 50, categoryIds: ['an-uong', 'di-cho', 'nha-cua', 'hoa-don', 'di-lai', 'con-cai', 'bao-hiem', 'suc-khoe', 'khac-chi'] },
-      { id: 'wants', name: 'Mong muốn', icon: '🎈', color: 'b5', mode: 'percent', value: 30, categoryIds: ['giai-tri', 'mua-sam', 'hoc-tap', 'hieu-hi', 'tu-thien'] },
+      { id: 'needs', name: 'Nhu cầu', icon: '🏠', color: 'b1', mode: 'percent', value: 50, categoryIds: ['an-uong', 'di-cho', 'nha-cua', 'hoa-don', 'tho-cung', 'phung-duong', 'di-lai', 'con-cai', 'bao-hiem', 'suc-khoe', 'khac-chi'] },
+      { id: 'wants', name: 'Mong muốn', icon: '🎈', color: 'b5', mode: 'percent', value: 30, categoryIds: ['giai-tri', 'mua-sam', 'lam-dep', 'hoc-tap', 'hieu-hi', 'tu-thien'] },
       { id: 'save', name: 'Tiết kiệm & trả nợ', icon: '🐷', color: 'b2', mode: 'percent', value: 20, categoryIds: ['tiet-kiem', 'tra-no'] },
     ],
   },
@@ -61,7 +64,7 @@ export const PRESET_FORMULAS = [
     id: 'preset-70-20-10', name: '70/20/10', author: 'Phổ biến', builtin: true, goalType: 'tu-do',
     description: '70% chi tiêu sinh hoạt, 20% tiết kiệm và đầu tư, 10% trả nợ hoặc cho đi.',
     buckets: [
-      { id: 'live', name: 'Sinh hoạt', icon: '🏠', color: 'b1', mode: 'percent', value: 70, categoryIds: ['an-uong', 'di-cho', 'nha-cua', 'hoa-don', 'di-lai', 'con-cai', 'bao-hiem', 'suc-khoe', 'hoc-tap', 'mua-sam', 'giai-tri', 'khac-chi'] },
+      { id: 'live', name: 'Sinh hoạt', icon: '🏠', color: 'b1', mode: 'percent', value: 70, categoryIds: ['an-uong', 'di-cho', 'nha-cua', 'hoa-don', 'tho-cung', 'phung-duong', 'lam-dep', 'di-lai', 'con-cai', 'bao-hiem', 'suc-khoe', 'hoc-tap', 'mua-sam', 'giai-tri', 'khac-chi'] },
       { id: 'grow', name: 'Tiết kiệm & đầu tư', icon: '🌱', color: 'b2', mode: 'percent', value: 20, categoryIds: ['tiet-kiem'] },
       { id: 'give', name: 'Trả nợ & cho đi', icon: '🤲', color: 'b6', mode: 'percent', value: 10, categoryIds: ['tra-no', 'tu-thien', 'hieu-hi'] },
     ],
@@ -70,8 +73,8 @@ export const PRESET_FORMULAS = [
     id: 'preset-kakeibo', name: 'Kakeibo (Nhật Bản)', author: 'Hani Motoko', builtin: true, goalType: 'tu-do',
     description: 'Phương pháp ghi chép của Nhật: 4 nhóm thiết yếu, tùy chọn, văn hóa, phát sinh — cuối tháng tự hỏi mình đã tiêu đúng chưa.',
     buckets: [
-      { id: 'survival', name: 'Thiết yếu', icon: '🍚', color: 'b1', mode: 'percent', value: 50, categoryIds: ['an-uong', 'di-cho', 'nha-cua', 'hoa-don', 'di-lai', 'con-cai', 'bao-hiem', 'suc-khoe', 'tra-no'] },
-      { id: 'optional', name: 'Tùy chọn', icon: '🛍️', color: 'b5', mode: 'percent', value: 20, categoryIds: ['mua-sam', 'giai-tri'] },
+      { id: 'survival', name: 'Thiết yếu', icon: '🍚', color: 'b1', mode: 'percent', value: 50, categoryIds: ['an-uong', 'di-cho', 'nha-cua', 'hoa-don', 'tho-cung', 'phung-duong', 'di-lai', 'con-cai', 'bao-hiem', 'suc-khoe', 'tra-no'] },
+      { id: 'optional', name: 'Tùy chọn', icon: '🛍️', color: 'b5', mode: 'percent', value: 20, categoryIds: ['mua-sam', 'giai-tri', 'lam-dep'] },
       { id: 'culture', name: 'Văn hóa', icon: '📚', color: 'b3', mode: 'percent', value: 10, categoryIds: ['hoc-tap'] },
       { id: 'extra', name: 'Phát sinh', icon: '⚡', color: 'b6', mode: 'percent', value: 5, categoryIds: ['hieu-hi', 'tu-thien', 'khac-chi'] },
       { id: 'savings', name: 'Để dành', icon: '🐷', color: 'b2', mode: 'percent', value: 15, categoryIds: ['tiet-kiem'] },
@@ -137,6 +140,9 @@ export const CATEGORY_DEFAULTS = {
   'tu-thien': { necessity: 'nen-co', fixed: false, forWho: 'khac' },
   'tiet-kiem': { necessity: null, fixed: false, forWho: null },
   'tra-no': { necessity: 'thiet-yeu', fixed: true, forWho: null },
+  'tho-cung': { necessity: 'thiet-yeu', fixed: false, forWho: 'ca-nha' },
+  'phung-duong': { necessity: 'thiet-yeu', fixed: false, forWho: null },
+  'lam-dep': { necessity: 'mong-muon', fixed: false, forWho: 'me' },
   'khac-chi': { necessity: null, fixed: false, forWho: null },
 };
 
@@ -194,3 +200,39 @@ export const FREQS = [
   { id: 'quarter', name: 'Hằng quý' },
   { id: 'year', name: 'Hằng năm' },
 ];
+
+// ======================================================================
+// Đợt sửa 2.1 — hợp đồng H1, H2 (docs/qa/ACCEPTANCE.md mục 3.5). Gói A sở hữu; B, C import.
+// ======================================================================
+
+export const TX_TYPES = ['chi', 'thu', 'de-danh', 'chuyen', 'dieu-chinh'];
+export const TX_TYPE_LABEL = { chi: 'Khoản chi', thu: 'Khoản thu', 'de-danh': 'Để dành', chuyen: 'Chuyển ví', 'dieu-chinh': 'Điều chỉnh' };
+/** Để dành: loại mới, hoặc dữ liệu cũ chi + tiet-kiem. */
+export const isSaving = (t) => !!t && (t.type === 'de-danh' || (t.type === 'chi' && t.categoryId === 'tiet-kiem'));
+/** Thu nhập thật: bỏ tiền người khác trả lại khi chia tiền. */
+export const isRealIncome = (t) => !!t && t.type === 'thu' && !t.settlesTxId;
+/** Chi tiêu thật (tiêu xài). */
+export const isConsume = (t) => !!t && t.type === 'chi' && t.categoryId !== 'tiet-kiem';
+/** Số tháng chia đều của một giao dịch (H2). recurrings: mảng Recurring để tra theo recurringId. */
+export function spreadMonthsOf(t, recurrings = []) {
+  const n = Number(t?.spreadMonths);
+  if (Number.isInteger(n) && n >= 2 && n <= 24) return n;
+  const r = t?.recurringId ? recurrings.find((x) => x.id === t.recurringId) : null;
+  if (!r) return 1;
+  const iv = Math.max(1, Number(r.interval) || 1);
+  const m = r.freq === 'year' ? 12 * iv : r.freq === 'quarter' ? 3 * iv : r.freq === 'month' ? iv : 1;
+  return Math.min(24, Math.max(1, m));
+}
+/** Phần của giao dịch tính vào tháng ym ('YYYY-MM'). eff: hàm số tiền hiệu lực (split). */
+export function monthShare(t, ym, { recurrings = [], eff = (x) => Number(x.amount) || 0 } = {}) {
+  if (!t?.date) return 0;
+  const n = spreadMonthsOf(t, recurrings);
+  const [y0, m0] = t.date.slice(0, 7).split('-').map(Number);
+  const [y1, m1] = ym.split('-').map(Number);
+  const k = (y1 * 12 + m1) - (y0 * 12 + m0);
+  return k >= 0 && k < n ? eff(t) / n : 0;
+}
+/** Hạng mục hay đóng theo kỳ/năm — capture hiện chip "Đóng cho: 1 · 3 · 6 · 12 tháng" khi số tiền ≥ 2tr (H2). */
+export const SPREAD_HINT_CATS = ['bao-hiem', 'con-cai', 'hoc-tap', 'nha-cua', 'giai-tri'];
+/** Hạng mục mới đợt 2.1 (H5) — ensureShape bổ sung cho dữ liệu cũ. */
+export const NEW_CATS_V21 = ['tho-cung', 'phung-duong', 'lam-dep'];

@@ -366,5 +366,270 @@ check('fixture state-v2.json nạp được bằng importJSON', () => {
   assert.ok(store.upcoming({ days: 31, now: new Date(2026, 11, 26) }).length >= 1);
 });
 
+
+/* ======================================================================
+ * Đợt sửa 2.1 (docs/qa/ACCEPTANCE.md) — hợp đồng H1–H5, NT-04…10, 13, 24–26
+ * ====================================================================== */
+const P = await import('../js/data/presets.js');
+const { ImportError, _reload } = await import('../js/store.js');
+const bus = new EventTarget();
+globalThis.dispatchEvent = bus.dispatchEvent.bind(bus);
+globalThis.addEventListener = bus.addEventListener.bind(bus);
+const MIN = (extra = {}) => JSON.stringify({ version: 2, settings: { activeFormulaId: 'preset-70-20-10', onboarded: true, name: 'Test' }, transactions: [], ...extra });
+
+check('H1.1 helper: isSaving / isRealIncome / isConsume / TX_TYPES', () => {
+  assert.deepEqual(P.TX_TYPES, ['chi', 'thu', 'de-danh', 'chuyen', 'dieu-chinh']);
+  assert.equal(P.TX_TYPE_LABEL['de-danh'], 'Để dành');
+  assert.ok(P.isSaving({ type: 'de-danh' })); assert.ok(P.isSaving({ type: 'chi', categoryId: 'tiet-kiem' }));
+  assert.ok(!P.isSaving({ type: 'chi', categoryId: 'an-uong' })); assert.ok(!P.isSaving(null));
+  assert.ok(P.isRealIncome({ type: 'thu' })); assert.ok(!P.isRealIncome({ type: 'thu', settlesTxId: 'x' }));
+  assert.ok(P.isConsume({ type: 'chi', categoryId: 'an-uong' })); assert.ok(!P.isConsume({ type: 'chi', categoryId: 'tiet-kiem' })); assert.ok(!P.isConsume({ type: 'de-danh' }));
+});
+check('H2 helper: spreadMonthsOf + monthShare (48tr học phí kỳ → 8tr/tháng × 6)', () => {
+  const tx = { amount: 48e6, date: '2026-09-10', spreadMonths: 6 };
+  assert.equal(P.monthShare(tx, '2026-09'), 8e6); assert.equal(P.monthShare(tx, '2027-02'), 8e6);
+  assert.equal(P.monthShare(tx, '2027-03'), 0); assert.equal(P.monthShare(tx, '2026-08'), 0);
+  const recs = [{ id: 'r1', freq: 'year', interval: 1 }, { id: 'r2', freq: 'month', interval: 6 }, { id: 'r3', freq: 'quarter' }];
+  assert.equal(P.spreadMonthsOf({ recurringId: 'r1' }, recs), 12); assert.equal(P.spreadMonthsOf({ recurringId: 'r2' }, recs), 6);
+  assert.equal(P.spreadMonthsOf({ recurringId: 'r3' }, recs), 3); assert.equal(P.spreadMonthsOf({}, recs), 1);
+  assert.equal(P.spreadMonthsOf({ spreadMonths: 30 }), 1);
+  assert.deepEqual(P.SPREAD_HINT_CATS, ['bao-hiem', 'con-cai', 'hoc-tap', 'nha-cua', 'giai-tri']);
+});
+check('H5: 3 hạng mục mới có trong presets, mặc định và công thức mẫu', () => {
+  for (const id of ['tho-cung', 'phung-duong', 'lam-dep']) {
+    assert.ok(P.DEFAULT_CATEGORIES.find((c) => c.id === id && c.kind === 'chi'), id);
+    assert.ok(P.CATEGORY_DEFAULTS[id], id);
+    for (const f of P.PRESET_FORMULAS) assert.equal(f.buckets.filter((b) => b.categoryIds.includes(id)).length, 1, f.id + ' ' + id);
+  }
+  assert.ok(!P.DEFAULT_CATEGORIES.find((c) => c.id === 'mua-sam').keywords.includes('mỹ phẩm'));
+});
+check('H5: ensureShape thêm hạng mục thiếu + công thức tự tạo (1 lần, catsV21)', () => {
+  const old = P.DEFAULT_CATEGORIES.filter((c) => !['tho-cung', 'phung-duong', 'lam-dep'].includes(c.id));
+  store.importJSON(MIN({ categories: old, formulas: [{ id: 'f1', name: 'Của tôi', buckets: [{ id: 'a', name: 'A', mode: 'percent', value: 60, categoryIds: ['hoa-don', 'an-uong'] }, { id: 'b', name: 'B', mode: 'percent', value: 40, categoryIds: ['mua-sam'] }] }] }));
+  assert.ok(store.category('tho-cung') && store.category('phung-duong') && store.category('lam-dep'));
+  const f = store.formula('f1');
+  assert.ok(f.buckets[0].categoryIds.includes('tho-cung') && f.buckets[0].categoryIds.includes('phung-duong'));
+  assert.ok(f.buckets[1].categoryIds.includes('lam-dep'));
+  assert.equal(store.meta().catsV21, true);
+});
+
+check('H1/NT-04: chi + tiet-kiem → de-danh; số dư; goalSaved; transactions()', () => {
+  store.importJSON(MIN({ accounts: [{ id: 'tm', name: 'Tiền mặt', kind: 'tien-mat', openingBalance: 50e6, openingDate: '2020-01-01', spendable: true }, { id: 'stk', name: 'Sổ tiết kiệm', kind: 'tiet-kiem', openingBalance: 0, openingDate: '2020-01-01', spendable: false }], goals: [{ id: 'g1', title: 'Du học Mỹ', priority: 1, status: 'active', targetAmount: 1e9, startAmount: 0 }] }));
+  const a = store.addTransaction({ type: 'chi', categoryId: 'tiet-kiem', amount: 5e6, accountId: 'tm', date: '2031-03-02', note: 'Gửi tiết kiệm' });
+  assert.equal(a.type, 'de-danh');
+  const b = store.addTransaction({ type: 'de-danh', amount: 10e6, accountId: 'tm', toAccountId: 'stk', goalId: 'g1', date: '2031-03-03', note: 'Chuyển vào quỹ du học' });
+  assert.equal(b.categoryId, 'tiet-kiem'); assert.equal(b.forWho, null);
+  assert.equal(store.balance('tm'), 35e6); assert.equal(store.balance('stk'), 10e6);
+  assert.equal(store.goalSaved('g1'), 10e6);
+  assert.equal(store.transactions({ from: '2031-03-01' }).length, 2);
+  assert.equal(store.transactions({ from: '2031-03-01', type: 'chi' }).length, 0);
+  assert.equal(store.transactions({ from: '2031-03-01', type: 'de-danh' }).length, 2);
+});
+check('H1/NT-04: dữ liệu cũ chi + tiet-kiem chuyển sang de-danh khi nạp (idempotent)', () => {
+  store.importJSON(MIN({ transactions: [{ id: 'x1', type: 'chi', categoryId: 'tiet-kiem', amount: 1e6, date: '2026-12-01' }] }));
+  assert.equal(store.transaction('x1').type, 'de-danh');
+  _reload(); assert.equal(store.transaction('x1').type, 'de-danh');
+});
+check('NT-04: thu 45tr, chi 20tr, để dành 25tr → expense 20tr, saved 25tr, income 45tr', () => {
+  store.importJSON(MIN());
+  store.addTransaction({ type: 'thu', categoryId: 'luong', amount: 45e6, date: '2031-05-05', note: 'Lương' });
+  store.addTransaction({ type: 'chi', categoryId: 'an-uong', amount: 20e6, date: '2031-05-06', note: 'Ăn' });
+  store.addTransaction({ type: 'de-danh', amount: 25e6, date: '2031-05-07', note: 'Để dành' });
+  const s = store.monthSummary('2031-05');
+  assert.equal(s.expense, 20e6); assert.equal(s.consume, 20e6); assert.equal(s.saved, 25e6);
+  assert.equal(s.income, 45e6); assert.equal(s.incomeReal, 45e6);
+  assert.equal(s.byBucket.grow.spent, 25e6); // hũ Tiết kiệm & đầu tư nhận khoản để dành
+  assert.equal(s.byBucket.live.spent, 20e6);
+});
+check('NT-07: nhận lại tiền chia không cộng vào thu nhập, vẫn cộng số dư', () => {
+  store.importJSON(MIN());
+  const t = store.addTransaction({ type: 'chi', categoryId: 'an-uong', amount: 300000, date: store.todayStr(), note: 'Ăn lẩu', split: { mine: 100000, people: [{ name: 'Lan', amount: 100000 }, { name: 'Hà', amount: 100000 }] } });
+  const ym = store.todayStr().slice(0, 7);
+  const inc0 = store.monthSummary(ym).income; const bal0 = store.balance(t.accountId);
+  const r = store.settleSplit(t.id, 0);
+  assert.ok(r.settlesTxId);
+  assert.equal(store.monthSummary(ym).income, inc0);
+  assert.equal(store.monthSummary(ym).settled, 100000);
+  assert.equal(store.balance(t.accountId), bal0 + 100000);
+  assert.equal(store.spendPlan(ym).incomeLogged, 0);
+});
+check('H2/NT-06: logRecurring học phí mỗi kỳ 6 tháng → spreadMonths 6; hũ không vượt vì học phí', () => {
+  store.importJSON(MIN({ settings: { activeFormulaId: 'preset-50-30-20', onboarded: true }, profile: { incomes: [{ id: 'i', name: 'Lương', amount: 30e6 }] } }));
+  const r = store.saveRecurring({ name: 'Học phí', amount: 48e6, categoryId: 'con-cai', freq: 'month', interval: 6, day: 10, startDate: '2031-09-10' });
+  const tx = store.logRecurring(r.id, { due: '2031-09-10', date: '2031-09-10' });
+  assert.equal(tx.spreadMonths, 6);
+  const y = store.saveRecurring({ name: 'Bảo hiểm', amount: 24e6, categoryId: 'bao-hiem', freq: 'year', month: 9, day: 1, startDate: '2031-09-01' });
+  assert.equal(store.logRecurring(y.id, { due: '2031-09-01', date: '2031-09-01' }).spreadMonths, 12);
+  const s9 = store.monthSummary('2031-09');
+  assert.equal(s9.byBucket.needs.spent, 8e6 + 2e6);
+  assert.equal(s9.expense, 72e6); // tiền mặt thật không chia
+  assert.equal(store.monthSummary('2032-02').byBucket.needs.spent, 8e6 + 2e6);
+  assert.equal(store.monthSummary('2032-03').byBucket.needs.spent, 2e6);
+  assert.ok(s9.byBucket.needs.spent < s9.byBucket.needs.limit);
+});
+
+check('H3/NT-05: spendPlan thu 45tr, hũ tiết kiệm 20%, 26/12 → perDay = 45tr×80%/6', () => {
+  store.importJSON(MIN({ profile: { incomes: [{ id: 'i', name: 'Lương', amount: 45e6 }] } }));
+  const p = store.spendPlan('2026-12', new Date(2026, 11, 26));
+  assert.equal(p.base, 45e6); assert.equal(p.source, 'jars'); assert.equal(p.limit, 36e6);
+  assert.equal(p.daysLeft, 6); assert.equal(p.unpaid, 0);
+  assert.equal(p.perDay, Math.round((45e6 * 0.8 - p.unpaid) / 6));
+  assert.notEqual(p.perDay, 7.5e6); assert.equal(p.over, false); assert.equal(p.enoughData, true);
+});
+check('H3: spendPlan trừ định kỳ chưa trả; khoản kỳ 6 tháng chỉ tính 1 tháng', () => {
+  store.importJSON(MIN({ profile: { incomes: [{ id: 'i', name: 'Lương', amount: 45e6 }] } }));
+  store.saveRecurring({ name: 'Internet', amount: 300000, categoryId: 'hoa-don', freq: 'month', day: 28, startDate: '2026-01-28' });
+  store.saveRecurring({ name: 'Học phí', amount: 48e6, categoryId: 'con-cai', freq: 'month', interval: 6, day: 30, startDate: '2026-06-30' });
+  const p = store.spendPlan('2026-12', new Date(2026, 11, 26));
+  assert.equal(p.unpaid, 300000 + 8e6);
+  assert.equal(p.perDay, Math.round((36e6 - 8.3e6) / 6 / 1000) * 1000);
+});
+check('H3: chưa khai thu nhập nhưng đã ghi lương 25tr → base 25tr', () => {
+  store.importJSON(MIN());
+  store.addTransaction({ type: 'thu', categoryId: 'luong', amount: 25e6, date: '2026-12-05', note: 'Nhận lương' });
+  const p = store.spendPlan('2026-12', new Date(2026, 11, 26));
+  assert.equal(p.base, 25e6); assert.equal(p.incomeLogged, 25e6); assert.equal(p.limit, 20e6); assert.ok(p.perDay > 0);
+});
+check('H3: vượt → over + overReason hạng mục lớn nhất; ít dữ liệu → enoughData false', () => {
+  store.importJSON(MIN({ profile: { incomes: [{ id: 'i', name: 'Lương', amount: 10e6 }] } }));
+  store.addTransaction({ type: 'chi', categoryId: 'mua-sam', amount: 7e6, date: '2026-12-10', note: 'Tivi' });
+  store.addTransaction({ type: 'chi', categoryId: 'an-uong', amount: 2e6, date: '2026-12-11', note: 'Ăn' });
+  const p = store.spendPlan('2026-12', new Date(2026, 11, 26));
+  assert.equal(p.over, true); assert.equal(p.perDay, 0); assert.deepEqual(p.overReason, { categoryId: 'mua-sam', amount: 7e6 });
+  store.importJSON(MIN());
+  store.addTransaction({ type: 'chi', categoryId: 'an-uong', amount: 50000, date: '2026-12-11', note: 'Phở' });
+  const q = store.spendPlan('2026-12', new Date(2026, 11, 26));
+  assert.equal(q.enoughData, false); assert.equal(q.source, 'none'); assert.equal(q.over, false);
+});
+check('H3: để dành không làm giảm "có thể tiêu"; khoản kỳ chỉ tính phần tháng này', () => {
+  store.importJSON(MIN({ profile: { incomes: [{ id: 'i', name: 'Lương', amount: 45e6 }] } }));
+  store.addTransaction({ type: 'de-danh', amount: 9e6, date: '2026-12-05', note: 'Bỏ heo' });
+  store.addTransaction({ type: 'chi', categoryId: 'con-cai', amount: 12e6, date: '2026-12-05', note: 'Học phí kỳ', spreadMonths: 6 });
+  const p = store.spendPlan('2026-12', new Date(2026, 11, 26));
+  assert.equal(p.spent, 2e6);
+});
+
+check('H4/NT-08: importJSON file hỏng → ImportError, state không đổi', () => {
+  store.importJSON(MIN());
+  for (let i = 0; i < 5; i++) store.addTransaction({ type: 'chi', categoryId: 'an-uong', amount: 10000 * (i + 1), date: '2026-12-01', note: 'x' + i });
+  const n = store.transactions().length;
+  for (const bad of ['{"version":2,"transactions":[{"id":1},null,"x"],"accounts":5}', 'không phải json', '{"version":2}', '{"version":2,"transactions":[{"id":1},null,"x"]}']) {
+    assert.throws(() => store.importJSON(bad), (e) => e instanceof ImportError && /[à-ỹ]/.test(e.message), bad);
+    assert.equal(store.transactions().length, n);
+  }
+});
+check('H4/NT-08: dryRun đếm, không thay; import thật cất before-restore; undoRestore về đúng số khoản', () => {
+  const n = store.transactions().length;
+  const file = MIN({ transactions: [{ id: 'a', type: 'chi', categoryId: 'an-uong', amount: 1000, date: '2026-01-01' }] });
+  const dr = store.importJSON(file, { dryRun: true });
+  assert.equal(dr.counts.transactions, 1); assert.equal(store.transactions().length, n);
+  const res = store.importJSON(file);
+  assert.equal(res.counts.transactions, 1); assert.equal(store.transactions().length, 1);
+  assert.ok(store.hasRestoreBackup());
+  assert.equal(store.undoRestore(), true); assert.equal(store.transactions().length, n);
+  assert.equal(store.undoRestore(), false);
+});
+check('H4/NT-08: ensureShape bỏ giao dịch hỏng (≤ 5%), mảng sai kiểu về mặc định', () => {
+  const txs = Array.from({ length: 40 }, (_, i) => ({ id: 'k' + i, type: 'chi', categoryId: 'an-uong', amount: 1000, date: '2026-12-01' }));
+  txs.push({ id: 'bad', type: 'chi', amount: 1000, date: null });
+  localStorage.setItem('jingle:v2', JSON.stringify({ version: 2, transactions: [...txs, null], accounts: 'abc', members: [null] }));
+  _reload();
+  assert.equal(store.transactions().length, 40);
+  assert.ok(store.accounts().length >= 1); assert.ok(store.self());
+  assert.equal(typeof store.monthSummary('2026-12').expense, 'number');
+});
+check('H4/NT-08: addTransaction từ chối số tiền 0, "45k", âm (trừ dieu-chinh)', () => {
+  assert.throws(() => store.addTransaction({ type: 'chi', amount: 0 }));
+  assert.throws(() => store.addTransaction({ type: 'chi', amount: '45k' }));
+  assert.throws(() => store.addTransaction({ type: 'chi', amount: -50000 }));
+  assert.throws(() => store.addTransaction({ type: 'chi', amount: NaN }));
+  assert.equal(store.addTransaction({ type: 'chi', amount: '45000', categoryId: 'an-uong', note: 'ok' }).amount, 45000);
+  assert.equal(store.addTransaction({ type: 'dieu-chinh', amount: -50000, accountId: 'ngan-hang', categoryId: null }).amount, -50000);
+});
+{
+  const raw = '{"version":2,"transactions":[{"id":"a","type":"chi","amou';
+  localStorage.setItem('jingle:v2', raw);
+  let ev = null; globalThis.addEventListener('jingle:data-recovered', (e) => { ev = e.detail; });
+  _reload();
+  await new Promise((r) => setTimeout(r, 0));
+  check('H4/NT-09: chuỗi hỏng được cất nguyên vẹn, không bị ghi đè', () => {
+    const key = store.meta().recoveredFrom;
+    assert.ok(key && key.startsWith('jingle:v2:corrupt-'));
+    assert.equal(localStorage.getItem(key), raw);
+    assert.equal(ev?.key, key);
+    store.addTransaction({ type: 'chi', amount: 1000, categoryId: 'an-uong', note: 'sau khi hỏng' });
+    assert.equal(localStorage.getItem(key), raw);
+  });
+}
+check('H4/NT-10: bộ nhớ đầy → persist false, lastSaveError quota, phát jingle:save-error', () => {
+  let ev = null; globalThis.addEventListener('jingle:save-error', (e) => { ev = e.detail; });
+  const orig = localStorage.setItem;
+  localStorage.setItem = () => { const e = new Error('full'); e.name = 'QuotaExceededError'; throw e; };
+  try {
+    store.addTransaction({ type: 'chi', amount: 1000, categoryId: 'an-uong', note: 'đầy' });
+    assert.equal(store.lastSaveError()?.reason, 'quota'); assert.ok(store.lastSaveError().at);
+    assert.equal(ev?.reason, 'quota');
+  } finally { localStorage.setItem = orig; }
+  store.addTransaction({ type: 'chi', amount: 1000, categoryId: 'an-uong', note: 'ổn' });
+  assert.equal(store.lastSaveError(), null);
+});
+
+check('NT-13: memberLabel("khac") = "Người khác"; chi cho bố mẹ → thiết yếu', () => {
+  store.importJSON(MIN({ members: [{ id: 'me', name: 'Mình', relation: 'ban-than', isSelf: true }, { id: 'm1', name: 'Mẹ', relation: 'bo-me', aliases: ['mẹ'] }] }));
+  assert.equal(store.memberLabel('khac'), 'Người khác');
+  assert.equal(store.inferDefaults({ type: 'chi', categoryId: 'mua-sam', forWho: 'm1', note: 'mua áo' }).patch.necessity, 'thiet-yeu');
+  assert.equal(store.addTransaction({ type: 'chi', categoryId: 'phung-duong', amount: 2e6, forWho: 'm1', note: 'biếu mẹ' }).necessity, 'thiet-yeu');
+});
+check('NT-24: updateTransactions bỏ qua giao dịch khác loại, trả số khoản đã sửa', () => {
+  store.importJSON(MIN());
+  const a = store.addTransaction({ type: 'chi', categoryId: 'an-uong', amount: 1000, note: 'a' });
+  const b = store.addTransaction({ type: 'thu', categoryId: 'luong', amount: 1000, note: 'b' });
+  const c = store.addTransaction({ type: 'de-danh', amount: 1000, note: 'c' });
+  assert.equal(store.updateTransactions([a.id, b.id, c.id], { categoryId: 'mua-sam' }), 1);
+  assert.equal(store.transaction(b.id).categoryId, 'luong'); assert.equal(store.transaction(c.id).categoryId, 'tiet-kiem');
+  assert.equal(store.updateTransactions([a.id, b.id], { categoryId: 'thu-them' }), 1);
+  assert.equal(store.transaction(b.id).categoryId, 'thu-them');
+});
+check('NT-25: để dành không học forWho; khóa luật theo mục tiêu', () => {
+  store.importJSON(MIN({ members: [{ id: 'me', isSelf: true, relation: 'ban-than' }, { id: 'c1', name: 'Uyên', relation: 'con' }], goals: [{ id: 'g1', title: 'Du học Mỹ', priority: 1, status: 'active' }] }));
+  store.addTransaction({ type: 'de-danh', amount: 10e6, goalId: 'g1', forWho: 'c1', note: 'Chuyển 10 triệu vào quỹ du học' });
+  assert.equal(store.suggestFor({ note: 'Chuyển 15tr vào quỹ hưu trí', type: 'de-danh' }).patch.forWho, undefined);
+  assert.equal(store.suggestFor({ note: 'Chuyển 15tr vào quỹ hưu trí', type: 'chi' }).patch.forWho, undefined);
+  assert.notEqual(store.noteKey('Chuyển 10 triệu vào quỹ du học'), store.noteKey('Chuyển 15tr vào quỹ hưu trí'));
+});
+check('NT-25: nơi mua chỉ gợi ý khi ≥ 2 lần', () => {
+  store.addTransaction({ type: 'chi', categoryId: 'an-uong', amount: 55000, note: 'Cà phê', place: 'Highlands' });
+  assert.equal(store.suggestFor({ note: 'Cà phê' }).patch.place, undefined);
+  store.addTransaction({ type: 'chi', categoryId: 'an-uong', amount: 55000, note: 'Cà phê', place: 'Highlands' });
+  assert.equal(store.suggestFor({ note: 'Cà phê' }).patch.place, 'Highlands');
+});
+check('NT-25: learnedType sau 2 lần sửa chi → thu', () => {
+  assert.equal(store.learnedType('thằng cả gửi cho 3 triệu'), null);
+  store.addTransaction({ type: 'thu', categoryId: 'duoc-cho', amount: 5e6, note: 'thằng cả gửi cho 5 triệu' }, { guessed: { type: 'chi' } });
+  assert.equal(store.learnedType('thằng cả gửi cho 3 triệu'), null);
+  store.addTransaction({ type: 'thu', categoryId: 'duoc-cho', amount: 2e6, note: 'thằng cả gửi cho 2 triệu' }, { guessed: { type: 'chi' } });
+  assert.equal(store.learnedType('thằng cả gửi cho 3 triệu'), 'thu');
+});
+check('NT-26: trả góp ngày 25, ghi ngày 4/12 → khớp kỳ 25/12, 31/12 không còn quá hạn', () => {
+  store.importJSON(MIN());
+  const r = store.saveRecurring({ name: 'Trả góp điện thoại', amount: 1290000, categoryId: 'tra-no', kind: 'debt', freq: 'month', day: 25, startDate: '2026-12-01' });
+  const m = store.matchRecurringDue({ type: 'chi', categoryId: 'tra-no', amount: 1290000, note: 'trả góp điện thoại', date: '2026-12-04' });
+  assert.equal(m?.recurring.id, r.id); assert.equal(m.due, '2026-12-25');
+  const t = store.addTransaction({ type: 'chi', categoryId: 'tra-no', amount: 1290000, note: 'trả góp điện thoại', date: '2026-12-04' });
+  assert.equal(t.recurringId, r.id); assert.equal(store.recurring(r.id).lastLoggedDue, '2026-12-25');
+  assert.equal(store.upcoming({ now: new Date(2026, 11, 31) }).filter((u) => u.status === 'qua-han').length, 0);
+  // lệch > 20% thì không khớp
+  assert.equal(store.matchRecurring({ type: 'chi', categoryId: 'tra-no', amount: 2e6, note: 'trả nợ Lan', date: '2027-01-04' }), null);
+});
+check('H1.5/NT-29: bucketOfTx theo goalIds, không thì hũ chứa tiet-kiem', () => {
+  const f = { buckets: [{ id: 'nec', categoryIds: ['an-uong', 'hoc-tap'] }, { id: 'duhoc', goalIds: ['g1'], categoryIds: [] }, { id: 'huu', goalIds: ['g3'], categoryIds: ['tiet-kiem'] }] };
+  assert.equal(store.bucketOfTx({ type: 'de-danh', goalId: 'g1' }, f).id, 'duhoc');
+  assert.equal(store.bucketOfTx({ type: 'de-danh', goalId: 'g3' }, f).id, 'huu');
+  assert.equal(store.bucketOfTx({ type: 'de-danh', goalId: null }, f).id, 'huu');
+  assert.equal(store.bucketOfTx({ type: 'chi', categoryId: 'hoc-tap' }, f).id, 'nec');
+  assert.ok(store.isSavingBucket(f.buckets[1])); assert.ok(!store.isSavingBucket(f.buckets[0]));
+  assert.ok(!store.isSavingBucket({ categoryIds: ['tiet-kiem', 'tra-no'] }));
+});
+
 console.log(`\nstore: ${pass} đạt, ${fail} lỗi`);
 if (fail) process.exit(1);

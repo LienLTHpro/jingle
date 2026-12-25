@@ -5,12 +5,15 @@
 import {
   DEFAULT_CATEGORIES, DEFAULT_SOURCES, PRESET_FORMULAS, CATEGORY_DEFAULTS, NECESSITY_KEYWORDS, FIXED_CATS,
   KNOWN_PLACES, SUBSCRIPTION_HINTS, NECESSITY, ACCOUNT_KINDS,
+  TX_TYPES, isSaving, isRealIncome, isConsume, spreadMonthsOf, monthShare,
 } from './data/presets.js';
 
 const KEY = 'jingle:v2';
 const KEY_V1 = 'kheochi:v1';
 const KEY_DEMO = 'jingle:demo';
 const KEY_DEMO_ON = 'jingle:demo-on';
+const KEY_BEFORE_RESTORE = 'jingle:v2:before-restore';
+const KEY_CORRUPT = 'jingle:v2:corrupt-';
 const listeners = new Set();
 
 const uid = () => (globalThis.crypto?.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2, 8));
@@ -98,7 +101,28 @@ function normalizeTx(t, s) {
   tx.sourceId = tx.accountId;
   if (!tx.createdAt) tx.createdAt = (tx.date || todayStr()) + 'T00:00:00.000Z';
   if (tx.type === 'chuyen' || tx.type === 'dieu-chinh') tx.categoryId = null;
+  // H1: dữ liệu cũ chi + tiet-kiem → để dành (idempotent)
+  if (tx.type === 'chi' && tx.categoryId === 'tiet-kiem') tx.type = 'de-danh';
+  if (tx.type === 'de-danh') { tx.categoryId = 'tiet-kiem'; tx.forWho = null; }
+  if (tx.spreadMonths === undefined) tx.spreadMonths = null;
   return tx;
+}
+
+// ---------------------------------------------------------------- kiểm hợp lệ (H4)
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const isObj = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
+/** Giao dịch hợp lệ: object, có id, type ∈ TX_TYPES, amount hữu hạn (> 0 trừ dieu-chinh), date YYYY-MM-DD. */
+export function isValidTx(t) {
+  if (!isObj(t)) return false;
+  if (!(typeof t.id === 'string' && t.id) && !(typeof t.id === 'number' && Number.isFinite(t.id))) return false;
+  if (!TX_TYPES.includes(t.type)) return false;
+  if (typeof t.amount !== 'number' || !Number.isFinite(t.amount)) return false;
+  if (t.type !== 'dieu-chinh' && !(t.amount > 0)) return false;
+  return typeof t.date === 'string' && DATE_RE.test(t.date);
+}
+/** Lỗi nhập file sao lưu — message tiếng Việt, hiện thẳng cho người dùng. */
+export class ImportError extends Error {
+  constructor(message) { super(message); this.name = 'ImportError'; }
 }
 
 // ---------------------------------------------------------------- di chuyển v1 → v2
@@ -154,22 +178,49 @@ export function migrateV1(v1) {
 }
 
 /** Bổ sung mọi trường thiếu cho state v2 (đọc từ máy hoặc nhập file). */
+const ARRAY_FIELDS = ['members', 'accounts', 'transactions', 'recurrings', 'debts', 'assets', 'goals', 'budgets', 'categories', 'formulas', 'books'];
 function ensureShape(s) {
   const d = defaults();
+  if (!isObj(s)) s = {};
+  const o = (x) => (isObj(x) ? x : {});
   const st = { ...d, ...s, version: 2 };
-  st.settings = { ...d.settings, ...(s.settings || {}) };
-  st.settings.reminders = { ...d.settings.reminders, ...(s.settings?.reminders || {}) };
-  st.profile = { ...d.profile, ...(s.profile || {}) };
-  st.profile.housing = { ...d.profile.housing, ...(s.profile?.housing || {}) };
-  st.profile.habits = { ...d.profile.habits, ...(s.profile?.habits || {}) };
-  for (const k of ['members', 'accounts', 'transactions', 'recurrings', 'debts', 'assets', 'goals', 'budgets', 'categories', 'formulas', 'books']) {
+  st.settings = { ...d.settings, ...o(s.settings) };
+  st.settings.reminders = { ...d.settings.reminders, ...o(o(s.settings).reminders) };
+  st.profile = { ...d.profile, ...o(s.profile) };
+  st.profile.housing = { ...d.profile.housing, ...o(o(s.profile).housing) };
+  st.profile.habits = { ...d.profile.habits, ...o(o(s.profile).habits) };
+  if (!Array.isArray(st.profile.incomes)) st.profile.incomes = [];
+  if (!Array.isArray(st.profile.insurances)) st.profile.insurances = [];
+  for (const k of ARRAY_FIELDS) {
     if (!Array.isArray(st[k])) st[k] = d[k];
+    else st[k] = st[k].filter(isObj);
+  }
+  // H4: bỏ giao dịch hỏng thay vì để màn Báo cáo/Lịch sử vỡ
+  st.transactions = st.transactions.filter(isValidTx);
+  if (!st.accounts.length) st.accounts = d.accounts;
+  if (!st.books.length) st.books = d.books;
+  // H5: hạng mục mặc định còn thiếu (theo id)
+  if (!st.categories.length) st.categories = d.categories;
+  else {
+    const have = new Set(st.categories.map((c) => c.id));
+    DEFAULT_CATEGORIES.forEach((c) => { if (!have.has(c.id)) st.categories.push(clone(c)); });
   }
   if (!st.members.some((m) => m.id === 'me')) st.members.unshift(selfMember(st.settings.name));
   st.rules = st.rules && typeof st.rules === 'object' ? st.rules : {};
   st.snapshots = st.snapshots && typeof st.snapshots === 'object' ? st.snapshots : {};
   st.meta = { nudges: {}, ...(st.meta || {}) };
   if (!st.meta.nudges) st.meta.nudges = {};
+  if (!st.meta.catsV21) {
+    // công thức người dùng tự tạo: thêm hạng mục mới vào hũ phù hợp (1 lần)
+    for (const f of st.formulas) {
+      if (!Array.isArray(f.buckets)) continue;
+      f.buckets.forEach((b) => { if (!Array.isArray(b.categoryIds)) b.categoryIds = []; });
+      const all = new Set(f.buckets.flatMap((b) => b.categoryIds));
+      const put = (catId, near) => { if (all.has(catId)) return; const b = f.buckets.find((x) => x.categoryIds.includes(near)); if (b) { b.categoryIds.push(catId); all.add(catId); } };
+      put('tho-cung', 'hoa-don'); put('phung-duong', 'hoa-don'); put('lam-dep', 'mua-sam');
+    }
+    st.meta.catsV21 = true;
+  }
   st.transactions = st.transactions.map((t) => normalizeTx(t, st.settings));
   st.recurrings = st.recurrings.map((r) => ({ interval: 1, skipped: [], lastLoggedDue: null, active: true, autoLog: 'ask', remindDaysBefore: st.settings.reminders.daysBefore, endDate: null, amountVaries: false, usage: null, usageAskedAt: null, forWho: null, necessity: null, ...r }));
   if (!st.settings.defaultAccountId) st.settings.defaultAccountId = st.settings.defaultSourceId || st.accounts[0]?.id || 'ngan-hang';
@@ -181,12 +232,18 @@ let demo = false;
 const ls = () => globalThis.localStorage;
 let state = load();
 
+let _lastSaveError = null;
 function load() {
+  let raw = null;
   try {
     demo = ls()?.getItem(KEY_DEMO_ON) === '1';
     if (demo) { const rd = ls().getItem(KEY_DEMO); if (rd) return withMirrors(ensureShape(JSON.parse(rd))); demo = false; }
-    const raw = ls()?.getItem(KEY);
-    if (raw) return withMirrors(ensureShape(JSON.parse(raw)));
+    raw = ls()?.getItem(KEY);
+    if (raw) {
+      let parsed;
+      try { parsed = JSON.parse(raw); } catch (e) { return recoverCorrupt(raw, e); }
+      return withMirrors(ensureShape(parsed));
+    }
     const raw1 = ls()?.getItem(KEY_V1);
     if (raw1) {
       const st = withMirrors(ensureShape(migrateV1(JSON.parse(raw1))));
@@ -196,15 +253,44 @@ function load() {
     return withMirrors(defaults());
   } catch (e) {
     console.warn('Không đọc được dữ liệu, dùng mặc định', e);
+    if (raw) return recoverCorrupt(raw, e);
     return withMirrors(defaults());
   }
 }
+/** H4/NT-09: chuỗi jingle:v2 hỏng → cất bản gốc sang jingle:v2:corrupt-<ts> trước khi dùng dữ liệu mặc định. */
+function recoverCorrupt(raw, err) {
+  console.warn('Dữ liệu jingle:v2 bị lỗi, đã cất bản gốc', err);
+  const key = KEY_CORRUPT + Date.now();
+  let saved = false;
+  try { ls()?.setItem(key, raw); saved = true; } catch (e) { console.warn('Không cất được bản gốc', e); }
+  const st = withMirrors(defaults());
+  st.meta.recoveredFrom = saved ? key : null;
+  if (saved) {
+    const fire = () => { try { globalThis.dispatchEvent?.(new CustomEvent('jingle:data-recovered', { detail: { key } })); } catch { /* môi trường không có CustomEvent */ } };
+    if (typeof queueMicrotask === 'function') queueMicrotask(fire); else fire();
+  }
+  // khóa ghi đè: lần lưu đầu sẽ ghi state mới, chuỗi gốc đã nằm ở khóa corrupt-*
+  return st;
+}
 
+/** Lưu xuống localStorage. Trả true/false; lỗi thì ghi lastSaveError và phát 'jingle:save-error' (H4). */
 function persist() {
   state.rev = (state.rev || 0) + 1;
-  try { ls()?.setItem(demo ? KEY_DEMO : KEY, JSON.stringify(state)); } catch (e) { console.warn('Không lưu được', e); }
+  let ok = true;
+  try {
+    ls()?.setItem(demo ? KEY_DEMO : KEY, JSON.stringify(state));
+    _lastSaveError = null;
+  } catch (e) {
+    ok = false;
+    console.warn('Không lưu được', e);
+    _lastSaveError = { reason: e?.name === 'QuotaExceededError' || e?.code === 22 ? 'quota' : 'unknown', at: new Date().toISOString() };
+    try { globalThis.dispatchEvent?.(new CustomEvent('jingle:save-error', { detail: { ..._lastSaveError } })); } catch { /* bỏ qua */ }
+  }
   listeners.forEach((fn) => { try { fn(state); } catch (e) { console.error(e); } });
+  return ok;
 }
+/** Lỗi lưu gần nhất { reason: 'quota'|'unknown', at } hoặc null. */
+export function lastSaveError() { return _lastSaveError ? { ..._lastSaveError } : null; }
 
 /** Đồng bộ các trường "gương" cho mã bản 1. */
 function withMirrors(st) {
@@ -335,6 +421,7 @@ export function balance(id, { asOf } = {}) {
     if (t.date < (a.openingDate || '0000') || (asOf && t.date > asOf)) continue;
     if (t.type === 'thu' && t.accountId === id) b += t.amount;
     else if (t.type === 'chi' && t.accountId === id) b -= t.amount;
+    else if (t.type === 'de-danh') { if (t.accountId === id) b -= t.amount; if (t.toAccountId && t.toAccountId === id) b += t.amount; }
     else if (t.type === 'chuyen') { if (t.accountId === id) b -= t.amount; if (t.toAccountId === id) b += t.amount; }
     else if (t.type === 'dieu-chinh' && t.accountId === id) b += t.amount;
   }
@@ -352,7 +439,7 @@ export function transfer({ fromId, toId, amount, date, note, goalId = null } = {
 }
 
 // ================================================================ Học từ lần trước (6.5)
-const STOP = new Set(['cho', 'mua', 'tiền', 'trả', 'hết', 'ngày', 'lúc', 'ở', 'tại', 'đi', 'bằng', 'nộp', 'đóng']);
+const STOP = new Set(['cho', 'mua', 'tiền', 'trả', 'hết', 'ngày', 'lúc', 'ở', 'tại', 'đi', 'bằng', 'nộp', 'đóng', 'chuyển', 'vào', 'bỏ']);
 const CUT_WORDS = new Set(['cho', 'ở', 'tại', 'bên', 'với', 'trên', 'biếu', 'bằng']);
 const UNIT_RE = /^(\d[\d.,]*(k|tr|đ|d|củ|lít|xị)?|k|tr|triệu|nghìn|ngàn|đ|đồng|củ|lít|trăm|rưỡi|tỷ)$/;
 const KNOWN_FOLD = KNOWN_PLACES.map((p) => fold(p)).sort((a, b) => b.length - a.length);
@@ -381,6 +468,8 @@ const enc = (v) => (typeof v === 'string' ? v : JSON.stringify(v));
 const dec = (s) => (s === 'true' ? true : s === 'false' ? false : s === 'null' ? null : s);
 function ruleKeys(tx) {
   const keys = [];
+  // NT-25: để dành học theo mục tiêu, không theo chữ ("chuyển vào quỹ…" trùng nhau)
+  if (tx.type === 'de-danh') return tx.goalId ? ['g:' + tx.goalId] : [];
   const nk = noteKey(tx.note || '');
   if (nk) keys.push('n:' + nk);
   if (tx.place) keys.push('p:' + fold(tx.place));
@@ -395,6 +484,7 @@ function topOf(counts) {
 /** Ghi nhận lựa chọn của người dùng. before: giá trị app đoán (lúc thêm) hoặc giao dịch cũ (lúc sửa). */
 export function learn(tx, before) {
   if (!tx || NON_FLOW.includes(tx.type)) return;
+  learnType(tx, before);
   const keys = ruleKeys(tx); if (!keys.length) return;
   const auto = tx.auto || [];
   const now = new Date().toISOString();
@@ -404,6 +494,7 @@ export function learn(tx, before) {
     r.updatedAt = now;
     for (const f of LEARNABLE) {
       if (key.startsWith('p:') && f === 'place') continue;
+      if (tx.type === 'de-danh' && (f === 'forWho' || f === 'necessity' || f === 'categoryId')) continue;
       const val = tx[f];
       if (isEmpty(val)) continue;
       const counts = r.fields[f] || (r.fields[f] = {});
@@ -424,11 +515,37 @@ export function learn(tx, before) {
   }
 }
 
+/** NT-25: học loại chi/thu/để dành khi người dùng sửa loại app đoán. Lưu ở rules['n:'+noteKey].types. */
+function learnType(tx, before) {
+  const nk = noteKey(tx.note || tx.raw || ''); if (!nk) return;
+  const corrected = before && before.type !== undefined && before.type !== null && before.type !== tx.type;
+  const key = 'n:' + nk;
+  const r0 = state.rules[key];
+  if (!corrected && !r0?.types) return;
+  const r = r0 || (state.rules[key] = { n: 0, fields: {}, updatedAt: new Date().toISOString() });
+  r.types = r.types || {};
+  if (corrected) r.types[tx.type] = (r.types[tx.type] || 0) + 1;
+  else if (topOf(r.types).best === tx.type) r.types[tx.type] += 1; // xác nhận loại đã học
+  r.updatedAt = new Date().toISOString();
+}
+/** Loại đã học cho câu này ('chi'|'thu'|'de-danh') khi người dùng đã sửa ≥ 2 lần, hoặc null. */
+export function learnedType(note) {
+  const nk = noteKey(note || ''); if (!nk) return null;
+  const t = state.rules['n:' + nk]?.types; if (!t) return null;
+  const { best, count, total } = topOf(t);
+  return best && count >= 2 && count / total >= 0.7 ? best : null;
+}
+
+const PARENT_RELATIONS = ['bo-me', 'ong-ba'];
 function inferDefaultsIn(st, tx) {
   const patch = {}, auto = [], conf = {};
   if (tx.type !== 'chi') return { patch, auto, conf };
   const def = CATEGORY_DEFAULTS[tx.categoryId] || {};
-  if (tx.necessity == null) {
+  // NT-13: chi cho bố mẹ, ông bà là thiết yếu
+  const forMem = tx.forWho ? st.members.find((m) => m.id === tx.forWho) : null;
+  if (tx.necessity == null && forMem && PARENT_RELATIONS.includes(forMem.relation)) {
+    patch.necessity = 'thiet-yeu'; auto.push('necessity'); conf.necessity = 0.7;
+  } else if (tx.necessity == null) {
     const text = ' ' + fold(`${tx.note || ''} ${tx.raw || ''}`) + ' ';
     let kw = null;
     for (const [nec, words] of Object.entries(NECESSITY_KEYWORDS)) {
@@ -457,6 +574,7 @@ export function suggestFor(draft = {}) {
   const keys = ruleKeys(draft);
   for (const f of LEARNABLE) {
     if (!isEmpty(draft[f])) continue;
+    if (draft.type === 'de-danh' && (f === 'forWho' || f === 'necessity' || f === 'categoryId')) continue;
     for (const key of keys) {
       if (key.startsWith('p:') && f === 'place') continue;
       const r = state.rules[key]; const counts = r?.fields?.[f]; if (!counts) continue;
@@ -468,7 +586,8 @@ export function suggestFor(draft = {}) {
       const { best, count, total } = topOf(counts);
       const c = count / total;
       if (count >= 2 && c >= 0.7) { patch[f] = dec(best); source[f] = 'history'; confidence[f] = c; break; }
-      if (count === 1 && total === 1) { patch[f] = dec(best); source[f] = 'history'; confidence[f] = 0.5; break; }
+      // NT-25: nơi mua chỉ gợi ý khi đã chắc (≥ 2 lần, ≥ 70%) để "cà phê" không tự gắn Highlands
+      if (f !== 'place' && count === 1 && total === 1) { patch[f] = dec(best); source[f] = 'history'; confidence[f] = 0.5; break; }
     }
   }
   const merged = { ...draft, ...patch };
@@ -577,7 +696,7 @@ function applyTxSideEffects(tx) {
   if (tx.recurringId) {
     const r = recurring(tx.recurringId);
     if (r) {
-      const due = closestDue(r, tx.date);
+      const due = tx.recurringDue || cycleDue(r, tx.date) || closestDue(r, tx.date);
       if (due && (!r.lastLoggedDue || due > r.lastLoggedDue)) r.lastLoggedDue = due;
       // nợ: giảm dư nợ theo phần gốc ước tính
       const debtId = r.debtId;
@@ -595,8 +714,21 @@ function revertTxSideEffects(tx) {
   if (tx.debtId && tx.debtPrincipal) { const d = state.debts.find((x) => x.id === tx.debtId); if (d) d.balance += tx.debtPrincipal; }
 }
 
+/** H4/NT-08: số tiền phải là số hữu hạn (hoặc chuỗi số thuần) > 0; riêng dieu-chinh được âm nhưng khác 0. */
+function checkAmount(p) {
+  const type = p.type || 'chi';
+  const raw = p.amount;
+  const ok = typeof raw === 'number' ? Number.isFinite(raw) : typeof raw === 'string' && /^\s*-?\d+(\.\d+)?\s*$/.test(raw);
+  if (!ok) throw new TypeError('Số tiền không hợp lệ');
+  const n = Math.round(Number(raw));
+  if (type === 'dieu-chinh' ? n === 0 : n <= 0) throw new RangeError('Số tiền phải lớn hơn 0');
+  if (!TX_TYPES.includes(type)) throw new TypeError('Loại giao dịch không hợp lệ');
+  return n;
+}
+
 function buildTx(p, { guessed } = {}) {
   const s = state.settings;
+  const amount = checkAmount(p);
   const explicit = new Set(Object.keys(p));
   const { repeat, ...rest } = p;
   const tx = normalizeTx({
@@ -604,14 +736,13 @@ function buildTx(p, { guessed } = {}) {
     date: todayStr(), time: nowTime(), bookId: s.defaultBookId, input: 'text', raw: '',
     ...rest, accountId: rest.accountId || rest.sourceId || s.defaultAccountId, createdAt: new Date().toISOString(),
   }, s);
-  tx.amount = Math.round(Number(tx.amount) || 0);
-  if (tx.type !== 'dieu-chinh') tx.amount = Math.abs(tx.amount);
+  tx.amount = amount;
   tx.tags = [...new Set((tx.tags || []).map((x) => String(x).toLowerCase().replace(/^#/, '')).filter(Boolean))];
   if (s.activeTag && tx.type === 'chi' && !explicit.has('tags') && !tx.tags.includes(s.activeTag)) { tx.tags.push(s.activeTag); tx.auto.push('tags'); }
   if (tx.type === 'chi' || tx.type === 'thu') {
     // khoản định kỳ: parser nghe "hằng tháng…" → tạo Recurring; nếu không thì thử khớp khoản sẵn có
     if (!tx.recurringId && repeat && repeat.freq) tx.recurringId = recurringFromTx(tx, repeat).id;
-    else if (!tx.recurringId && !explicit.has('recurringId')) { const m = matchRecurring(tx); if (m) tx.recurringId = m.id; }
+    else if (!tx.recurringId && !explicit.has('recurringId')) { const m = matchRecurringDue(tx); if (m) { tx.recurringId = m.recurring.id; tx.recurringDue = m.due; } }
     // gợi ý cho trường còn trống (không đè trường người gọi đã truyền)
     const empty = {}; for (const f of [...LEARNABLE, 'fixed', 'planned']) if (!explicit.has(f) && isEmpty(tx[f])) empty[f] = true;
     if (Object.keys(empty).length) {
@@ -624,7 +755,16 @@ function buildTx(p, { guessed } = {}) {
       for (const f of d.auto) if (!explicit.has(f) && isEmpty(tx[f])) { tx[f] = d.patch[f]; tx.auto.push(f); }
     }
     if (tx.recurringId) { if (tx.fixed == null || tx.auto.includes('fixed')) tx.fixed = true; if (tx.planned == null) { tx.planned = true; if (!tx.auto.includes('planned')) tx.auto.push('planned'); } }
+  } else if (tx.type === 'de-danh') {
+    if (!tx.recurringId && repeat && repeat.freq) tx.recurringId = recurringFromTx(tx, repeat).id;
+    for (const f of ['forWho', 'necessity', 'place']) if (!explicit.has(f)) tx[f] = null;
   }
+  // H2: khoản định kỳ theo kỳ/quý/năm → chia đều (nếu người dùng chưa đặt)
+  if (tx.recurringId && !explicit.has('spreadMonths') && tx.spreadMonths == null) {
+    const n = spreadMonthsOf(tx, state.recurrings);
+    if (n >= 2) tx.spreadMonths = n;
+  }
+  { const n = Number(tx.spreadMonths); tx.spreadMonths = Number.isInteger(n) && n >= 2 && n <= 24 ? n : null; }
   tx.auto = [...new Set(tx.auto)].filter((f) => !isEmpty(tx[f]) || f === 'fixed');
   return { tx, guessed };
 }
@@ -645,8 +785,9 @@ export function addTransactions(list, { source = 'import' } = {}) {
   const refs = new Set(state.transactions.map((t) => t.importRef).filter(Boolean));
   const out = [];
   for (const p of list || []) {
-    if (p.importRef && refs.has(p.importRef)) continue;
-    const { tx } = buildTx({ input: source, ...p });
+    if (!p || (p.importRef && refs.has(p.importRef))) continue;
+    let tx;
+    try { ({ tx } = buildTx({ input: source, ...p })); } catch { continue; } // bỏ dòng hỏng, không làm hỏng cả lô
     applyTxSideEffects(tx);
     state.transactions.push(tx); out.push(tx);
     if (tx.importRef) refs.add(tx.importRef);
@@ -662,11 +803,13 @@ function patchTx(t, patch) {
   }
   if (p.sourceId && !p.accountId) p.accountId = p.sourceId;
   if (p.accountId) p.sourceId = p.accountId;
-  if ('amount' in p) p.amount = Math.round(Number(p.amount) || 0);
+  if ('amount' in p) p.amount = checkAmount({ type: p.type || t.type, amount: p.amount });
   const money = 'recurringId' in p || 'date' in p || 'amount' in p;
   if (money) revertTxSideEffects(t);
   Object.assign(t, p, { updatedAt: new Date().toISOString() });
   t.auto = (t.auto || []).filter((f) => !(f in p));
+  if (t.type === 'chi' && t.categoryId === 'tiet-kiem') t.type = 'de-danh';
+  if (t.type === 'de-danh') { t.categoryId = 'tiet-kiem'; t.forWho = null; }
   if (money) { delete t.debtPrincipal; delete t.debtId; applyTxSideEffects(t); }
   return before;
 }
@@ -678,7 +821,15 @@ export function updateTransaction(id, patch, { learn: doLearn = true } = {}) {
 }
 export function updateTransactions(ids, patch) {
   let n = 0;
-  for (const id of ids || []) { const t = transaction(id); if (!t) continue; const before = patchTx(t, patch); learn(t, before); n++; }
+  const newCat = patch && 'categoryId' in patch && patch.categoryId ? category(patch.categoryId) : null;
+  for (const id of ids || []) {
+    const t = transaction(id); if (!t) continue;
+    // NT-24: không gán hạng mục khác loại (thu ↔ chi), để dành chỉ giữ tiet-kiem
+    if (newCat && !patch.type) {
+      if (t.type === 'chuyen' || t.type === 'dieu-chinh') continue;
+      if (t.type === 'de-danh' ? newCat.id !== 'tiet-kiem' : newCat.kind !== t.type) continue;
+    }
+    const before = patchTx(t, patch); learn(t, before); n++; }
   if (n) persist();
   return n;
 }
@@ -781,7 +932,7 @@ export function logRecurring(id, { due, amount, date, accountId } = {}) {
     type: r.type, amount: amount != null ? amount : r.amount, categoryId: r.categoryId, note: r.name,
     date: date || (d > todayStr() ? todayStr() : d), time: null, accountId: accountId || r.accountId,
     forWho: r.forWho ?? null, necessity: r.necessity ?? null, fixed: true, planned: true, recurringId: r.id,
-    goalId: r.goalId || null, input: 'recurring', raw: '',
+    goalId: r.goalId || null, input: 'recurring', raw: '', recurringDue: d,
   }, { learn: false });
   if (!r.lastLoggedDue || d > r.lastLoggedDue) r.lastLoggedDue = d;
   persist(); return tx;
@@ -792,20 +943,40 @@ export function skipRecurring(id, due) {
   if (d && !r.skipped.includes(d)) r.skipped.push(d);
   persist();
 }
-export function matchRecurring(draft) {
-  if (!draft || (draft.type !== 'chi' && draft.type !== 'thu')) return null;
+/** Độ dài 1 chu kỳ (ngày, xấp xỉ). */
+function cycleDays(r) {
+  const iv = Math.max(1, Number(r.interval) || 1);
+  return r.freq === 'week' ? 7 * iv : r.freq === 'quarter' ? 92 * iv : r.freq === 'year' ? 366 * iv : 31 * iv;
+}
+/**
+ * NT-26: kỳ mà một khoản trả ngày `date` thuộc về: hạn đầu tiên ≥ date − 7 ngày
+ * (từ sau hạn trước tới hạn này, cộng 7 ngày trễ). Kỳ đó đã trả rồi thì không khớp.
+ */
+function cycleDue(r, date) {
+  if (!r || !date) return null;
+  const current = dueDates(r, addDays(date, -7), addDays(date, cycleDays(r) + 7))[0];
+  return current && !handled(r, current) ? current : null;
+}
+/** Khớp giao dịch nháp với khoản định kỳ → { recurring, due } hoặc null. Cùng loại, cùng hạng mục, lệch ≤ 20% (hoặc trùng tên). */
+export function matchRecurringDue(draft) {
+  if (!draft) return null;
+  const type = draft.type === 'de-danh' ? 'chi' : draft.type;
+  if (type !== 'chi' && type !== 'thu') return null;
+  const cat = draft.type === 'de-danh' ? 'tiet-kiem' : draft.categoryId;
   const date = draft.date || todayStr();
   const nk = noteKey(draft.note || '');
   for (const r of state.recurrings) {
-    if (!r.active || r.type !== draft.type || r.categoryId !== draft.categoryId) continue;
-    const amtOk = r.amount > 0 && Math.abs((Number(draft.amount) || 0) - r.amount) <= r.amount * 0.1;
-    const nameOk = nk && noteKey(r.name) === nk;
+    if (!r.active || r.type !== type || r.categoryId !== cat) continue;
+    const amt = Number(draft.amount) || 0;
+    const amtOk = r.amount > 0 && Math.abs(amt - r.amount) <= r.amount * 0.2;
+    const nameOk = nk && noteKey(r.name) === nk && (r.amountVaries || !r.amount || Math.abs(amt - r.amount) <= r.amount * 0.5);
     if (!amtOk && !nameOk) continue;
-    const dues = dueDates(r, addDays(date, -7), addDays(date, 7)).filter((d) => !handled(r, d));
-    if (dues.length) return r;
+    const due = cycleDue(r, date);
+    if (due) return { recurring: r, due };
   }
   return null;
 }
+export function matchRecurring(draft) { return matchRecurringDue(draft)?.recurring || null; }
 export function runAutoLog(now = new Date()) {
   const today = todayStr(now);
   const out = [];
@@ -923,7 +1094,7 @@ export function goalSaved(id) {
   let s = Number(g.startAmount) || 0;
   for (const t of state.transactions) {
     if (t.goalId !== id) continue;
-    if (t.type === 'chi' || t.type === 'chuyen') s += t.amount;
+    if (t.type === 'chi' || t.type === 'chuyen' || t.type === 'de-danh') s += t.amount;
   }
   (g.linkedAccountIds || []).forEach((a) => { s += balance(a); });
   (g.linkedAssetIds || []).forEach((a) => { s += Number(asset(a)?.value) || 0; });
@@ -996,7 +1167,24 @@ export function meta() { return state.meta; }
 export function saveMeta(patch = {}) { state.meta = { ...state.meta, ...patch }; persist(); return state.meta; }
 
 // ================================================================ Ngân sách & hạn mức
-export function bucketOf(categoryId, f = activeFormula()) { return f.buckets.find((b) => b.categoryIds.includes(categoryId)) || null; }
+export function bucketOf(categoryId, f = activeFormula()) { return f.buckets.find((b) => (b.categoryIds || []).includes(categoryId)) || null; }
+/** H1.5: hũ của một giao dịch. Để dành có goalId thuộc goalIds của hũ nào thì vào hũ đó, không thì vào hũ chứa 'tiet-kiem'. */
+export function bucketOfTx(tx, formula = activeFormula()) {
+  if (!tx || !formula) return null;
+  if (isSaving(tx)) {
+    if (tx.goalId) { const g = formula.buckets.find((b) => (b.goalIds || []).includes(tx.goalId)); if (g) return g; }
+    return bucketOf('tiet-kiem', formula);
+  }
+  return tx.categoryId ? bucketOf(tx.categoryId, formula) : null;
+}
+/** Hũ "để dành/quỹ": có goalIds, hoặc chứa 'tiet-kiem' mà không chứa hạng mục chi tiêu nào khác, hoặc không chứa hạng mục nào (không có khoản chi nào vào được). */
+export function isSavingBucket(b) {
+  if (!b) return false;
+  if ((b.goalIds || []).length) return true;
+  const ids = b.categoryIds || [];
+  if (!ids.length) return true;
+  return ids.includes('tiet-kiem') && ids.every((id) => id === 'tiet-kiem');
+}
 export function budgetFor(bucket, income = state.settings.monthlyIncome) {
   if (!bucket) return 0;
   return bucket.mode === 'amount' ? Number(bucket.value) || 0 : Math.round((Number(income) || 0) * (Number(bucket.value) || 0) / 100);
@@ -1022,12 +1210,14 @@ function budgetName(b) {
 export function memberLabel(id) {
   if (id === 'me') return 'Mình';
   if (id === 'ca-nha') return 'Cả nhà';
-  if (id === 'khac') return 'Người ngoài';
+  if (id === 'khac') return 'Người khác';
   return member(id)?.name || 'Chưa rõ';
 }
 function inBudget(b, t) {
+  // để dành không tính vào hạn mức chi tiêu, trừ hạn mức đặt riêng cho hạng mục tiết kiệm
+  if (isSaving(t)) return b.scope === 'category' && b.refId === 'tiet-kiem';
   if (t.type !== 'chi') return false;
-  if (b.scope === 'total') return t.categoryId !== 'tiet-kiem';
+  if (b.scope === 'total') return true;
   if (b.scope === 'category') return t.categoryId === b.refId;
   if (b.scope === 'member') return t.forWho === b.refId;
   if (b.scope === 'necessity') return t.necessity === b.refId;
@@ -1045,25 +1235,101 @@ export function budgetStatus(ym = todayStr().slice(0, 7)) {
     return { budget: b, name: budgetName(b), spent, limit, ratio: limit ? spent / limit : 0 };
   });
 }
+const ymAdd = (ym, k) => { const [y, m] = ym.split('-').map(Number); const i = y * 12 + (m - 1) + k; return `${Math.floor(i / 12)}-${pad((i % 12) + 1)}`; };
+/** Giao dịch có thể có phần chia đều rơi vào tháng ym (tối đa 24 tháng trước). */
+function spreadCandidates(ym) {
+  const lo = ymAdd(ym, -23) + '-01', hi = ym + '-31';
+  return state.transactions.filter((t) => t.date >= lo && t.date <= hi);
+}
+/** Tổng tháng. income = thu nhập thật (bỏ tiền chia được trả lại), expense = consume = chi tiêu thật (tiền mặt, không chia đều),
+ *  saved = Σ để dành. byBucket dùng bucketOfTx + monthShare (H1.5, H2). */
 export function monthSummary(ym = todayStr().slice(0, 7)) {
   const txs = state.transactions.filter((t) => t.date.startsWith(ym) && !NON_FLOW.includes(t.type));
   const f = activeFormula();
-  const out = { income: 0, expense: 0, byCategory: {}, byBucket: {}, byMember: {}, byNecessity: {}, fixed: 0, flexible: 0, impulse: 0 };
+  const out = { income: 0, incomeReal: 0, settled: 0, expense: 0, consume: 0, saved: 0, byCategory: {}, byBucket: {}, byMember: {}, byNecessity: {}, fixed: 0, flexible: 0, impulse: 0 };
   f.buckets.forEach((b) => { out.byBucket[b.id] = { spent: 0, limit: budgetFor(b) }; });
+  for (const t of spreadCandidates(ym)) {
+    if (!isSaving(t) && !isConsume(t)) continue;
+    const b = bucketOfTx(t, f); if (!b) continue;
+    out.byBucket[b.id].spent += monthShare(t, ym, { recurrings: state.recurrings, eff: effectiveAmount });
+  }
+  Object.values(out.byBucket).forEach((x) => { x.spent = Math.round(x.spent); });
   let necTotal = 0;
   for (const t of txs) {
     const a = effectiveAmount(t);
-    if (t.type === 'thu') { out.income += a; continue; }
+    if (t.type === 'thu') { if (isRealIncome(t)) out.incomeReal += a; else out.settled += a; continue; }
+    if (isSaving(t)) { out.saved += a; continue; }
+    if (!isConsume(t)) continue;
     out.expense += a;
     out.byCategory[t.categoryId] = (out.byCategory[t.categoryId] || 0) + a;
-    const b = bucketOf(t.categoryId, f); if (b) out.byBucket[b.id].spent += a;
     const who = t.forWho || 'unknown'; out.byMember[who] = (out.byMember[who] || 0) + a;
     const nec = t.necessity || 'unknown'; out.byNecessity[nec] = (out.byNecessity[nec] || 0) + a;
     if (t.necessity) necTotal += a;
     if (t.fixed) out.fixed += a; else out.flexible += a;
   }
   out.impulse = necTotal ? (out.byNecessity['boc-dong'] || 0) / necTotal : 0;
+  out.income = out.incomeReal;
+  out.consume = out.expense;
   return out;
+}
+
+/**
+ * H3/NT-05: "Hôm nay có thể tiêu".
+ * base = max(thu nhập khai báo, thu nhập thật đã ghi trong tháng); limit theo hạn mức tổng → hũ chi tiêu → thu nhập − mục tiêu.
+ * spent dùng số đã chia đều (monthShare). unpaid = định kỳ chi còn tới hạn trong tháng chưa trả (khoản theo kỳ chỉ tính 1 tháng).
+ */
+export function spendPlan(ym = todayStr().slice(0, 7), now = new Date()) {
+  const recs = state.recurrings;
+  const monthTx = state.transactions.filter((t) => t.date.startsWith(ym));
+  const incomeLogged = monthTx.filter(isRealIncome).reduce((a, t) => a + effectiveAmount(t), 0);
+  const base = Math.max(monthlyIncome(), incomeLogged);
+  const f = activeFormula();
+  let limit = 0, source = 'none';
+  const total = state.budgets.find((b) => b.scope === 'total' && Number(b.amount) > 0);
+  if (total) { limit = Number(total.amount); source = 'budget'; }
+  else if (base > 0) {
+    const jars = (f?.buckets || []).filter((b) => !isSavingBucket(b)).reduce((a, b) => a + budgetFor(b, base), 0);
+    if (jars > 0) { limit = jars; source = 'jars'; }
+    else {
+      const need = goals({ status: 'active' }).reduce((a, g) => a + (Number(g.monthlyNeed) || 0), 0);
+      limit = Math.max(0, base - need); source = 'income';
+    }
+  }
+  // chi tiêu thật đã chia đều, theo hạng mục để tìm lý do vượt
+  const byCat = {};
+  let spent = 0;
+  for (const t of spreadCandidates(ym)) {
+    if (!isConsume(t)) continue;
+    const a = monthShare(t, ym, { recurrings: recs, eff: effectiveAmount });
+    if (!a) continue;
+    spent += a; byCat[t.categoryId] = (byCat[t.categoryId] || 0) + a;
+  }
+  spent = Math.round(spent);
+  // định kỳ còn phải trả trong tháng
+  const today = todayStr(now);
+  const monthStart = ym + '-01';
+  const [yy, mm] = ym.split('-').map(Number);
+  const monthEnd = `${ym}-${pad(dim(yy, mm - 1))}`;
+  let unpaid = 0;
+  for (const r of recs) {
+    if (!r.active || r.type !== 'chi' || r.categoryId === 'tiet-kiem' || !(Number(r.amount) > 0)) continue;
+    const n = spreadMonthsOf({ recurringId: r.id }, recs);
+    for (const d of dueDates(r, monthStart, monthEnd)) { if (!handled(r, d)) unpaid += Number(r.amount) / n; }
+  }
+  unpaid = Math.round(unpaid);
+  const room = limit - spent - unpaid;
+  let daysLeft;
+  if (today.slice(0, 7) === ym) daysLeft = dayDiff(today, monthEnd) + 1;
+  else daysLeft = today < monthStart ? dim(yy, mm - 1) : 0;
+  const perDay = daysLeft > 0 ? Math.max(0, Math.round(room / daysLeft / 1000) * 1000) : 0;
+  const over = source !== 'none' && room < 0;
+  let overReason = null;
+  if (over) {
+    const top = Object.entries(byCat).sort((a, b) => b[1] - a[1])[0];
+    if (top) overReason = { categoryId: top[0], amount: Math.round(top[1]) };
+  }
+  const enoughData = !(base === 0 && monthTx.filter((t) => !NON_FLOW.includes(t.type)).length < 3);
+  return { base, limit, spent, unpaid, room, daysLeft, perDay, over, overReason, source, enoughData, incomeLogged };
 }
 export function checkLimit(tx) {
   if (!tx || tx.type !== 'chi') return null;
@@ -1078,9 +1344,9 @@ export function checkLimit(tx) {
   if (!b) return { bucketId: null, bucketName: null, limit: 0, spentBefore: 0, spentAfter: 0, remaining: 0, over: false, noLimit: true, limits };
   const limit = budgetFor(b);
   if (!limit) return { bucketId: b.id, bucketName: b.name, limit: 0, spentBefore: 0, spentAfter: 0, remaining: 0, over: false, noLimit: true, limits };
-  const spentBefore = state.transactions
-    .filter((t) => t.type === 'chi' && t.date.startsWith(ym) && t.id !== tx.id && bucketOf(t.categoryId)?.id === b.id)
-    .reduce((s, t) => s + effectiveAmount(t), 0);
+  const spentBefore = Math.round(spreadCandidates(ym)
+    .filter((t) => (isConsume(t) || isSaving(t)) && t.id !== tx.id && bucketOfTx(t)?.id === b.id)
+    .reduce((s, t) => s + monthShare(t, ym, { recurrings: state.recurrings, eff: effectiveAmount }), 0));
   const spentAfter = spentBefore + amt;
   return { bucketId: b.id, bucketName: b.name, limit, spentBefore, spentAfter, remaining: limit - spentAfter, over: spentAfter > limit, limits };
 }
@@ -1102,13 +1368,53 @@ export function snapshots() { return state.snapshots; }
 
 export function exportJSON() { return JSON.stringify({ app: 'jingle', exportedAt: new Date().toISOString(), ...state }, null, 2); }
 /** Nhận file sao lưu v1 hoặc v2 (v1 thì di chuyển sang v2). */
-export function importJSON(str) {
-  const s = typeof str === 'string' ? JSON.parse(str) : str;
-  if (!s || !Array.isArray(s.transactions)) throw new Error('File sao lưu không hợp lệ');
+/**
+ * H4/NT-08: nhập an toàn. Kiểm trước, ném ImportError (tiếng Việt) nếu file hỏng; state không đổi.
+ * dryRun: chỉ kiểm và đếm. Không dryRun: cất state hiện tại vào jingle:v2:before-restore rồi mới thay.
+ * → { counts: { transactions, accounts, members, goals, recurrings }, dropped, warnings }
+ */
+export function importJSON(str, { dryRun = false } = {}) {
+  let s = str;
+  if (typeof str === 'string') {
+    try { s = JSON.parse(str); } catch { throw new ImportError('File không đọc được: đây không phải file sao lưu của Jingle (không phải JSON).'); }
+  }
+  if (!isObj(s)) throw new ImportError('File sao lưu không hợp lệ: không có dữ liệu.');
+  if (!Array.isArray(s.transactions)) throw new ImportError('File sao lưu không hợp lệ: thiếu danh sách giao dịch.');
+  for (const k of ['accounts', 'members', 'goals', 'recurrings', 'categories']) {
+    if (k in s && s[k] != null && !Array.isArray(s[k])) throw new ImportError(`File sao lưu bị hỏng: phần "${k}" sai định dạng.`);
+  }
   const isV2 = s.version === 2 || Array.isArray(s.accounts) || Array.isArray(s.members);
-  state = withMirrors(ensureShape(isV2 ? s : migrateV1(s)));
-  delete state.app; delete state.exportedAt;
-  persist();
+  const src = isV2 ? s.transactions : s.transactions.map((t) => (isObj(t) ? normalizeTx(t, s.settings) : t));
+  const total = src.length;
+  const valid = src.filter(isValidTx).length;
+  const dropped = total - valid;
+  if (total > 0 && (valid === 0 || dropped / total > 0.05)) {
+    throw new ImportError(`File sao lưu bị hỏng: ${dropped}/${total} giao dịch không đọc được. Dữ liệu hiện tại được giữ nguyên.`);
+  }
+  let next;
+  try { next = withMirrors(ensureShape(isV2 ? clone(s) : migrateV1(clone(s)))); } catch { throw new ImportError('File sao lưu bị hỏng, không đọc được. Dữ liệu hiện tại được giữ nguyên.'); }
+  delete next.app; delete next.exportedAt;
+  const warnings = [];
+  if (dropped) warnings.push(`Bỏ qua ${dropped} giao dịch bị hỏng.`);
+  const counts = { transactions: next.transactions.length, accounts: next.accounts.length, members: next.members.length, goals: next.goals.length, recurrings: next.recurrings.length };
+  if (dryRun) return { counts, dropped, warnings };
+  try { ls()?.setItem(KEY_BEFORE_RESTORE, JSON.stringify(state)); } catch { warnings.push('Không cất được bản dữ liệu cũ để hoàn tác (bộ nhớ đầy).'); }
+  state = next;
+  if (!persist()) warnings.push('Chưa lưu được dữ liệu mới vào máy (bộ nhớ đầy).');
+  return { counts, dropped, warnings };
+}
+/** Có bản dữ liệu trước lần khôi phục gần nhất không. */
+export function hasRestoreBackup() { try { return !!ls()?.getItem(KEY_BEFORE_RESTORE); } catch { return false; } }
+/** Hoàn tác lần khôi phục gần nhất → true nếu thành công. */
+export function undoRestore() {
+  let raw = null;
+  try { raw = ls()?.getItem(KEY_BEFORE_RESTORE); } catch { return false; }
+  if (!raw) return false;
+  let s; try { s = JSON.parse(raw); } catch { return false; }
+  state = withMirrors(ensureShape(s));
+  const ok = persist();
+  if (ok) { try { ls()?.removeItem(KEY_BEFORE_RESTORE); } catch { /* bỏ qua */ } }
+  return true;
 }
 export function resetAll() { state = withMirrors(defaults()); persist(); }
 
@@ -1148,5 +1454,7 @@ export const store = {
   budgets, saveBudget, deleteBudget, budgetStatus,
   suggestFor, inferDefaults, learn, places, tags, noteKey, fold, skipQuestion, questionSkipped, ruleCount,
   storageInfo, snapshotMonth, snapshots, enterDemo, exitDemo, isDemo, migrateV1,
+  // đợt 2.1
+  bucketOfTx, isSavingBucket, spendPlan, hasRestoreBackup, undoRestore, lastSaveError, learnedType, matchRecurringDue, isValidTx,
 };
 export default store;
