@@ -1,6 +1,6 @@
 // Service worker Jingle — offline-first cho khung app.
 // Đổi VERSION mỗi lần phát hành để máy người dùng tải bản mới và xóa cache cũ.
-const VERSION = 'jingle-v1.1.0';
+const VERSION = 'jingle-v2.0.0';
 const SHELL_CACHE = `${VERSION}-shell`;
 const RUNTIME_CACHE = `${VERSION}-runtime`;
 const FONT_CACHE = 'jingle-fonts-v1';   // font ít đổi, giữ qua các phiên bản
@@ -18,6 +18,8 @@ const SHELL = [
   './icons/icon-maskable-192.png',
   './icons/icon-maskable-512.png',
   './icons/apple-touch-icon.png',
+  './icons/logo-mark.svg',
+  './icons/logo-wordmark.svg',
   './css/tokens.css',
   './css/base.css',
   './css/home.css',
@@ -42,6 +44,16 @@ const SHELL = [
   './js/views/settings.js',
   './js/views/formulas.js',
   './js/views/onboarding.js',
+  './js/views/pf-kit.js',
+  './js/views/profile.js',
+  './js/views/members.js',
+  './js/views/accounts.js',
+  './js/views/recurring.js',
+  './js/views/goal-list.js',
+  './js/views/budgets.js',
+  './js/views/data.js',
+  './js/io.js',
+  './tests/fixtures/state-v2.json',
 ];
 
 self.addEventListener('install', (event) => {
