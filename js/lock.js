@@ -103,7 +103,7 @@ function ensureStyles() {
               radial-gradient(90% 50% at 100% 100%, rgba(0,0,0,.18), transparent 60%); }
 .kc-lock.is-leaving { animation: kc-out var(--dur-3) var(--ease) forwards; }
 .kc-lock__inner { position: relative; width: 100%; max-width: 360px; display: grid; justify-items: center; gap: var(--sp-4); text-align: center; }
-.kc-lock__logo { width: 76px; height: 76px; border-radius: 22px; box-shadow: 0 10px 30px rgba(0,0,0,.22); }
+.kc-lock__logo { width: 76px; height: 76px; border-radius: 22px; box-shadow: 0 0 0 3px rgba(255,255,255,.75), 0 12px 32px rgba(0,61,46,.35); }
 .kc-lock__hello { margin: var(--sp-2) 0 0; font-size: var(--fs-2xl); font-weight: var(--fw-bold); letter-spacing: -.02em; }
 .kc-lock__sub { margin: 0; opacity: .82; font-size: var(--fs-md); min-height: 1.45em; }
 .kc-lock__face { margin-top: var(--sp-2); background: rgba(255,255,255,.16); color: #fff; border: 1.5px solid rgba(255,255,255,.35);

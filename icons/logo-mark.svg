@@ -1,0 +1,9 @@
+<!-- Jingle logo-mark: chỉ hình j-xu, nền trong suốt; dùng trên nền bạc hà/brand-grad. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="64 40 384 440" width="384" height="440"><defs>
+<linearGradient id="coinFace" x1=".2" y1="0" x2=".8" y2="1">
+  <stop offset="0" stop-color="#FFE68A"/><stop offset=".45" stop-color="#FFC83D"/><stop offset="1" stop-color="#F5A524"/>
+</linearGradient>
+<linearGradient id="coinInner" x1=".8" y1="1" x2=".2" y2="0">
+  <stop offset="0" stop-color="#FFE07A"/><stop offset="1" stop-color="#FFBE2E"/>
+</linearGradient>
+</defs><g transform="translate(256 258) scale(0.88) translate(-279 -258)"><path d="M280 276.0V354.0c0 52-34 80-84 80-14 0-26-2-38-7" transform="translate(0 12)" fill="none" stroke="#003D2E" stroke-opacity="0.2" stroke-width="76" stroke-linecap="round"/><circle cx="280" cy="144" r="82" fill="#003D2E" opacity="0.2"/><path d="M280 276.0V354.0c0 52-34 80-84 80-14 0-26-2-38-7" fill="none" stroke="#003D2E" stroke-width="76" stroke-linecap="round" stroke-linejoin="round"/><circle cx="280" cy="132" r="82" fill="#E8901A"/><circle cx="280" cy="128" r="78" fill="url(#coinFace)"/><circle cx="280" cy="128" r="55.8" fill="url(#coinInner)" stroke="#EFA21F" stroke-width="5.7"/><path d="M234.1 103.4 A52.5 52.5 0 0 1 265.2 77.2" fill="none" stroke="#fff" stroke-opacity=".85" stroke-width="9.0" stroke-linecap="round"/><path d="M378.7 75.0 A114 114 0 0 1 385.7 174.7" fill="none" stroke="#003D2E" stroke-opacity="1" stroke-width="22" stroke-linecap="round"/><path d="M414.1 69.5 A148 148 0 0 1 421.5 175.3" fill="none" stroke="#003D2E" stroke-opacity="0.75" stroke-width="22" stroke-linecap="round"/></g></svg>
