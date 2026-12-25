@@ -70,13 +70,13 @@ export function render(root, ctx) {
       const prev = new Date(now.getFullYear(), now.getMonth() - 1, 1);
       const key = `home-tip:month:${prev.getFullYear()}-${pad(prev.getMonth() + 1)}`;
       if (!snoozed(key) && store.transactions({ from: ymd(prev), to: ymd(new Date(now.getFullYear(), now.getMonth(), 0)) }).length) {
-        return { key, icon: '🗓️', title: `Tổng kết ${monthLabel(ymd(prev).slice(0, 7)).toLowerCase()} đã sẵn sàng`, body: 'Xem tiền đã đi đâu và nên chỉnh gì cho tháng này.', label: 'Xem', href: '#/reports?period=month' };
+        return { key, icon: '🗓️', title: `Tổng kết ${monthLabel(ymd(prev).slice(0, 7)).toLowerCase()} đã sẵn sàng`, body: 'Xem tiền đã đi đâu và nên chỉnh gì cho tháng này.', label: 'Xem', href: '#/reports?period=month&offset=-1' };
       }
     }
     if (s.reports?.weekly && now.getDay() === 1) {
       const key = `home-tip:week:${weekKey(now)}`;
       if (!snoozed(key) && store.transactions({ from: ymd(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 7)) }).length >= 3) {
-        return { key, icon: '📊', title: 'Tổng kết tuần trước đã sẵn sàng', body: 'Một phút xem lại tuần qua mình tiêu thế nào.', label: 'Xem', href: '#/reports?period=week' };
+        return { key, icon: '📊', title: 'Tổng kết tuần trước đã sẵn sàng', body: 'Một phút xem lại tuần qua mình tiêu thế nào.', label: 'Xem', href: '#/reports?period=week&offset=-1' };
       }
     }
     // 2) dọn sổ
@@ -115,15 +115,8 @@ export function render(root, ctx) {
     const allTx = store.transactions();
     const isNew = !allTx.length && !(has(store, 'monthlyIncome') ? store.monthlyIncome() : s.monthlyIncome);
 
-    // Thẻ chính: hôm nay có thể tiêu
-    const { limit } = budgetOf(sum);
-    const dim = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
-    const daysLeft = dim - now.getDate() + 1;
-    const unpaid = unpaidRest(now);
-    const room = limit - sum.expense - unpaid;
-    const perDay = Math.max(0, room / daysLeft);
-    const pct = limit ? Math.min(100, (sum.expense / limit) * 100) : 0;
-    const level = !limit ? '' : room < 0 ? 'is-over' : sum.expense / limit >= 0.85 ? 'is-warn' : '';
+    // Thẻ chính: hôm nay có thể tiêu (H3 — store.spendPlan; dự phòng cách tính cũ nếu store chưa có)
+    const plan = planOf(ym, now, sum);
 
     // Sắp đến hạn
     const daysBefore = Number(s.reminders?.daysBefore ?? 2);
@@ -134,8 +127,11 @@ export function render(root, ctx) {
 
     const tip = isNew || !allTx.length ? null : pickTip(now, sum);
     const recent = allTx.slice(0, 3);
+    const demo = has(store, 'isDemo') && store.isDemo();
 
     root.innerHTML = `
+      ${demo ? `<div class="banner banner--brand home-strip" role="status"><span class="banner__msg">Đang xem dữ liệu mẫu</span><button type="button" class="banner__action" data-exit-demo>Thoát</button></div>` : ''}
+      ${storageStripHTML()}
       <header class="home-head">
         <div class="home-head__text">
           <p class="home-hello">${escapeHTML(greeting(now))}${name ? `, <b>${escapeHTML(name)}</b>` : ''}</p>
@@ -144,13 +140,13 @@ export function render(root, ctx) {
         <a class="icon-btn" href="#/settings" aria-label="Cài đặt">${ui.icon('settings', 22)}</a>
       </header>
 
-      ${isNew ? '' : heroHTML({ ym, sum, limit, room, perDay, pct, level })}
+      ${isNew ? '' : heroHTML({ ym, sum, plan })}
 
       <section class="home-quick" aria-label="Ghi nhanh">
         <button class="home-mic" data-cap="voice">
           <span class="home-mic__ring" aria-hidden="true"></span>
           <span class="home-mic__icon">${ui.icon('mic', 30)}</span>
-          <span class="home-mic__text"><b>Nhấn để nói khoản chi</b><small>VD: “Mua váy cho bé Na 450k”</small></span>
+          <span class="home-mic__text"><b>Nhấn để nói khoản chi</b><small>VD: “${escapeHTML(exampleSentence())}”</small></span>
         </button>
         <div class="home-alt">
           <button class="home-alt__btn" data-cap="text"><span class="home-alt__ic">${ui.icon('keyboard', 22)}</span>Gõ</button>
@@ -195,6 +191,9 @@ export function render(root, ctx) {
       ui.toast('Đã ẩn gợi ý này 7 ngày');
     });
     root.querySelectorAll('[data-jar]').forEach((b) => b.addEventListener('click', () => ctx.navigate('reports')));
+    root.querySelector('[data-exit-demo]')?.addEventListener('click', () => {
+      try { store.exitDemo(); ui.toast('Đã thoát dữ liệu mẫu'); ctx.navigate(store.settings().onboarded ? 'home' : 'onboarding'); } catch (e) { console.warn(e); }
+    });
     const jd = root.querySelector('.home-jarsum');
     if (jd) { jd.open = jarsOpen; jd.addEventListener('toggle', () => { jarsOpen = jd.open; }); }
     root.querySelector('[data-hero]')?.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); ctx.navigate('reports'); } });
@@ -203,21 +202,76 @@ export function render(root, ctx) {
     if (heroEl) { const v = Number(heroEl.dataset.v); countUp(heroEl, lastHero, v, heroEl.dataset.prefix || ''); lastHero = v; }
   }
 
-  function heroHTML({ ym, sum, limit, room, perDay, pct, level }) {
-    if (!limit) {
+  /** Số liệu thẻ chính. Ưu tiên store.spendPlan (H3); store cũ thì tính như trước. */
+  function planOf(ym, now, sum) {
+    if (has(store, 'spendPlan')) { try { return store.spendPlan(ym, now); } catch (e) { console.warn('spendPlan', e); } }
+    const { limit } = budgetOf(sum);
+    const dim = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+    const daysLeft = dim - now.getDate() + 1;
+    const unpaid = unpaidRest(now);
+    const room = limit - sum.expense - unpaid;
+    return { base: limit, limit, spent: sum.expense, unpaid, room, daysLeft, perDay: Math.max(0, Math.round(room / daysLeft / 1000) * 1000),
+      over: !!limit && room < 0, overReason: null, source: limit ? 'income' : 'none', enoughData: true, incomeLogged: sum.income };
+  }
+
+  /** NT-34: câu ví dụ theo hồ sơ. */
+  function exampleSentence() {
+    try {
+      const kids = (has(store, 'members') ? store.members() : []).filter((m) => m.relation === 'con' && !m.archived);
+      if (kids.length) return `Mua sữa cho ${kids[0].name} 300k`;
+      const age = has(store, 'memberAge') ? store.memberAge('me') : null;
+      if (age != null && age >= 55) return 'Đi chợ 200 nghìn';
+    } catch { /* bỏ qua */ }
+    return 'Cà phê 35k';
+  }
+
+  /** NT-10: dải cảnh báo dung lượng / lưu lỗi. */
+  function storageStripHTML() {
+    let err = null, pct = 0;
+    try { err = has(store, 'lastSaveError') ? store.lastSaveError() : null; } catch { /* bỏ qua */ }
+    try { pct = has(store, 'storageInfo') ? Number(store.storageInfo().pct) || 0 : 0; } catch { /* bỏ qua */ }
+    if (!err && pct < 60) return '';
+    const text = err ? (err.reason === 'quota' ? 'Chưa lưu được vì bộ nhớ đầy' : 'Chưa lưu được dữ liệu vào máy') : `Bộ nhớ của app đã dùng ${Math.round(pct)}%`;
+    return `<div class="banner ${err ? 'banner--danger' : 'banner--warn'} home-strip" role="alert"><span class="banner__msg">${escapeHTML(text)}</span><a class="banner__action" href="#/settings?backup=1">Sao lưu ngay</a></div>`;
+  }
+
+  function heroHTML({ ym, sum, plan }) {
+    const saved = Number(sum.saved) || 0;
+    const income = Number(plan.incomeLogged ?? sum.income) || 0;
+    const foot = income || saved ? `<div class="home-hero__foot">
+        ${income ? `<span class="home-hero__in"><span class="home-hero__dot"></span>Thu tháng này <b class="money">${money(income, { sign: true })}</b></span>` : ''}
+        ${saved ? `<span class="home-hero__save">Để dành <b class="money">→${moneyShort(saved)}</b></span>` : ''}
+      </div>` : '';
+    // Chưa đủ dữ liệu (chưa có thu nhập và < 3 khoản)
+    if (plan.enoughData === false) {
       return `<section class="card card--hero home-hero" aria-label="Chi tiêu tháng này">
-        <p class="home-hero__label">${escapeHTML(monthLabel(ym))} · đã chi</p>
-        <p class="home-hero__amt money" data-hero-amt data-v="${sum.expense}">${money(sum.expense)}</p>
-        <a class="home-hero__setup" href="#/settings">Nhập thu nhập để biết mỗi ngày tiêu được bao nhiêu ${ui.icon('chevron', 16)}</a>
+        <p class="home-hero__label">${escapeHTML(monthLabel(ym))}</p>
+        <p class="home-hero__wait">Đang tính, ghi thêm vài khoản nhé</p>
+        ${plan.spent ? `<p class="home-hero__meta">Đã chi <b>${moneyShort(plan.spent)}</b> tháng này</p>` : ''}
+        <a class="home-hero__setup" href="#/profile?section=incomes">Nhập thu nhập để tính nhanh hơn ${ui.icon('chevron', 16)}</a>
       </section>`;
     }
-    const over = room < 0;
-    return `<section class="card card--hero home-hero ${level}" data-hero role="link" tabindex="0" aria-label="Hôm nay có thể tiêu khoảng ${moneyShort(perDay)}. Chạm để xem báo cáo">
-      <p class="home-hero__label">${over ? 'Tháng này đã vượt' : 'Hôm nay có thể tiêu'}</p>
-      <p class="home-hero__amt money" data-hero-amt data-prefix="${over ? '' : '~'}" data-v="${over ? -room : Math.round(perDay)}">${over ? money(-room) : '~' + money(Math.round(perDay / 1000) * 1000)}</p>
-      <div class="home-hero__bar" role="progressbar" aria-label="Đã chi so với ${moneyShort(limit)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(pct)}"><span style="width:${pct}%"></span></div>
-      <p class="home-hero__meta">Đã chi <b>${moneyShort(sum.expense)}</b> / ${moneyShort(limit)} tháng này${!over ? ` · còn ${moneyShort(Math.max(0, limit - sum.expense))}` : ''}</p>
-      ${sum.income ? `<div class="home-hero__foot"><span class="home-hero__in"><span class="home-hero__dot"></span>Thu tháng này</span><b class="money">${money(sum.income, { sign: true })}</b></div>` : ''}
+    // Có dữ liệu nhưng chưa có thu nhập/hạn mức nào
+    if (!plan.limit || plan.source === 'none') {
+      return `<section class="card card--hero home-hero" aria-label="Chi tiêu tháng này">
+        <p class="home-hero__label">${escapeHTML(monthLabel(ym))} · đã chi</p>
+        <p class="home-hero__amt money" data-hero-amt data-v="${Math.round(plan.spent)}">${money(Math.round(plan.spent))}</p>
+        <a class="home-hero__setup" href="#/profile?section=incomes">Nhập thu nhập để biết mỗi ngày tiêu được bao nhiêu ${ui.icon('chevron', 16)}</a>
+        ${foot}
+      </section>`;
+    }
+    const pct = Math.min(100, (plan.spent / plan.limit) * 100);
+    const over = !!plan.over;
+    const level = over ? 'is-over' : plan.spent / plan.limit >= 0.85 ? 'is-warn' : '';
+    const reasonCat = over && plan.overReason ? store.category(plan.overReason.categoryId) : null;
+    const left = Math.max(0, plan.limit - plan.spent);
+    return `<section class="card card--hero home-hero ${level}" data-hero role="link" tabindex="0" aria-label="${over ? `Tháng này đã chi hơn dự kiến ${moneyShort(-plan.room)}` : `Hôm nay có thể tiêu khoảng ${moneyShort(plan.perDay)}`}. Chạm để xem báo cáo">
+      ${over ? '<p class="home-hero__badge"><span class="badge badge--gold">Tháng này đã chi hơn dự kiến</span></p>' : '<p class="home-hero__label">Hôm nay có thể tiêu</p>'}
+      <p class="home-hero__amt money${over ? ' home-hero__amt--over' : ''}" data-hero-amt data-prefix="${over ? '' : '~'}" data-v="${over ? Math.round(-plan.room) : plan.perDay}">${over ? money(Math.round(-plan.room)) : '~' + money(plan.perDay)}</p>
+      ${reasonCat ? `<p class="home-hero__reason">Nhiều nhất: ${escapeHTML(reasonCat.icon || '')} ${escapeHTML(reasonCat.name)} ${moneyShort(plan.overReason.amount)}</p>` : ''}
+      <div class="home-hero__bar" role="progressbar" aria-label="Đã chi so với ${moneyShort(plan.limit)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(pct)}"><span style="width:${pct}%"></span></div>
+      <p class="home-hero__meta">Đã chi <b>${moneyShort(plan.spent)}</b> / ${moneyShort(plan.limit)} tháng này${!over ? ` · còn ${moneyShort(left)}` : ''}${plan.unpaid ? ` · đã trừ trước ${moneyShort(plan.unpaid)} sắp đến hạn` : ''}</p>
+      ${foot}
     </section>`;
   }
 
@@ -280,21 +334,25 @@ export function render(root, ctx) {
   function whoBadge(t) {
     if (!t.forWho || t.forWho === 'me' || t.type !== 'chi') return '';
     if (has(store, 'members') && store.members().length < 2) return '';
-    let ic = '👤', nm = 'Người ngoài';
+    let ic = '👤', nm = 'Người khác';
     if (t.forWho === 'ca-nha') { ic = '🏠'; nm = 'Cả nhà'; }
     else if (t.forWho !== 'khac') { const m = has(store, 'member') ? store.member(t.forWho) : null; ic = m?.icon || '👤'; nm = m?.name || ''; }
     return `<span class="home-row__who" title="${escapeHTML(nm)}" aria-label="cho ${escapeHTML(nm)}">${escapeHTML(ic)}</span>`;
   }
 
   function rowHTML(t) {
+    const save = t.type === 'de-danh' || (t.type === 'chi' && t.categoryId === 'tiet-kiem');
     const c = store.category(t.categoryId);
-    const title = t.note || c?.name || (t.type === 'thu' ? 'Khoản thu' : 'Khoản chi');
-    const sub = [c && t.note ? c.name : null, dateLabel(t.date)].filter(Boolean).join(' · ');
-    const amt = (t.type === 'thu' ? '+' : '−') + money(has(store, 'effectiveAmount') ? store.effectiveAmount(t) : t.amount);
+    const g = save && t.goalId && has(store, 'goal') ? store.goal(t.goalId) : null;
+    const title = t.note || (save ? 'Để dành' : c?.name) || (t.type === 'thu' ? 'Khoản thu' : 'Khoản chi');
+    const label = save ? (g ? `Để dành · ${g.title}` : 'Để dành') : t.settlesTxId ? 'Nhận lại tiền chia' : c && t.note ? c.name : null;
+    const sub = [label, dateLabel(t.date)].filter(Boolean).join(' · ');
+    const amt = (t.type === 'thu' ? '+' : save ? '→' : '−') + money(has(store, 'effectiveAmount') ? store.effectiveAmount(t) : t.amount);
+    const kind = t.type === 'thu' ? 'thu' : save ? 'save' : 'chi';
     return `<li><button class="row row--tap" data-tx="${escapeHTML(t.id)}">
-      <span class="row__icon home-row__icon home-row__icon--${t.type === 'thu' ? 'thu' : 'chi'}">${escapeHTML(c?.icon || '•')}${whoBadge(t)}</span>
+      <span class="row__icon home-row__icon home-row__icon--${kind}">${escapeHTML(save ? (g?.icon || c?.icon || '🐷') : c?.icon || '•')}${whoBadge(t)}</span>
       <span class="row__main"><span class="row__title">${escapeHTML(title)}</span><span class="row__sub">${escapeHTML(sub)}</span></span>
-      <span class="row__end money ${t.type === 'thu' ? 'amt-thu' : 'amt-chi'}">${amt}</span>
+      <span class="row__end money ${kind === 'thu' ? 'amt-thu' : kind === 'save' ? 'amt-save' : 'amt-chi'}">${amt}</span>
     </button></li>`;
   }
 
@@ -303,11 +361,13 @@ export function render(root, ctx) {
     const buckets = f?.buckets || [];
     if (!buckets.length) return '';
     let ok = 0, warn = 0, over = 0, withLimit = 0;
+    const savingJar = (b) => (has(store, 'isSavingBucket') ? store.isSavingBucket(b) : (b.categoryIds || []).every((id) => id === 'tiet-kiem'));
     buckets.forEach((b) => {
       const { spent = 0, limit = 0 } = sum.byBucket[b.id] || {};
       if (!limit) return;
       withLimit++;
       const r = spent / limit;
+      if (savingJar(b)) { ok++; return; } // hũ để dành: góp nhiều hơn là tốt, không tính "vượt"
       if (r > 1) over++; else if (r >= 0.8) warn++; else ok++;
     });
     const parts = [withLimit ? `${ok}/${withLimit} hũ ổn` : `${buckets.length} hũ`];
@@ -317,17 +377,17 @@ export function render(root, ctx) {
       <summary><span class="home-jarsum__ic" aria-hidden="true">🫙</span>
         <span class="home-jarsum__text"><b>${escapeHTML(f.name)}</b> · ${parts.join(' · ')}</span>
         <span class="home-jarsum__chev" aria-hidden="true">${ui.icon('chevron', 16)}</span></summary>
-      <div class="home-jars" role="list">${buckets.map((b) => jarHTML(b, sum.byBucket[b.id] || { spent: 0, limit: 0 })).join('')}</div>
+      <div class="home-jars" role="list">${buckets.map((b) => jarHTML(b, sum.byBucket[b.id] || { spent: 0, limit: 0 }, savingJar(b))).join('')}</div>
       <a class="home-link home-jarsum__edit" href="#/formulas">Đổi công thức ${ui.icon('chevron', 14)}</a>
     </details>`;
   }
 
-  function jarHTML(b, { spent, limit }) {
+  function jarHTML(b, { spent, limit }, saving = false) {
     const ratio = limit ? spent / limit : 0;
-    const cls = !limit ? '' : ratio > 1 ? 'is-over' : ratio >= 0.8 ? 'is-warn' : '';
+    const cls = !limit || saving ? (saving && ratio >= 1 ? 'is-done' : '') : ratio > 1 ? 'is-over' : ratio >= 0.8 ? 'is-warn' : '';
     const color = /^b[1-8]$/.test(b.color) ? b.color : 'b1';
     const left = limit - spent;
-    const sub = !limit ? 'Chưa đặt hạn mức' : left >= 0 ? `Còn ${moneyShort(left)}` : `Vượt ${moneyShort(-left)}`;
+    const sub = !limit ? 'Chưa đặt hạn mức' : saving ? (left > 0 ? `Còn ${moneyShort(left)} để đạt` : 'Đã đạt tháng này') : left >= 0 ? `Còn ${moneyShort(left)}` : `Vượt ${moneyShort(-left)}`;
     return `<button class="home-jar ${cls}" role="listitem" data-jar="${escapeHTML(b.id)}" style="--jar: var(--${color}); --jar-50: var(--${color}-50)">
       <span class="home-jar__top"><span class="home-jar__ic">${escapeHTML(b.icon || '🫙')}</span>
         ${limit ? `<span class="home-jar__pct">${Math.round(ratio * 100)}%</span>` : ''}</span>

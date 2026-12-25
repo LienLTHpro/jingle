@@ -2,7 +2,7 @@
 // Bản 2: thẻ xác nhận gọn — hạng mục + 3 gợi ý, hàng "viên" chi tiết (✨ = app đoán), tối đa 1 câu hỏi tùy chọn
 // theo chế độ ghi (Nhanh 0 · Cân bằng 1 · Chi tiết 3), không bao giờ chặn nút Lưu. Đặc tả: docs/PRODUCT_V2.md 8.1.
 import { money, moneyShort, dateLabel, dateVN, escapeHTML } from '../format.js';
-import { NECESSITY, MOODS, RELATIONS, ASK_WHO_CATS, LIKELY_RECURRING_CATS, VAGUE_NECESSITY_CATS, FREQS } from '../data/presets.js';
+import { NECESSITY, MOODS, RELATIONS, ASK_WHO_CATS, LIKELY_RECURRING_CATS, VAGUE_NECESSITY_CATS, FREQS, SPREAD_HINT_CATS } from '../data/presets.js';
 import * as voice from '../voice.js';
 
 const pad = (n) => String(n).padStart(2, '0');
@@ -370,23 +370,47 @@ function draftFromParse(store, r, text, input) {
     date: r.date || today(), time: r.time || nowHM(),
     accountId: null, toAccountId: null, forWho: null, necessity: null, fixed: null, planned: r.planned ?? null,
     place: r.place || null, tags: [...(r.tags || [])], mood: r.mood || null, split: null, goalId: r.goalId || null,
-    recurringId: null, repeat: r.repeat || null, auto: [],
+    recurringId: null, repeat: r.repeat || null, auto: [], toAccountId: null,
+    spreadMonths: r.spreadHint && r.spreadHint > 1 ? r.spreadHint : null,
   };
   const conf = {}, src = {};
   const parsed = new Set();
+  if (draft.type === 'de-danh') draft.categoryId = 'tiet-kiem';
+  // NT-25: loại đã học (người dùng từng sửa chi ↔ thu cho câu này) — chỉ khi parser không chắc (không ±, tín hiệu < 3)
+  const parserType = draft.type;
+  if (typeof store.learnedType === 'function' && !(r.typeStrength >= 3)) {
+    try {
+      const lt = store.learnedType(r.note || text);
+      if (lt && lt !== draft.type) {
+        draft.type = lt;
+        if (lt === 'de-danh') draft.categoryId = 'tiet-kiem';
+        else { const c = draft.categoryId && store.category(draft.categoryId); if (c && (c.kind !== lt || c.id === 'tiet-kiem')) draft.categoryId = lt === 'thu' ? 'duoc-cho' : null; }
+        src.type = 'history';
+      }
+    } catch { /* bỏ qua */ }
+  }
   if (r.forWho && r.forWho !== 'child?') { draft.forWho = r.forWho; conf.forWho = 1; parsed.add('forWho'); }
   if (r.necessityHint) { draft.necessity = r.necessityHint; parsed.add('necessity'); }
   if (r.accountHint && store.accounts) { const a = store.accounts().find((x) => x.kind === r.accountHint); if (a) { draft.accountId = a.id; parsed.add('accountId'); } }
   if (r.split && draft.amount) { draft.split = splitFrom(r.split, draft.amount); if (r.split.mine != null) draft.split.mineFixed = true; }
   ['place', 'tags', 'mood', 'goalId', 'planned'].forEach((f) => { if (!isEmpty(draft[f])) parsed.add(f); });
-  if (draft.type !== 'thu' && !draft.repeat && typeof store.matchRecurring === 'function' && draft.amount && draft.categoryId) {
-    try { const m = store.matchRecurring(draft); if (m) { draft.recurringId = m.id; draft.auto.push('recurringId'); } } catch { /* bỏ qua */ }
+  // NT-26: khớp khoản định kỳ trong kỳ hiện tại → gắn sẵn và hỏi 1 chạm "Đánh dấu đã trả…?"
+  let recMatch = null;
+  if (draft.type !== 'thu' && !draft.repeat && draft.amount && draft.categoryId) {
+    try {
+      if (typeof store.matchRecurringDue === 'function') recMatch = store.matchRecurringDue(draft);
+      else if (typeof store.matchRecurring === 'function') { const m = store.matchRecurring(draft); if (m) recMatch = { recurring: m, due: null }; }
+      if (recMatch) { draft.recurringId = recMatch.recurring.id; draft.auto.push('recurringId'); }
+    } catch { /* bỏ qua */ }
   }
   applySuggest(store, draft, conf, src);
+  if (draft.type === 'de-danh') { draft.forWho = null; draft.necessity = null; draft.auto = draft.auto.filter((f) => !['forWho', 'necessity', 'categoryId'].includes(f)); }
   if (!draft.accountId) draft.accountId = s.defaultAccountId || s.defaultSourceId || s.sources?.[0]?.id || null;
   const guessed = {};
   draft.auto.forEach((f) => { guessed[f] = draft[f]; });
-  return { draft, meta: { conf, src, guessed, parsed, childAmbiguous: r.forWho === 'child?', cands: r.categoryCandidates || [], forWhoPhrase: r.forWhoPhrase || null } };
+  if (parserType) guessed.type = parserType; // để store học khi người dùng đổi loại (NT-25)
+  return { draft, meta: { conf, src, guessed, parsed, childAmbiguous: r.forWho === 'child?', cands: r.categoryCandidates || [], forWhoPhrase: r.forWhoPhrase || null,
+    typeGuessed: !!r.typeGuessed, spreadHint: r.spreadHint || null, recMatch } };
 }
 
 // ======================================================================
@@ -401,6 +425,7 @@ export function openEditor(ctx, tx) {
     forWho: tx.forWho ?? null, necessity: tx.necessity ?? null, fixed: tx.fixed ?? null, planned: tx.planned ?? null,
     place: tx.place ?? null, tags: [...(tx.tags || [])], mood: tx.mood ?? null, split: tx.split ? JSON.parse(JSON.stringify(tx.split)) : null,
     goalId: tx.goalId ?? null, recurringId: tx.recurringId ?? null, repeat: null, auto: [...(tx.auto || [])],
+    spreadMonths: tx.spreadMonths ?? null,
   };
   renderConfirm(ctx, shell.box, {
     draft, meta: { conf: {}, src: {}, guessed: {}, parsed: new Set(), cands: [] },
@@ -471,10 +496,11 @@ function renderConfirm(ctx, box, { draft, meta, raw, input, photo, missing, edit
     <div class="cap-confirm">
       <div class="cap-ask" data-ask hidden></div>
 
-      <div class="segmented cap-type${canTransfer ? ' cap-type--3' : ''}" role="group" aria-label="Loại khoản">
-        <button type="button" data-type="chi">Khoản chi</button>
-        <button type="button" data-type="thu">Khoản thu</button>
-        ${canTransfer ? '<button type="button" data-type="chuyen">Chuyển ví</button>' : ''}
+      <div class="segmented cap-type cap-type--3${draft.type === 'chuyen' ? ' cap-type--4' : ''}" role="group" aria-label="Loại khoản">
+        <button type="button" data-type="chi">Chi</button>
+        <button type="button" data-type="thu">Thu</button>
+        <button type="button" data-type="de-danh">Để dành</button>
+        ${draft.type === 'chuyen' ? '<button type="button" data-type="chuyen">Chuyển ví</button>' : ''}
       </div>
 
       <div class="cap-amt" data-amtwrap>
@@ -490,6 +516,8 @@ function renderConfirm(ctx, box, { draft, meta, raw, input, photo, missing, edit
 
       <div class="cap-xfer" data-xfer hidden></div>
 
+      <div class="cap-block cap-save-to" data-saveblock hidden></div>
+
       <div class="cap-block" data-catblock>
         <div class="cap-label-row"><span class="cap-label">Hạng mục</span>
           <button type="button" class="cap-more" data-allcats>Khác ${ui.icon('chevron', 14)}</button></div>
@@ -497,6 +525,7 @@ function renderConfirm(ctx, box, { draft, meta, raw, input, photo, missing, edit
       </div>
 
       <div class="cap-pills" data-pills role="group" aria-label="Chi tiết khoản này"></div>
+      <div class="cap-spread" data-spread hidden></div>
 
       <input class="input cap-note" data-note maxlength="120" placeholder="Ghi chú" aria-label="Ghi chú" autocomplete="off" enterkeyhint="done">
 
@@ -526,6 +555,8 @@ function renderConfirm(ctx, box, { draft, meta, raw, input, photo, missing, edit
   const catsEl = $('[data-cats]');
   const pillsEl = $('[data-pills]');
   const noteEl = $('[data-note]');
+  const saveBlock = $('[data-saveblock]');
+  const spreadEl = $('[data-spread]');
   const saveBtn = $('[data-save]');
   const againBtn = $('[data-again]');
 
@@ -538,7 +569,7 @@ function renderConfirm(ctx, box, { draft, meta, raw, input, photo, missing, edit
     if (!id) return '';
     if (id === 'me') return 'Mình';
     if (id === 'ca-nha') return 'Cả nhà';
-    if (id === 'khac') return 'Người ngoài';
+    if (id === 'khac') return 'Người khác';
     return store.member?.(id)?.name || 'Chưa rõ';
   };
   const whoIcon = (id) => {
@@ -566,22 +597,63 @@ function renderConfirm(ctx, box, { draft, meta, raw, input, photo, missing, edit
     box.querySelectorAll('[data-type]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.type === draft.type)));
     box.querySelector('.cap-type').dataset.kind = draft.type || '';
     amtWrap.dataset.kind = draft.type || '';
-    sign.textContent = draft.type === 'thu' ? '+' : draft.type === 'chi' ? '−' : '';
+    sign.textContent = draft.type === 'thu' ? '+' : draft.type === 'chi' ? '−' : draft.type === 'de-danh' ? '→' : '';
     const xfer = draft.type === 'chuyen';
-    catBlock.hidden = xfer;
+    const save = draft.type === 'de-danh';
+    catBlock.hidden = xfer || save;
     xferEl.hidden = !xfer;
+    saveBlock.hidden = !save;
     if (xfer) renderXfer();
+    if (save) renderSaveTo();
+    renderSpread();
+  }
+
+  // ---------- Để dành: chọn mục tiêu + ví nhận (H1.4) ----------
+  function renderSaveTo() {
+    const gs = store.goals?.({ status: 'active' }) || [];
+    const dest = accounts.filter((a) => a.spendable === false && a.id !== draft.accountId);
+    const gOpts = [...gs.map((g) => ({ v: g.id, label: g.title, ic: g.icon || '🎯' })), { v: null, label: 'Không gắn' }];
+    const aOpts = [...dest.map((a) => ({ v: a.id, label: a.name, ic: a.icon })), { v: null, label: 'Giữ trong ví' }];
+    saveBlock.innerHTML = `${gs.length ? `<span class="cap-label">Cho mục tiêu</span>
+      <div class="chips cap-save-to__chips" data-g>${gOpts.map((o, i) => `<button type="button" class="chip" aria-pressed="${(o.v ?? null) === (draft.goalId ?? null)}" data-i="${i}">${o.ic ? `<span aria-hidden="true">${escapeHTML(o.ic)}</span>` : ''}${escapeHTML(o.label)}</button>`).join('')}</div>` : ''}
+      ${dest.length ? `<span class="cap-label">Vào ví (tùy chọn)</span>
+      <div class="chips cap-save-to__chips" data-a>${aOpts.map((o, i) => `<button type="button" class="chip" aria-pressed="${(o.v ?? null) === (draft.toAccountId ?? null)}" data-i="${i}">${o.ic ? `<span aria-hidden="true">${escapeHTML(o.ic)}</span>` : ''}${escapeHTML(o.label)}</button>`).join('')}</div>` : ''}
+      ${!gs.length && !dest.length ? '<p class="hint cap-save-to__hint">Khoản để dành không tính là đã chi. Thêm mục tiêu để biết còn bao lâu nữa thì đủ.</p>' : ''}`;
+    saveBlock.querySelectorAll('[data-g] [data-i]').forEach((b) => b.addEventListener('click', () => { draft.goalId = gOpts[+b.dataset.i].v; touch('goalId'); ui.vibrate(6); renderSaveTo(); renderPills(); refresh(); }));
+    saveBlock.querySelectorAll('[data-a] [data-i]').forEach((b) => b.addEventListener('click', () => { draft.toAccountId = aOpts[+b.dataset.i].v; ui.vibrate(6); renderSaveTo(); refresh(); }));
+  }
+
+  // ---------- Khoản đóng theo kỳ/năm: chia đều (H2) ----------
+  const SPREAD_OPTS = [1, 3, 6, 12];
+  function showSpread() {
+    if (draft.type !== 'chi') return false;
+    if (meta.spreadHint > 1 || Number(draft.spreadMonths) > 1) return true;
+    return Number(draft.amount) >= 2000000 && SPREAD_HINT_CATS.includes(draft.categoryId);
+  }
+  function renderSpread() {
+    const on = showSpread();
+    spreadEl.hidden = !on;
+    if (!on) { spreadEl.innerHTML = ''; return; }
+    const cur = Number(draft.spreadMonths) > 1 ? Number(draft.spreadMonths) : 1;
+    const opts = SPREAD_OPTS.includes(cur) ? SPREAD_OPTS : [...SPREAD_OPTS, cur].sort((a, b) => a - b);
+    spreadEl.innerHTML = `<span class="cap-spread__label">Đóng cho</span>
+      <div class="chips cap-spread__chips" role="group" aria-label="Khoản này đóng cho mấy tháng">${opts.map((n) => `<button type="button" class="chip" aria-pressed="${n === cur}" data-n="${n}">${n} tháng</button>`).join('')}</div>
+      ${cur > 1 && Number(draft.amount) > 0 ? `<span class="cap-spread__sub">Tính đều ${moneyShort(Math.round(Number(draft.amount) / cur))}/tháng vào hũ và số có thể tiêu</span>` : ''}`;
+    spreadEl.querySelectorAll('[data-n]').forEach((b) => b.addEventListener('click', () => { const n = +b.dataset.n; draft.spreadMonths = n > 1 ? n : null; touch('spreadMonths'); ui.vibrate(6); renderSpread(); }));
   }
   box.querySelectorAll('[data-type]').forEach((b) => b.addEventListener('click', () => setType(b.dataset.type)));
   function setType(t) {
     if (editTx && (editTx.type === 'chuyen') !== (t === 'chuyen')) { ui.toast('Khoản chuyển ví không đổi sang chi/thu được — xoá rồi ghi lại nhé'); return; }
     answered.add('type');
     if (draft.type === t) { refresh(); return; }
+    const prev = draft.type;
     draft.type = t;
     const cur = draft.categoryId && store.category(draft.categoryId);
     if (t === 'chuyen') { draft.categoryId = null; if (!draft.toAccountId) draft.toAccountId = accounts.find((a) => a.id !== draft.accountId)?.id || null; }
-    else if (cur && cur.kind !== t) draft.categoryId = null;
-    if (t !== 'chi') { draft.forWho = null; draft.necessity = null; draft.split = null; }
+    else if (t === 'de-danh') { draft.categoryId = 'tiet-kiem'; if (prev === 'chuyen') draft.toAccountId = null; }
+    else if ((cur && cur.kind !== t) || draft.categoryId === 'tiet-kiem') draft.categoryId = null;
+    if (prev === 'de-danh' && t !== 'chuyen') draft.toAccountId = null;
+    if (t !== 'chi') { draft.forWho = null; draft.necessity = null; draft.split = null; draft.spreadMonths = null; }
     ui.vibrate(6);
     reguess();
     renderType(); renderCats(); renderPills(); refresh();
@@ -665,6 +737,7 @@ function renderConfirm(ctx, box, { draft, meta, raw, input, photo, missing, edit
       <span class="cap-cat__ic">${escapeHTML(c.icon || '•')}</span><span class="cap-cat__name">${escapeHTML(c.name)}</span></button>`;
   }
   function pickCat(id) {
+    if (id === 'tiet-kiem') { setType('de-danh'); return; }
     draft.categoryId = id;
     const c = store.category(id);
     if (c && c.kind !== draft.type) { draft.type = c.kind; renderType(); }
@@ -678,6 +751,7 @@ function renderConfirm(ctx, box, { draft, meta, raw, input, photo, missing, edit
     const kind = draft.type || 'chi';
     catsEl.innerHTML = candidateCats(kind).filter(Boolean).map(catBtn).join('');
     catsEl.querySelectorAll('[data-cat]').forEach((b) => b.addEventListener('click', () => pickCat(b.dataset.cat)));
+    renderSpread();
   }
   $('[data-allcats]').addEventListener('click', () => {
     const kind = draft.type === 'thu' ? 'thu' : 'chi';
@@ -693,7 +767,7 @@ function renderConfirm(ctx, box, { draft, meta, raw, input, photo, missing, edit
       value: () => draft.forWho && whoName(draft.forWho), icon: () => whoIcon(draft.forWho) },
     { f: 'necessity', label: 'Mức cần thiết', ghost: 'Mức cần thiết', when: isChi,
       value: () => NECESSITY.find((n) => n.id === draft.necessity)?.name, icon: () => NECESSITY.find((n) => n.id === draft.necessity)?.icon || '🟢' },
-    { f: 'place', label: 'Nơi chi', ghost: 'Nơi chi', when: () => draft.type !== 'chuyen', value: () => draft.place, icon: () => '🏪' },
+    { f: 'place', label: 'Nơi chi', ghost: 'Nơi chi', when: () => draft.type !== 'chuyen' && draft.type !== 'de-danh', value: () => draft.place, icon: () => '🏪' },
     { f: 'accountId', label: 'Ví', when: () => draft.type !== 'chuyen' && accounts.length > 0,
       value: () => accounts.find((a) => a.id === draft.accountId)?.name, icon: () => accounts.find((a) => a.id === draft.accountId)?.icon || '💳' },
     { f: 'when', label: 'Thời gian', when: () => true, value: () => `${dateLabel(draft.date)}${draft.time ? ' ' + draft.time : ''}`, icon: () => '🕒' },
@@ -701,7 +775,7 @@ function renderConfirm(ctx, box, { draft, meta, raw, input, photo, missing, edit
       value: () => (draft.repeat ? repeatLabel(draft.repeat) : draft.recurringId ? (store.recurring?.(draft.recurringId)?.name || 'Định kỳ') : null), icon: () => '🔁' },
     { f: 'tags', label: 'Thẻ', ghost: 'Thẻ', when: () => true, value: () => (draft.tags?.length ? draft.tags.map((t) => '#' + t).join(' ') : null), icon: () => '' },
     { f: 'split', label: 'Chia tiền', ghost: 'Chia tiền', when: isChi, value: () => (draft.split ? (draft.split.mine === 0 ? 'Trả hộ' : `Phần mình ${moneyShort(draft.split.mine)}`) : null), icon: () => '➗' },
-    { f: 'goalId', label: 'Mục tiêu', ghost: 'Mục tiêu', when: () => (store.goals?.({ status: 'active' }) || []).length > 0 && draft.type !== 'thu',
+    { f: 'goalId', label: 'Mục tiêu', ghost: 'Mục tiêu', when: () => (store.goals?.({ status: 'active' }) || []).length > 0 && draft.type === 'chi',
       value: () => (draft.goalId ? store.goal?.(draft.goalId)?.title : null), icon: () => store.goal?.(draft.goalId)?.icon || '🎯' },
     { f: 'mood', label: 'Cảm xúc', ghost: 'Cảm xúc', when: () => isChi() && !!settings.trackMood,
       value: () => MOODS.find((m) => m.id === draft.mood)?.name, icon: () => MOODS.find((m) => m.id === draft.mood)?.icon || '😊' },
@@ -741,9 +815,20 @@ function renderConfirm(ctx, box, { draft, meta, raw, input, photo, missing, edit
           <span class="row__main"><span class="row__title">${escapeHTML(d.label)}</span><span class="row__sub">${escapeHTML(v || 'Chưa có')}${isAuto(d.f) && v ? ' · ✨ Jingle đoán' : ''}</span></span>
           <span class="cap-detail__go" aria-hidden="true">${ui.icon('chevron', 16)}</span></button></li>`;
       }).join('')}</ul>
+      ${canTransfer && !editTx && draft.type !== 'chuyen' ? `<button type="button" class="btn btn--ghost btn--block" data-xferbtn>⇄ Đây là chuyển tiền giữa 2 ví</button>` : ''}
       ${raw ? `<p class="cap-raw">Câu gốc: “${escapeHTML(raw.length > 200 ? raw.slice(0, 200) + '…' : raw)}”</p>` : ''}`,
     });
     s.el.classList.add('cap-picker');
+    s.body.querySelector('[data-xferbtn]')?.addEventListener('click', () => {
+      s.close();
+      const seg = box.querySelector('.cap-type');
+      if (!seg.querySelector('[data-type="chuyen"]')) {
+        seg.insertAdjacentHTML('beforeend', '<button type="button" data-type="chuyen">Chuyển ví</button>');
+        seg.classList.add('cap-type--4');
+        seg.querySelector('[data-type="chuyen"]').addEventListener('click', () => setType('chuyen'));
+      }
+      setType('chuyen');
+    });
     s.body.querySelectorAll('[data-f]').forEach((b) => b.addEventListener('click', () => { s.close(); setTimeout(() => openPicker(b.dataset.f), 120); }));
   }
 
@@ -766,7 +851,7 @@ function renderConfirm(ctx, box, { draft, meta, raw, input, photo, missing, edit
   function openPicker(f) {
     if (f === 'forWho') {
       const opts = [{ v: 'me', label: 'Mình', ic: '🙂' }, ...members.filter((m) => !m.isSelf).map((m) => ({ v: m.id, label: m.name, ic: whoIcon(m.id) })),
-        { v: 'ca-nha', label: 'Cả nhà', ic: '🏠' }, { v: 'khac', label: 'Người ngoài', ic: '👤' }, { v: null, label: 'Chưa rõ' }];
+        { v: 'ca-nha', label: 'Cả nhà', ic: '🏠' }, { v: 'khac', label: 'Người khác', ic: '👤' }, { v: null, label: 'Chưa rõ' }];
       const s = simplePicker('Khoản này cho ai?', opts, draft.forWho, (v) => setField('forWho', v),
         `<a class="cap-picker__link" href="#/members?new=1" data-addmem>＋ Thêm thành viên gia đình</a>`);
       s.body.querySelector('[data-addmem]')?.addEventListener('click', () => { s.close(); onClose(); });
@@ -803,7 +888,7 @@ function renderConfirm(ctx, box, { draft, meta, raw, input, photo, missing, edit
       return;
     }
     if (f === 'accountId') {
-      simplePicker(draft.type === 'thu' ? 'Tiền vào ví nào?' : 'Trả từ ví nào?', accounts.map((a) => ({ v: a.id, label: a.name, ic: a.icon })), draft.accountId, (v) => setField('accountId', v));
+      simplePicker(draft.type === 'thu' ? 'Tiền vào ví nào?' : draft.type === 'de-danh' ? 'Lấy từ ví nào?' : 'Trả từ ví nào?', accounts.map((a) => ({ v: a.id, label: a.name, ic: a.icon })), draft.accountId, (v) => setField('accountId', v));
       return;
     }
     if (f === 'when') { openWhen(); return; }
@@ -993,8 +1078,16 @@ function renderConfirm(ctx, box, { draft, meta, raw, input, photo, missing, edit
   // ---------- Câu hỏi tùy chọn: tối đa theo chế độ, không chặn Lưu ----------
   function skipped(id) { try { return !!store.questionSkipped?.(draft, id); } catch { return false; } }
   function pickQuestion() {
-    if (!V2 || optShown >= qLimit || draft.type !== 'chi' || !draft.categoryId) return null;
     const ok = (id) => !optDone.has(id) && !skipped(id);
+    // NT-26: đã gắn sẵn khoản định kỳ khớp → hỏi 1 chạm (không tính vào giới hạn câu hỏi, không chặn Lưu)
+    if (V2 && !editTx && meta.recMatch && ok('recMatch') && draft.recurringId === meta.recMatch.recurring.id && !touched.has('recurringId')) {
+      const r = meta.recMatch.recurring;
+      const due = meta.recMatch.due;
+      const when = due ? (r.freq === 'year' ? ` năm ${due.slice(0, 4)}` : r.freq === 'week' ? ` (hạn ${dateLabel(due)})` : ` tháng ${Number(due.slice(5, 7))}`) : ' kỳ này';
+      return { id: 'recMatch', free: true, q: `Đánh dấu đã trả ${r.name}${when}?`, opts: [{ v: true, label: 'Đã trả', ic: '✓' }, { v: false, label: 'Không phải khoản này' }],
+        apply: (v) => { if (!v) draft.recurringId = null; touch('recurringId'); renderPills(); } };
+    }
+    if (!V2 || optShown >= qLimit || draft.type !== 'chi' || !draft.categoryId) return null;
     // 1. chi cho ai
     if (ok('forWho') && !touched.has('forWho') && members.length >= 2) {
       const catOk = ASK_WHO_CATS.includes(draft.categoryId) && (draft.categoryId !== 'con-cai' || kids.length > 1);
@@ -1046,7 +1139,8 @@ function renderConfirm(ctx, box, { draft, meta, raw, input, photo, missing, edit
       askEl.innerHTML = `<div class="cap-ask__q"><span class="cap-ask__dot">?</span><span>${q}</span>${total > 1 ? `<span class="cap-ask__step">${idx}/${total}</span>` : ''}</div>
         ${k === 'type' ? `<div class="cap-ask__big">
           <button type="button" class="cap-big cap-big--chi" data-pick="chi"><span>💸</span>Khoản chi</button>
-          <button type="button" class="cap-big cap-big--thu" data-pick="thu"><span>💰</span>Khoản thu</button></div>` : ''}`;
+          <button type="button" class="cap-big cap-big--thu" data-pick="thu"><span>💰</span>Khoản thu</button>
+          <button type="button" class="cap-big cap-big--save" data-pick="de-danh"><span>🐷</span>Để dành</button></div>` : ''}`;
       askEl.querySelectorAll('[data-pick]').forEach((b) => b.addEventListener('click', () => setType(b.dataset.pick)));
       askEl.classList.remove('is-in'); void askEl.offsetWidth; askEl.classList.add('is-in');
       box.classList.toggle('is-asking-type', k === 'type');
@@ -1063,7 +1157,7 @@ function renderConfirm(ctx, box, { draft, meta, raw, input, photo, missing, edit
     lastAskKey = key;
     curOpt = q;
     if (!q) { askEl.hidden = true; askEl.innerHTML = ''; return; }
-    optShown++;
+    if (!q.free) optShown++;
     askEl.hidden = false;
     askEl.className = 'cap-ask cap-ask--opt';
     askEl.innerHTML = `<div class="cap-ask__q"><span>${escapeHTML(q.q)}</span>
@@ -1103,15 +1197,26 @@ function renderConfirm(ctx, box, { draft, meta, raw, input, photo, missing, edit
     if (!V2) return base;
     const chi = draft.type === 'chi';
     const sp = chi && draft.split ? { total: base.amount, mine: Math.min(base.amount, draft.split.mine), people: draft.split.people.map(({ name, memberId, amount, settled }) => ({ name, ...(memberId ? { memberId } : {}), amount, settled: !!settled })) } : null;
+    if (draft.type === 'de-danh') {
+      return { ...base, categoryId: 'tiet-kiem', goalId: draft.goalId || null, toAccountId: draft.toAccountId || null, place: null, tags: draft.tags || [],
+        forWho: null, necessity: null, split: null, recurringId: draft.recurringId || null, spreadMonths: null, auto: (draft.auto || []).filter((f) => !touched.has(f)) };
+    }
     return {
       ...base,
+      spreadMonths: chi && Number(draft.spreadMonths) > 1 ? Number(draft.spreadMonths) : null,
       forWho: chi ? draft.forWho ?? null : null, necessity: chi ? draft.necessity ?? null : null,
       fixed: draft.fixed ?? null, planned: chi ? draft.planned ?? null : null, place: draft.place || null,
       tags: draft.tags || [], mood: chi ? draft.mood ?? null : null, split: sp, goalId: draft.goalId || null,
       recurringId: draft.recurringId || null, auto: (draft.auto || []).filter((f) => !touched.has(f)),
     };
   }
+  /** NT-10: lưu thất bại (bộ nhớ đầy…) thì không báo "Đã ghi" — app.js hiện toast lỗi. */
+  const saveFailed = () => { try { return !!store.lastSaveError?.(); } catch { return false; } };
   function toastText(p) {
+    if (p.type === 'de-danh') {
+      const g = p.goalId && store.goal?.(p.goalId);
+      return `Đã để dành ${money(p.amount)}${g ? ' · ' + g.title : ''}`;
+    }
     const cat = store.category(p.categoryId);
     const who = p.forWho && p.forWho !== 'me' ? whoName(p.forWho) : '';
     return `Đã ghi ${money(p.amount)}${cat ? ' · ' + cat.name : ''}${who ? ' · ' + who : ''}`;
@@ -1131,7 +1236,7 @@ function renderConfirm(ctx, box, { draft, meta, raw, input, photo, missing, edit
       if (draft.type === 'chuyen') patch.toAccountId = draft.toAccountId;
       store.updateTransaction(editTx.id, patch);
       ui.vibrate(15);
-      ui.toast(`Đã cập nhật ${money(p.amount)}`, { type: 'ok' });
+      if (!saveFailed()) ui.toast(`Đã cập nhật ${money(p.amount)}`, { type: 'ok' });
       onSaved(false);
       return;
     }
@@ -1139,7 +1244,7 @@ function renderConfirm(ctx, box, { draft, meta, raw, input, photo, missing, edit
       const tx = store.transfer({ fromId: draft.accountId, toId: draft.toAccountId, amount: p.amount, date: p.date, note: p.note || 'Chuyển tiền' });
       ui.vibrate(15);
       const from = accounts.find((a) => a.id === draft.accountId)?.name, to = accounts.find((a) => a.id === draft.toAccountId)?.name;
-      ui.toast(`Đã chuyển ${money(p.amount)} · ${from} → ${to}`, { type: 'ok', action: 'Hoàn tác', duration: 4500, onAction: () => { store.deleteTransaction(tx.id); ui.toast('Đã bỏ khoản vừa ghi'); } });
+      if (!saveFailed()) ui.toast(`Đã chuyển ${money(p.amount)} · ${from} → ${to}`, { type: 'ok', action: 'Hoàn tác', duration: 4500, onAction: () => { store.deleteTransaction(tx.id); ui.toast('Đã bỏ khoản vừa ghi'); } });
       onSaved(!!again);
       return;
     }
@@ -1148,9 +1253,13 @@ function renderConfirm(ctx, box, { draft, meta, raw, input, photo, missing, edit
     if (V2 && draft.repeat && !draft.recurringId) p.repeat = draft.repeat;
     const guessed = {};
     Object.entries(meta.guessed || {}).forEach(([f, v]) => { guessed[f] = v; });
-    const tx = store.addTransaction({ ...p, input: input || 'text', raw: raw || '' }, V2 ? { guessed } : undefined);
+    let tx;
+    try { tx = store.addTransaction({ ...p, input: input || 'text', raw: raw || '' }, V2 ? { guessed } : undefined); } catch (e) {
+      console.warn(e); ui.toast('Chưa lưu được: số tiền không hợp lệ', { type: 'danger' }); return;
+    }
     const createdRec = V2 && store.recurrings && store.recurrings().length > recBefore ? tx.recurringId : null;
     ui.vibrate(15);
+    if (saveFailed()) { onSaved(false); return; }
     ui.toast(toastText(p) + (createdRec ? ' · 🔁 đã đặt lặp lại' : ''), {
       type: 'ok', action: 'Hoàn tác', duration: 4500,
       onAction: () => { store.deleteTransaction(tx.id); if (createdRec) store.deleteRecurring?.(createdRec); ui.toast('Đã bỏ khoản vừa ghi'); },
@@ -1201,12 +1310,13 @@ function renderMulti(ctx, box, { list, raw, input, onClose, onSaved }) {
   const items = list.map((r) => {
     const { draft, meta } = draftFromParse(store, r, raw, input);
     if (!draft.type) draft.type = 'chi';
+    if (draft.type === 'de-danh') draft.categoryId = 'tiet-kiem';
     if (!draft.categoryId) draft.categoryId = draft.type === 'thu' ? 'khac-thu' : 'khac-chi';
     return { draft, meta, on: true };
   });
   function draw() {
     const n = items.filter((x) => x.on).length;
-    const total = items.filter((x) => x.on).reduce((s, x) => s + (x.draft.type === 'thu' ? 0 : Number(x.draft.amount) || 0), 0);
+    const total = items.filter((x) => x.on).reduce((s, x) => s + (x.draft.type === 'chi' ? Number(x.draft.amount) || 0 : 0), 0);
     box.innerHTML = `${headHTML(`Mình nghe được ${items.length} khoản`, ctx)}
       <ul class="list card card--flush cap-multi">${items.map((x, i) => {
         const c = store.category(x.draft.categoryId);
@@ -1214,7 +1324,7 @@ function renderMulti(ctx, box, { list, raw, input, onClose, onSaved }) {
           <span class="cap-multi__check${x.on ? ' is-on' : ''}" aria-hidden="true">${x.on ? ui.icon('check', 16) : ''}</span>
           <span class="row__icon" aria-hidden="true">${escapeHTML(c?.icon || '•')}</span>
           <span class="row__main"><span class="row__title">${escapeHTML(x.draft.note || c?.name || 'Khoản')}</span><span class="row__sub">${escapeHTML(c?.name || '')}</span></span>
-          <span class="row__end money ${x.draft.type === 'thu' ? 'amt-thu' : 'amt-chi'}">${x.draft.type === 'thu' ? '+' : '−'}${money(x.draft.amount)}</span></button></li>`;
+          <span class="row__end money ${x.draft.type === 'thu' ? 'amt-thu' : x.draft.type === 'de-danh' ? 'amt-save' : 'amt-chi'}">${x.draft.type === 'thu' ? '+' : x.draft.type === 'de-danh' ? '→' : '−'}${money(x.draft.amount)}</span></button></li>`;
       }).join('')}</ul>
       <p class="cap-raw">Bạn ${input === 'voice' ? 'nói' : 'nhập'}: “${escapeHTML(raw.length > 120 ? raw.slice(0, 120) + '…' : raw)}”</p>
       <div class="cap-actions cap-actions--one">
@@ -1226,12 +1336,17 @@ function renderMulti(ctx, box, { list, raw, input, onClose, onSaved }) {
       const saved = [];
       for (const x of items.filter((y) => y.on)) {
         const d = x.draft;
-        saved.push(store.addTransaction({
-          type: d.type, amount: d.amount, categoryId: d.categoryId, note: d.note, date: d.date, time: d.time, accountId: d.accountId, sourceId: d.accountId,
-          forWho: d.forWho, necessity: d.necessity, place: d.place, tags: d.tags, auto: d.auto, input: input || 'text', raw,
-        }, { guessed: x.meta.guessed }));
+        try {
+          saved.push(store.addTransaction({
+            type: d.type, amount: d.amount, categoryId: d.categoryId, note: d.note, date: d.date, time: d.time, accountId: d.accountId, sourceId: d.accountId,
+            forWho: d.forWho, necessity: d.necessity, place: d.place, tags: d.tags, auto: d.auto, input: input || 'text', raw,
+            goalId: d.goalId || null, recurringId: d.recurringId || null, spreadMonths: d.type === 'chi' && d.spreadMonths > 1 ? d.spreadMonths : null,
+          }, { guessed: x.meta.guessed }));
+        } catch (e) { console.warn(e); }
       }
       ui.vibrate(15);
+      const failed = (() => { try { return !!store.lastSaveError?.(); } catch { return false; } })();
+      if (failed || !saved.length) { onSaved(false); return; }
       ui.toast(`Đã ghi ${saved.length} khoản · ${money(saved.reduce((s, t) => s + t.amount, 0))}`, {
         type: 'ok', action: 'Hoàn tác', duration: 4500,
         onAction: () => { if (store.deleteTransactions) store.deleteTransactions(saved.map((t) => t.id)); else saved.forEach((t) => store.deleteTransaction(t.id)); ui.toast('Đã bỏ các khoản vừa ghi'); },
