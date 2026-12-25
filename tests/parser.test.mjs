@@ -1,6 +1,6 @@
 // Test bộ hiểu câu. Chạy: node tests/parser.test.mjs
 import assert from 'node:assert/strict';
-import { parseEntry, parseAmount, normalize } from '../js/parser.js';
+import { parseEntry, parseEntries, parseAmount, normalize } from '../js/parser.js';
 
 const NOW = new Date(2026, 10, 26, 10, 0); // Thứ Năm 26/11/2026 10:00
 let pass = 0, fail = 0;
@@ -107,6 +107,72 @@ check('categories tùy chỉnh', () => {
   assert.equal(r.type, 'chi');
 });
 check('không truyền tùy chọn', () => assert.equal(parseEntry('phở 40k').amount, 40000));
+
+/* ---------- Bản 2 (docs/PRODUCT_V2.md mục 6.6) ---------- */
+const MEMBERS = [
+  { id: 'me', name: 'Li', relation: 'ban-than', isSelf: true, aliases: [] },
+  { id: 'c1', name: 'Bé Na', relation: 'con', aliases: ['na'] },
+  { id: 'c2', name: 'Bin', relation: 'con', aliases: [] },
+  { id: 'm1', name: 'Mẹ', relation: 'bo-me', aliases: [] },
+];
+const GOALS = [{ id: 'g1', title: 'Quỹ dự phòng' }, { id: 'g2', title: 'Quỹ du học cho Bin' }];
+function entry2(text, exp, extra = {}) {
+  check(`v2 parseEntry("${text}")`, () => {
+    const r = parseEntry(text, { now: NOW, members: MEMBERS, goals: GOALS, ...extra });
+    for (const [k, v] of Object.entries(exp)) {
+      assert.deepEqual(r[k], v, `${k}: nhận ${JSON.stringify(r[k])}, cần ${JSON.stringify(v)}\n   kết quả: ${JSON.stringify(r)}`);
+    }
+  });
+}
+entry2('mua váy cho bé Na ở Aeon 450k', { type: 'chi', amount: 450000, categoryId: 'mua-sam', forWho: 'c1', place: 'Aeon' });
+entry2('đóng học phí cho con 4tr5', { categoryId: 'con-cai', forWho: 'child?', amount: 4500000 });
+entry2('biếu mẹ 2 triệu', { type: 'chi', forWho: 'm1', categoryId: 'hieu-hi', amount: 2000000 });
+entry2('mẹ cho 2 triệu', { type: 'thu', categoryId: 'duoc-cho', forWho: null, amount: 2000000 });
+entry2('đi chợ Winmart 320k', { categoryId: 'di-cho', place: 'Winmart', forWho: null, amount: 320000 });
+entry2('tiền internet 220k hằng tháng ngày 10', { categoryId: 'hoa-don', repeat: { freq: 'month', day: 10 }, amount: 220000, date: '2026-11-26', note: 'Tiền internet' });
+entry2('đóng bảo hiểm nhân thọ mỗi năm 12 triệu', { categoryId: 'bao-hiem', repeat: { freq: 'year' }, amount: 12000000 });
+entry2('ăn lẩu chia đôi với Lan 600k', { categoryId: 'an-uong', split: { people: 2, names: ['Lan'], mine: null, onBehalf: false }, amount: 600000 });
+check('v2 "trả hộ chị Hà tiền taxi 150k" → di-lai, onBehalf', () => {
+  const r = parseEntry('trả hộ chị Hà tiền taxi 150k', { now: NOW, members: MEMBERS });
+  assert.equal(r.categoryId, 'di-lai'); assert.equal(r.split.onBehalf, true); assert.equal(r.amount, 150000);
+  assert.deepEqual(r.split.names, ['chị Hà']);
+});
+entry2('lỡ tay mua son 350k trên Shopee', { categoryId: 'mua-sam', place: 'Shopee', necessityHint: 'boc-dong', planned: false, amount: 350000 });
+entry2('cà phê Highlands 55k bằng tiền mặt', { place: 'Highlands', accountHint: 'tien-mat', categoryId: 'an-uong', amount: 55000, note: 'Cà phê Highlands' });
+entry2('gửi tiết kiệm quỹ du học 5 triệu', { categoryId: 'tiet-kiem', goalId: 'g2', amount: 5000000 });
+entry2('#tet mua bánh chưng 300k', { tags: ['tet'], amount: 300000, note: 'Mua bánh chưng' });
+entry2('tự thưởng đi spa 800k', { mood: 'tu-thuong', amount: 800000 });
+check('v2 parseEntries("phở 45k, gửi xe 5k") → 2 khoản', () => {
+  const list = parseEntries('phở 45k, gửi xe 5k', { now: NOW });
+  assert.equal(list.length, 2);
+  assert.equal(list[0].amount, 45000); assert.equal(list[0].categoryId, 'an-uong');
+  assert.equal(list[1].amount, 5000); assert.equal(list[1].categoryId, 'di-lai');
+});
+// thêm
+entry2('mua sữa cho na 300k', { forWho: 'c1', amount: 300000 }); // AC12
+entry2('mua áo cho mình 300k', { forWho: 'me', categoryId: 'mua-sam' });
+entry2('đi ăn cả nhà 1tr2', { forWho: 'ca-nha', categoryId: 'an-uong', amount: 1200000 });
+entry2('học thêm cho Bin 1tr', { forWho: 'c2', categoryId: 'con-cai' });
+entry2('tiền nhà 6 triệu ngày 5 hằng tháng', { categoryId: 'nha-cua', repeat: { freq: 'month', day: 5 }, amount: 6000000 });
+entry2('ăn trưa ở Quán Bà Ba 50k', { place: 'Quán Bà Ba', categoryId: 'an-uong', amount: 50000 });
+entry2('nạp momo 500k', { accountHint: 'vi-dien-tu', place: null });
+entry2('grab đi làm 62.000đ', { place: 'Grab', categoryId: 'di-lai' });
+entry2('cho bé đi học bơi 500k', { forWho: 'child?' });
+entry2('đặt đồ ăn đang sale 120k', { mood: 'khuyen-mai' });
+entry2('mua đồ theo kế hoạch 2 triệu', { planned: true });
+entry2('ăn tối chia 3 người 900k', { split: { people: 3, names: [], mine: null, onBehalf: false } });
+entry2('ăn lẩu 600k phần mình 200k', { amount: 600000, split: { people: null, names: [], mine: 200000, onBehalf: false } });
+check('v2 parseEntries 3 khoản có "và", không tách khi phần không có tiền', () => {
+  assert.equal(parseEntries('phở 45k, gửi xe 5k và cà phê 30k', { now: NOW }).length, 3);
+  assert.equal(parseEntries('ăn lẩu chia với Lan và Hà 900k', { now: NOW }).length, 1);
+  assert.equal(parseEntries('1,5 triệu tiền điện', { now: NOW }).length, 1);
+  const l = parseEntries('hôm qua phở 45k, gửi xe 5k', { now: NOW });
+  assert.equal(l[1].date, '2026-11-25');
+});
+check('v2: không có thành viên thì "cho mẹ" → forWho null, phrase giữ lại', () => {
+  const r = parseEntry('chuyển khoản cho mẹ 3 triệu', { now: NOW });
+  assert.equal(r.forWho, null); assert.equal(r.forWhoPhrase, 'mẹ'); assert.equal(r.accountHint, 'ngan-hang');
+});
 
 /* ---------- parseAmount ---------- */
 amount('700k', 700000);
