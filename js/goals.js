@@ -41,6 +41,15 @@ export const RETIRE_RESERVE_PCT = Object.freeze({ health: 10, home: 4, family: 3
 const num = (v, d = 0) => (Number.isFinite(Number(v)) ? Number(v) : d);
 const round = (v) => Math.round(num(v));
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+/** Tiền gọn để ghép vào câu: 125tr, 1,2 tỷ, 300k. */
+function vndShort(n) {
+  const v = Math.round(num(n));
+  const f = (x) => String(Math.round(x * 10) / 10).replace('.', ',');
+  if (Math.abs(v) >= 1e9) return `${f(v / 1e9)} tỷ`;
+  if (Math.abs(v) >= 1e6) return `${f(v / 1e6)}tr`;
+  if (Math.abs(v) >= 1e3) return `${Math.round(v / 1e3)}k`;
+  return `${v}đ`;
+}
 
 /** Gộp giả định người dùng với mặc định, ép kiểu số. */
 export function withAssumptions(a = {}) {
@@ -246,13 +255,14 @@ export function planHouse({ price, downPaymentPct = 30, years = 5, currentSaving
 // ---------------------------------------------------------------- DU HỌC
 
 /**
- * Kế hoạch du học.
+ * Kế hoạch du học — theo từng năm học (H6).
  * annualCost: học phí + sinh hoạt phí 1 năm theo GIÁ HÔM NAY (VND).
- * Năm học thứ k (k = 0..studyYears−1) tốn annualCost × (1 + lạm phát học phí)^(yearsUntilStart + k).
- * Dự phòng mặc định 15% (khoảng khuyên dùng 10–15%): visa, vé máy bay, bảo hiểm du học, biến động tỷ giá.
- * Thận trọng: coi như cần đủ toàn bộ trước ngày lên đường.
+ * Năm học thứ k (k = 0..studyYears−1) tốn annualCost × (1 + lạm phát học phí)^(yearsUntilStart + k), đóng đầu năm học đó.
+ * Cần có sẵn trước ngày lên đường (upfront) = năm 1 + dự phòng (mặc định 15% của năm 1: visa, vé máy bay,
+ * bảo hiểm du học, biến động tỷ giá). Các năm sau đóng dần trong lúc con đang học (laterYearsMonthly ≈ năm 2 / 12).
+ * monthlySaving = PMT để đủ upfront vào ngày đi. totalCost vẫn là tổng mọi năm học (không gồm dự phòng).
  */
-export function planStudyAbroad({ annualCost, studyYears = 4, yearsUntilStart = 3, currentSavings = 0, bufferPct = 15, assumptions } = {}) {
+export function planStudyAbroad({ annualCost, studyYears = 4, yearsUntilStart = 3, currentSavings = 0, bufferPct = 15, assumptions, now = new Date() } = {}) {
   const A = withAssumptions(assumptions);
   const sy = clamp(round(studyYears) || 1, 1, 10);
   const yu = clamp(num(yearsUntilStart, 0), 0, 30);
@@ -261,21 +271,32 @@ export function planStudyAbroad({ annualCost, studyYears = 4, yearsUntilStart = 
   for (let k = 0; k < sy; k++) perYear.push(round(grow(cost, A.eduInflation, yu + k)));
   const totalCost = perYear.reduce((s, v) => s + v, 0);
   const bp = clamp(num(bufferPct, 15), 0, 50);
-  const buffer = totalCost * bp / 100;
-  const target = totalCost + buffer;
-  const monthlySaving = pmtToReach(monthlyRate(A.returnRate), round(yu * 12), target, Math.max(0, num(currentSavings)));
+  const startM = new Date(now.getFullYear(), now.getMonth() + Math.round(yu * 12), 1);
+  const phases = perYear.map((amount, k) => {
+    const d = new Date(startM.getFullYear() + k, startM.getMonth(), 1);
+    return { year: k + 1, date: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`, amount };
+  });
+  const buffer = perYear[0] * bp / 100;
+  const upfront = perYear[0] + buffer;
+  const monthlySaving = pmtToReach(monthlyRate(A.returnRate), round(yu * 12), upfront, Math.max(0, num(currentSavings)));
+  const laterYearsMonthly = sy > 1 ? perYear[1] / 12 : 0;
   return {
     type: 'du-hoc',
     yearsUntilStart: yu,
+    studyYears: sy,
     perYear,
+    phases,
     totalCost: round(totalCost),
     buffer: round(buffer),
     bufferPct: bp,
-    targetCorpus: round(target),
+    upfront: round(upfront),
+    targetCorpus: round(upfront),
     monthlySaving: round(monthlySaving),
+    laterYearsMonthly: round(laterYearsMonthly),
     reserves: [
-      { key: 'tuition', icon: '🎓', name: `Học phí & sinh hoạt ${sy} năm`, amount: round(totalCost), basis: `tăng ${A.eduInflation}%/năm`, why: 'Đã tính học phí tăng mỗi năm tới lúc học.' },
+      { key: 'year1', icon: '🎓', name: 'Năm học đầu (cần trước khi đi)', amount: round(perYear[0]), basis: `tăng ${A.eduInflation}%/năm`, why: 'Đóng học phí và sinh hoạt năm đầu trước lúc lên đường.' },
       { key: 'buffer', icon: '🛟', name: `Dự phòng ${bp}%`, amount: round(buffer), why: 'Cho visa, vé máy bay, bảo hiểm du học và tỷ giá ngoại tệ tăng.' },
+      ...(sy > 1 ? [{ key: 'later', icon: '📆', name: `Năm 2 đến năm ${sy} (đóng dần)`, amount: round(totalCost - perYear[0]), basis: `khoảng ${vndShort(laterYearsMonthly)}/tháng lúc đang học`, why: 'Không cần gom trước. Mỗi năm học đóng một lần, để dành dần trong năm học trước đó.' }] : []),
     ],
     assumptions: A,
   };
@@ -305,27 +326,63 @@ export function planEmergency({ monthlyExpense, months = 6, currentSavings = 0, 
 
 // ---------------------------------------------------------------- MUA XE
 
+/** Khu vực tính thuế phí xe. 'ha-noi' | 'tp-hcm' là thành phố lớn; còn lại tính mức tỉnh/thành khác. */
+const BIG_CITY = new Set(['ha-noi', 'tp-hcm']);
+export const VEHICLES = [{ id: 'xe-may', name: 'Xe máy', icon: '🛵' }, { id: 'o-to', name: 'Ô tô', icon: '🚗' }];
+export const CAR_AREAS = [{ id: 'ha-noi', name: 'Hà Nội' }, { id: 'tp-hcm', name: 'TP.HCM' }, { id: 'khac', name: 'Tỉnh/thành khác' }];
+/** Khu vực hồ sơ (profile.area: ha-noi, tp-hcm, do-thi-khac, nong-thon) → khu vực thuế phí xe. */
+export const carAreaOf = (area) => (BIG_CITY.has(area) ? area : area ? 'khac' : null);
+
 /**
- * Kế hoạch mua ô tô (tham khảo Hà Nội). Giá xe niêm yết coi như không tăng.
- * Lăn bánh = giá + lệ phí trước bạ 12% (Hà Nội) + biển số 20 triệu + ~2% (bảo hiểm năm đầu, đăng kiểm, phí đường bộ).
- * Nuôi xe ≈ 10% giá xe/năm (xăng, gửi xe, bảo dưỡng, bảo hiểm, phí đường bộ).
+ * Phí lăn bánh theo loại xe và nơi đăng ký (giả định tham khảo, 2026).
+ * - Xe máy: trước bạ 5% ở Hà Nội, TP.HCM; 2% nơi khác. Biển số: Hà Nội, TP.HCM 4tr; nơi khác 2tr.
+ *   Bảo hiểm bắt buộc và phí khác ≈ 100k.
+ * - Ô tô: trước bạ 12% ở Hà Nội, 10% nơi khác. Biển số 20tr ở Hà Nội, TP.HCM; 1tr nơi khác.
+ *   Cộng ≈ 2% giá (bảo hiểm năm đầu, đăng kiểm, phí đường bộ).
+ */
+export function onRoadFees({ vehicle = 'o-to', price = 0, area = 'ha-noi' } = {}) {
+  const p = Math.max(0, num(price));
+  const big = BIG_CITY.has(area);
+  if (vehicle === 'xe-may') {
+    const taxPct = big ? 5 : 2;
+    const plate = big ? 4e6 : 2e6;
+    const other = 100e3;
+    return { taxPct, tax: p * taxPct / 100, plate, other, total: p * taxPct / 100 + plate + other };
+  }
+  const taxPct = area === 'ha-noi' ? 12 : 10;
+  const plate = big ? 20e6 : 1e6;
+  const other = p * 0.02;
+  return { taxPct, tax: p * taxPct / 100, plate, other, total: p * taxPct / 100 + plate + other };
+}
+
+/**
+ * Kế hoạch mua xe (xe máy hoặc ô tô). Giá xe niêm yết coi như không tăng.
+ * Lăn bánh = giá + onRoadFees. Nuôi xe: ô tô ≈ 10% giá/năm; xe máy ≈ 300k/tháng (xăng, gửi xe) + 3% giá/năm bảo dưỡng.
  * downPaymentPct = 100 nghĩa là trả thẳng, không vay.
  */
-export function planCar({ price, years = 2, currentSavings = 0, downPaymentPct = 100, loanRate = 9, loanYears = 5, assumptions } = {}) {
+export function planCar({ price, vehicle = 'o-to', area = 'ha-noi', years = 2, currentSavings = 0, downPaymentPct = 100, loanRate = 9, loanYears = 5, assumptions } = {}) {
   const A = withAssumptions(assumptions);
+  const vh = vehicle === 'xe-may' ? 'xe-may' : 'o-to';
+  const ar = BIG_CITY.has(area) ? area : area ? 'khac' : 'ha-noi';
   const p = Math.max(0, num(price));
   const y = clamp(num(years, 2), 0, 30);
-  const onRoadExtra = p * 0.12 + 20e6 + p * 0.02;
+  const fee = onRoadFees({ vehicle: vh, price: p, area: ar });
+  const onRoadExtra = fee.total;
   const onRoad = p + onRoadExtra;
   const dp = clamp(num(downPaymentPct, 100), 0, 100);
   const loanAmount = p * (100 - dp) / 100;
   const cashNeeded = onRoad - loanAmount;
   const monthlyInstallment = loanPayment(num(loanRate) / 100 / 12, clamp(round(loanYears), 0, 10) * 12, loanAmount);
-  const runningMonthly = p * 0.10 / 12;
+  const runningMonthly = vh === 'xe-may' ? 300e3 + p * 0.03 / 12 : p * 0.10 / 12;
+  const areaName = ar === 'khac' ? 'tỉnh/thành khác' : CAR_AREAS.find((x) => x.id === ar)?.name || '';
   return {
     type: 'mua-xe',
+    vehicle: vh,
+    area: ar,
     years: y,
     onRoadPrice: round(onRoad),
+    onRoadFees: round(onRoadExtra),
+    taxPct: fee.taxPct,
     cashNeeded: round(cashNeeded),
     targetCorpus: round(cashNeeded),
     loanAmount: round(loanAmount),
@@ -333,8 +390,12 @@ export function planCar({ price, years = 2, currentSavings = 0, downPaymentPct =
     runningMonthly: round(runningMonthly),
     monthlySaving: round(pmtToReach(monthlyRate(A.returnRate), round(y * 12), cashNeeded, Math.max(0, num(currentSavings)))),
     reserves: [
-      { key: 'fees', icon: '📝', name: 'Thuế phí lăn bánh', amount: round(onRoadExtra), basis: 'trước bạ 12% + biển số + phí khác', why: 'Ở Hà Nội tiền lăn bánh cao hơn giá niêm yết khá nhiều.' },
-      { key: 'running', icon: '⛽', name: 'Chi phí nuôi xe mỗi tháng', amount: round(runningMonthly), basis: '≈ 10% giá xe/năm', why: 'Xăng, gửi xe, bảo dưỡng, bảo hiểm — cần có trong ngân sách hằng tháng.' },
+      { key: 'fees', icon: '📝', name: 'Thuế phí lăn bánh', amount: round(onRoadExtra),
+        basis: `trước bạ ${fee.taxPct}% ${areaName ? `ở ${areaName}` : ''} + biển số ${vndShort(fee.plate)} + phí khác`.replace(/\s+/g, ' '),
+        why: vh === 'xe-may' ? 'Đăng ký xe máy cần trả lệ phí trước bạ, biển số và bảo hiểm bắt buộc.' : 'Tiền lăn bánh ô tô cao hơn giá niêm yết khá nhiều, nhất là ở Hà Nội và TP.HCM.' },
+      { key: 'running', icon: vh === 'xe-may' ? '⛽' : '🛢️', name: 'Chi phí nuôi xe mỗi tháng', amount: round(runningMonthly),
+        basis: vh === 'xe-may' ? 'xăng, gửi xe ≈ 300k + bảo dưỡng ≈ 3% giá/năm' : '≈ 10% giá xe/năm',
+        why: 'Xăng, gửi xe, bảo dưỡng, bảo hiểm — cần có trong ngân sách hằng tháng.' },
     ],
     assumptions: A,
   };
@@ -367,24 +428,70 @@ export const GOAL_QUESTIONS = {
     { key: 'currentSavings', label: 'Đã chuẩn bị được bao nhiêu rồi?', type: 'money', def: () => 0 },
   ],
   'quy-du-phong': [
-    { key: 'monthlyExpense', label: 'Mỗi tháng bạn tiêu hết khoảng bao nhiêu?', type: 'money', def: ({ income }) => (income ? Math.round(income * 0.7 / 1e6) * 1e6 : 10e6), chips: [8e6, 10e6, 15e6, 20e6] },
-    { key: 'months', label: 'Bạn muốn quỹ đủ sống mấy tháng?', type: 'number', unit: 'tháng', min: 1, max: 24, def: () => 6, chips: [3, 6, 9, 12] },
+    { key: 'monthlyExpense', label: 'Mỗi tháng bạn tiêu hết khoảng bao nhiêu?', type: 'money', def: ({ income }) => (income ? estExpense(income) : 10e6),
+      chips: ({ income }) => (income ? [...new Set([0.5, 0.6, 0.7, 0.8].map((k) => roundMillion(income * k)).filter((v) => v > 0))] : [5e6, 8e6, 10e6, 15e6]) },
+    { key: 'months', label: 'Bạn muốn quỹ đủ sống mấy tháng?', type: 'number', unit: 'tháng', min: 1, max: 24, def: () => 6, chips: [3, 6, 9, 12],
+      chipLabel: (m, { inputs, income }) => { const e = num(inputs?.monthlyExpense) || estExpense(income); return e ? `${m} tháng · ${vndShort(roundMillion(e * m))}` : `${m} tháng`; } },
     { key: 'buildMonths', label: 'Muốn gom đủ trong bao lâu?', type: 'number', unit: 'tháng', min: 1, max: 60, def: () => 12, chips: [6, 12, 18, 24] },
     { key: 'currentSavings', label: 'Hiện đã có bao nhiêu?', type: 'money', def: () => 0 },
   ],
   'mua-xe': [
-    { key: 'price', label: 'Chiếc xe bạn muốn giá niêm yết bao nhiêu?', type: 'money', def: () => 7e8, chips: [5e8, 7e8, 1e9, 1.5e9] },
-    { key: 'years', label: 'Bao nhiêu năm nữa bạn muốn mua?', type: 'number', unit: 'năm', min: 0, max: 15, def: () => 2, chips: [1, 2, 3, 5] },
+    { key: 'vehicle', label: 'Bạn định mua xe máy hay ô tô?', type: 'choice', options: VEHICLES, def: () => 'xe-may' },
+    { key: 'area', label: 'Đăng ký xe ở đâu?', hint: 'Thuế trước bạ và biển số khác nhau theo nơi đăng ký.', type: 'choice', options: CAR_AREAS, def: ({ area }) => carAreaOf(area) || 'ha-noi' },
+    { key: 'price', label: 'Chiếc xe bạn muốn giá niêm yết bao nhiêu?', type: 'money', def: ({ inputs }) => (inputs?.vehicle === 'o-to' ? 7e8 : 50e6),
+      chips: ({ inputs }) => (inputs?.vehicle === 'o-to' ? [5e8, 7e8, 1e9, 1.5e9] : [30e6, 50e6, 75e6, 100e6]) },
+    { key: 'years', label: 'Bao nhiêu năm nữa bạn muốn mua?', type: 'number', unit: 'năm', min: 0, max: 15, def: () => 1, chips: [1, 2, 3, 5] },
     { key: 'currentSavings', label: 'Đã để dành được bao nhiêu?', type: 'money', def: () => 0 },
   ],
   'tu-do': [],
 };
 
-/** Giá trị mặc định cho bộ câu hỏi của 1 mục tiêu. */
-export function defaultInputs(type, { income = 0 } = {}) {
+/** Chi tiêu ước tính = 70% thu nhập, làm tròn triệu. */
+export const estExpense = (income) => roundMillion(Math.max(0, num(income)) * 0.7);
+function roundMillion(v) { return Math.round(num(v) / 1e6) * 1e6; }
+
+/**
+ * Mức chọn sẵn cho quỹ dự phòng: {3, 6, 9, 12} tháng × chi tiêu ước tính (70% thu nhập), làm tròn triệu.
+ * @returns {{months:number, amount:number}[]}
+ */
+export function emergencyChips(income, monthlyExpense) {
+  const e = num(monthlyExpense) || estExpense(income);
+  return [3, 6, 9, 12].map((months) => ({ months, amount: roundMillion(e * months) }));
+}
+
+/** Gợi ý chip của 1 câu hỏi (mảng số hoặc chuỗi). ctx: { income, inputs, area }. */
+export function questionChips(q, ctx = {}) {
+  if (!q) return [];
+  const c = typeof q.chips === 'function' ? q.chips(ctx) : q.chips;
+  return Array.isArray(c) ? c : [];
+}
+
+/** Giá trị mặc định cho bộ câu hỏi của 1 mục tiêu. ctx: { income, area (profile.area) }. */
+export function defaultInputs(type, { income = 0, area = null } = {}) {
   const out = {};
-  for (const q of GOAL_QUESTIONS[type] || []) out[q.key] = q.def({ income });
+  for (const q of GOAL_QUESTIONS[type] || []) out[q.key] = q.def({ income, area, inputs: out });
   return out;
+}
+
+/**
+ * Điều chỉnh nhanh khi khoản cần để dành quá sức (> 50% thu nhập).
+ * how: 'delay' (lùi hạn 1 năm) | 'reduce' (giảm mục tiêu khoảng 20%). Trả bộ inputs mới (không sửa bản gốc).
+ */
+export function adjustInputs(type, inputs = {}, how = 'delay') {
+  const o = { ...inputs };
+  const r1 = (v) => (v >= 1e9 ? Math.round(v / 1e8) * 1e8 : Math.round(v / 1e6) * 1e6);
+  if (how === 'delay') {
+    if (type === 'du-hoc') o.yearsUntilStart = num(o.yearsUntilStart) + 1;
+    else if (type === 'mua-nha' || type === 'mua-xe') o.years = num(o.years) + 1;
+    else if (type === 'nghi-huu') o.retireAge = Math.min(80, num(o.retireAge, 60) + 1);
+    else if (type === 'quy-du-phong') o.buildMonths = Math.min(60, num(o.buildMonths, 12) + 12);
+  } else {
+    if (type === 'du-hoc') o.annualCost = r1(num(o.annualCost) * 0.8);
+    else if (type === 'mua-nha' || type === 'mua-xe') o.price = r1(num(o.price) * 0.8);
+    else if (type === 'nghi-huu') o.monthlyNeedToday = r1(num(o.monthlyNeedToday) * 0.8);
+    else if (type === 'quy-du-phong') o.months = Math.max(3, num(o.months, 6) - 3);
+  }
+  return o;
 }
 
 /** Chạy đúng bộ tính theo loại mục tiêu. Trả về null với 'tu-do'. */
@@ -419,16 +526,20 @@ export function summarizePlan(result, { monthlyIncome = 0, fmt = (n) => String(n
     notes.push(`Nên giữ trả góp ≤ 40% thu nhập — tức thu nhập từ ${fmt(result.minIncomeForLoan)}/tháng.`);
     if (result.affordable === false) notes.push('Trả góp đang vượt 40% thu nhập hiện tại: cân nhắc trả trước nhiều hơn hoặc vay dài hơn.');
   } else if (result.type === 'du-hoc') {
-    notes.push(`Đã tính học phí tăng ${result.assumptions.eduInflation}%/năm và dự phòng ${result.bufferPct}%.`);
+    targetLabel = 'Trước ngày lên đường cần có';
+    notes.push(`Gom trước năm học đầu cộng dự phòng ${result.bufferPct}%: ${fmt(result.upfront ?? result.targetCorpus)}.`);
+    if (result.laterYearsMonthly) notes.push(`Năm 2 trở đi đóng dần: khoảng ${fmt(result.laterYearsMonthly)}/tháng trong lúc học, không cần gom trước.`);
+    notes.push(`Tổng ${result.studyYears || (result.perYear || []).length} năm học khoảng ${fmt(result.totalCost)}, đã tính học phí tăng ${result.assumptions.eduInflation}%/năm.`);
   } else if (result.type === 'quy-du-phong') {
     targetLabel = 'Quỹ dự phòng nên có';
     notes.push(`Gom đủ trong ${result.buildMonths} tháng.`);
   } else if (result.type === 'mua-xe') {
     targetLabel = 'Bạn cần có sẵn khoảng';
-    notes.push(`Giá lăn bánh ước ${fmt(result.onRoadPrice)}. Nuôi xe thêm khoảng ${fmt(result.runningMonthly)}/tháng.`);
+    notes.push(`Giá lăn bánh ước ${fmt(result.onRoadPrice)} (trước bạ ${result.taxPct ?? 12}%). Nuôi xe thêm khoảng ${fmt(result.runningMonthly)}/tháng.`);
   }
-  if (monthlyIncome > 0 && monthly > monthlyIncome * 0.5) notes.push('Khoản để dành khá cao so với thu nhập — có thể lùi thời hạn hoặc giảm mục tiêu cho nhẹ nhàng hơn.');
-  return { targetLabel, target: result.targetCorpus || 0, monthly, notes, savingPct: monthlyIncome > 0 ? monthly / monthlyIncome : null };
+  const overHalf = monthlyIncome > 0 && monthly > monthlyIncome * 0.5;
+  if (overHalf) notes.push('Khoản để dành khá cao so với thu nhập — có thể lùi thời hạn hoặc giảm mục tiêu cho nhẹ nhàng hơn.');
+  return { targetLabel, target: result.targetCorpus || 0, monthly, notes, overHalf, laterMonthly: result.laterYearsMonthly || 0, savingPct: monthlyIncome > 0 ? monthly / monthlyIncome : null };
 }
 
 // ---------------------------------------------------------------- CÔNG THỨC GỢI Ý THEO MỤC TIÊU
@@ -447,6 +558,7 @@ const CAT_GROUP = {
   'an-uong': 'nec', 'di-cho': 'nec', 'nha-cua': 'nec', 'hoa-don': 'nec', 'di-lai': 'nec', 'con-cai': 'nec',
   'bao-hiem': 'nec', 'suc-khoe': 'nec', 'tra-no': 'nec', 'khac-chi': 'nec',
   'tiet-kiem': 'goal', 'hoc-tap': 'grow', 'mua-sam': 'play', 'giai-tri': 'play', 'hieu-hi': 'give', 'tu-thien': 'give',
+  'tho-cung': 'nec', 'phung-duong': 'nec', 'lam-dep': 'play',
 };
 // Tỷ trọng phần còn lại sau khi trừ hũ mục tiêu (thiết yếu : phát triển bản thân : hưởng thụ : cho đi).
 const REST_WEIGHTS = { nec: 55, grow: 10, play: 12, give: 8 };

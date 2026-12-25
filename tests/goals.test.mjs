@@ -4,6 +4,7 @@ import {
   ASSUMPTIONS, fv, pmtToReach, loanPayment, monthlyRate, planRetirement, planHouse, planStudyAbroad,
   planEmergency, planCar, suggestFormula, planGoal, defaultInputs, GOAL_QUESTIONS, summarizePlan,
   monthsToReach, suggestBudgets, RISK_RETURN, HABIT_PRICES_DEFAULT,
+  onRoadFees, emergencyChips, questionChips, adjustInputs, carAreaOf, estExpense,
 } from '../js/goals.js';
 import { DEFAULT_CATEGORIES, GOAL_TYPES } from '../js/data/presets.js';
 
@@ -91,12 +92,41 @@ test('mua nhà 3 tỷ sau 5 năm, trả trước 30%', () => {
   assert.equal(typeof r.affordable, 'boolean');
 });
 
-test('du học: lạm phát giáo dục 5% và dự phòng 15%', () => {
+// Đổi có chủ đích theo H6 (NT-15): đích gom trước ngày đi = năm 1 + dự phòng 15% (không còn gom đủ mọi năm).
+test('du học: lạm phát giáo dục 5%, đích = năm 1 + dự phòng 15%', () => {
   const r = planStudyAbroad({ annualCost: 1e9, studyYears: 2, yearsUntilStart: 3, currentSavings: 0 });
-  const total = 1e9 * (Math.pow(1.05, 3) + Math.pow(1.05, 4));
-  near(r.totalCost, total, 2);
-  near(r.targetCorpus, total * 1.15, 3);
+  const y1 = 1e9 * Math.pow(1.05, 3), y2 = 1e9 * Math.pow(1.05, 4);
+  near(r.totalCost, y1 + y2, 2);
+  near(r.targetCorpus, y1 * 1.15, 3);
+  assert.equal(r.upfront, r.targetCorpus);
+  near(r.laterYearsMonthly, y2 / 12, 1);
   near(fv(monthlyRate(6), 36, r.monthlySaving, 0), r.targetCorpus, 50);
+});
+
+test('NT-15: du học 1,5 tỷ/năm, 4 năm, đi sau 1 năm, đã có 300tr → theo giai đoạn, < 150tr/tháng', () => {
+  const now = new Date(2026, 11, 26);
+  const r = planStudyAbroad({ annualCost: 1.5e9, studyYears: 4, yearsUntilStart: 1, currentSavings: 300e6, now });
+  assert.equal(r.phases.length, 4);
+  assert.deepEqual(r.phases.map((p) => p.year), [1, 2, 3, 4]);
+  assert.equal(r.phases[0].date, '2027-12-01');
+  assert.equal(r.phases[3].date, '2030-12-01');
+  r.phases.forEach((p) => assert.match(p.date, /^\d{4}-\d{2}-01$/));
+  near(r.phases[0].amount, 1.575e9, 1);
+  near(r.targetCorpus, 1.575e9 * 1.15, 2);
+  assert.ok(r.monthlySaving < 150e6, `monthlySaving ${r.monthlySaving}`);
+  assert.ok(r.monthlySaving > 50e6);
+  near(r.laterYearsMonthly, r.phases[1].amount / 12, 1);
+  near(fv(monthlyRate(6), 12, r.monthlySaving, 300e6), r.targetCorpus, 50);
+  near(r.totalCost, r.phases.reduce((s, p) => s + p.amount, 0), 4);
+  // tóm tắt nói rõ năm 2 trở đi đóng dần, cảnh báo khi > 50% thu nhập
+  const s = summarizePlan(r, { monthlyIncome: 45e6, fmt: (n) => String(n) });
+  assert.ok(s.notes.some((n) => /Năm 2 trở đi đóng dần/.test(n)));
+  assert.equal(s.overHalf, true);
+  assert.equal(s.laterMonthly, r.laterYearsMonthly);
+  assert.equal(summarizePlan(r, { monthlyIncome: 400e6 }).overHalf, false);
+  // học 1 năm: không có phần đóng dần
+  const one = planStudyAbroad({ annualCost: 1e9, studyYears: 1, yearsUntilStart: 2 });
+  assert.equal(one.phases.length, 1); assert.equal(one.laterYearsMonthly, 0);
 });
 
 test('quỹ dự phòng & mua xe', () => {
@@ -106,6 +136,75 @@ test('quỹ dự phòng & mua xe', () => {
   const c = planCar({ price: 7e8, years: 2 });
   near(c.onRoadPrice, 7e8 * 1.14 + 20e6, 1);
   assert.equal(c.loanAmount, 0);
+});
+
+test('NT-30: xe máy 75tr ở TP.HCM — trước bạ 5%, biển số, lăn bánh < 10tr', () => {
+  const r = planCar({ vehicle: 'xe-may', price: 75e6, area: 'tp-hcm' });
+  assert.equal(r.vehicle, 'xe-may'); assert.equal(r.taxPct, 5);
+  assert.ok(r.onRoadFees < 10e6, `phí ${r.onRoadFees}`);
+  near(r.onRoadFees, 75e6 * 0.05 + 4e6 + 1e5, 1);
+  assert.ok(r.reserves[0].basis.includes('5%'));
+  assert.ok(r.runningMonthly < 1e6, 'nuôi xe máy dưới 1tr/tháng');
+});
+
+test('NT-30: xe máy ở tỉnh khác trước bạ 2%, biển số trong khoảng 2–4tr', () => {
+  const f = onRoadFees({ vehicle: 'xe-may', price: 50e6, area: 'khac' });
+  assert.equal(f.taxPct, 2); assert.ok(f.plate >= 2e6 && f.plate <= 4e6);
+  const hn = onRoadFees({ vehicle: 'xe-may', price: 50e6, area: 'ha-noi' });
+  assert.equal(hn.taxPct, 5); assert.ok(hn.plate >= 2e6 && hn.plate <= 4e6);
+});
+
+test('NT-30: ô tô Hà Nội 12%, nơi khác 10%; khu vực hồ sơ quy đổi đúng', () => {
+  const hn = planCar({ vehicle: 'o-to', price: 7e8, area: 'ha-noi' });
+  assert.equal(hn.taxPct, 12); near(hn.onRoadPrice, 7e8 * 1.14 + 20e6, 1);
+  const hcm = planCar({ vehicle: 'o-to', price: 7e8, area: 'tp-hcm' });
+  assert.equal(hcm.taxPct, 10); near(hcm.onRoadFees, 7e8 * 0.12 + 20e6, 1);
+  const tinh = planCar({ vehicle: 'o-to', price: 7e8, area: 'nong-thon' });
+  assert.equal(tinh.taxPct, 10); assert.ok(tinh.onRoadFees < hcm.onRoadFees);
+  assert.equal(carAreaOf('do-thi-khac'), 'khac'); assert.equal(carAreaOf('tp-hcm'), 'tp-hcm'); assert.equal(carAreaOf(null), null);
+});
+
+test('NT-30: câu hỏi mua xe — hỏi xe máy hay ô tô trước, chip giá theo loại xe, nơi đăng ký lấy từ hồ sơ', () => {
+  const qs = GOAL_QUESTIONS['mua-xe'];
+  assert.equal(qs[0].key, 'vehicle'); assert.equal(qs[0].type, 'choice');
+  const d = defaultInputs('mua-xe', { income: 20e6, area: 'tp-hcm' });
+  assert.equal(d.vehicle, 'xe-may'); assert.equal(d.area, 'tp-hcm'); assert.ok(d.price <= 100e6);
+  const price = qs.find((q) => q.key === 'price');
+  assert.deepEqual(questionChips(price, { inputs: { vehicle: 'xe-may' } }), [30e6, 50e6, 75e6, 100e6]);
+  assert.ok(questionChips(price, { inputs: { vehicle: 'o-to' } }).every((v) => v >= 5e8));
+  assert.equal(defaultInputs('mua-xe', {}).area, 'ha-noi');
+  const r = planGoal('mua-xe', d, { monthlyIncome: 20e6 });
+  assert.equal(r.vehicle, 'xe-may'); assert.ok(r.onRoadFees < 10e6);
+});
+
+test('NT-30: chip quỹ dự phòng = {3,6,9,12} × 70% thu nhập, làm tròn triệu', () => {
+  assert.equal(estExpense(12e6), 8e6);   // 8,4tr → 8tr
+  assert.deepEqual(emergencyChips(12e6), [{ months: 3, amount: 25e6 }, { months: 6, amount: 50e6 }, { months: 9, amount: 76e6 }, { months: 12, amount: 101e6 }].map((x) => ({ ...x, amount: Math.round(8e6 * x.months / 1e6) * 1e6 })));
+  const ch = emergencyChips(7e6); // lương hưu 7tr
+  ch.forEach((c) => assert.equal(c.amount % 1e6, 0));
+  assert.equal(ch[1].amount, Math.round(5e6 * 6 / 1e6) * 1e6);
+  // chip chi tiêu/tháng không vượt thu nhập
+  const q = GOAL_QUESTIONS['quy-du-phong'].find((x) => x.key === 'monthlyExpense');
+  questionChips(q, { income: 7e6 }).forEach((v) => assert.ok(v <= 7e6, `chip ${v} > thu nhập`));
+  assert.equal(defaultInputs('quy-du-phong', { income: 7e6 }).monthlyExpense, 5e6);
+  const m = GOAL_QUESTIONS['quy-du-phong'].find((x) => x.key === 'months');
+  assert.match(m.chipLabel(6, { inputs: { monthlyExpense: 5e6 }, income: 7e6 }), /6 tháng · 30tr/);
+});
+
+test('NT-15: Lùi hạn 1 năm / Giảm mục tiêu làm giảm khoản cần mỗi tháng', () => {
+  const inp = { annualCost: 1.5e9, studyYears: 4, yearsUntilStart: 1, currentSavings: 300e6 };
+  const base = planGoal('du-hoc', inp).monthlySaving;
+  const later = adjustInputs('du-hoc', inp, 'delay');
+  assert.equal(later.yearsUntilStart, 2); assert.equal(inp.yearsUntilStart, 1, 'không sửa bản gốc');
+  assert.ok(planGoal('du-hoc', later).monthlySaving < base);
+  const less = adjustInputs('du-hoc', inp, 'reduce');
+  assert.ok(less.annualCost < inp.annualCost && planGoal('du-hoc', less).monthlySaving < base);
+  for (const t of ['mua-nha', 'mua-xe', 'nghi-huu', 'quy-du-phong']) {
+    const d = defaultInputs(t, { income: 20e6 });
+    const m0 = planGoal(t, d).monthlySaving;
+    assert.ok(planGoal(t, adjustInputs(t, d, 'delay')).monthlySaving <= m0, `${t} delay`);
+    assert.ok(planGoal(t, adjustInputs(t, d, 'reduce')).monthlySaving <= m0, `${t} reduce`);
+  }
 });
 
 test('planGoal + câu hỏi: mọi mục tiêu chạy được với giá trị mặc định', () => {
