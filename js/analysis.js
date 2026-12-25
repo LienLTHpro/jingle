@@ -285,6 +285,14 @@ function incomeOf(D, from, to) {
   return { income: m * months, estimated: m > 0 };
 }
 const isFixedTx = (t) => (t.fixed === true || t.fixed === false ? t.fixed : (!!t.recurringId || FIXED_CATS.includes(t.categoryId)));
+/**
+ * Ghi chú phần để dành cạnh tỉ lệ giữ lại (NT-31): "(kể cả 8tr đã để dành)" khi để dành nằm trong phần giữ lại;
+ * để dành nhiều hơn phần giữ lại (lấy cả tiền sẵn có) thì nói rõ, không ghi "kể cả".
+ */
+export function keptNote(kept, saved) {
+  if (!(saved > 0)) return '';
+  return saved <= kept + 1 ? ` (kể cả ${moneyShort(saved)} đã để dành)` : ` (đã để dành ${moneyShort(saved)}, gồm cả tiền sẵn có)`;
+}
 /** Khoản thiết yếu: đã gắn thiết yếu, hoặc cố định, hoặc chưa gắn mà thuộc hạng mục thiết yếu. */
 const isEssentialTx = (t) => t.necessity === 'thiet-yeu' || isFixedTx(t) || (!NECESSITY_IDS.includes(t.necessity) && ESSENTIAL.includes(t.categoryId));
 
@@ -374,6 +382,10 @@ export function compare(cur, prev) {
  */
 export function bucketUsage(src, { from, to }, months = 1) {
   const D = toData(src), H = helpers(D);
+  // Cơ sở hạn mức theo H3: max(thu nhập khai báo, thu nhập thật đã ghi trong kỳ / số tháng)
+  const actualM = sum(inRange(flows(D), from, to).filter(isRealIncome), (t) => t.amount) / Math.max(1, months);
+  const base = Math.max(H.income, actualM);
+  const limitOf = (b) => (!b ? 0 : b.mode === 'amount' ? Number(b.value) || 0 : Math.round(base * (Number(b.value) || 0) / 100));
   const spent = new Map(H.buckets.map((b) => [b, 0]));
   for (const t of flows(D)) {
     if (t.date > to || t.type === 'thu') continue;
@@ -383,7 +395,7 @@ export function bucketUsage(src, { from, to }, months = 1) {
   }
   return H.buckets.map((b) => {
     const s = Math.round(spent.get(b) || 0);
-    const limit = H.limitOf(b) * months;
+    const limit = limitOf(b) * months;
     return { bucket: b, spent: s, limit, ratio: limit ? s / limit : null, saving: isSavingBucket(b) };
   });
 }
@@ -744,7 +756,10 @@ export function whatIf({ store, now = new Date(), cutMonthly = 0, goalId } = {})
   const months1 = monthsToReach(p.rate, target, pmt + cutMonthly, p.saved);
   const dt = (n) => (Number.isFinite(n) ? ymd(new Date(now.getFullYear(), now.getMonth() + n, 1)).slice(0, 7) : null);
   const saved = Number.isFinite(months0) && Number.isFinite(months1) ? Math.max(0, months0 - months1) : (Number.isFinite(months1) ? Infinity : 0);
-  return { goal: p.goal, pmt, months0, months1, saved, date0: dt(months0), date1: dt(months1), vsTarget: p.avgMonthly <= 0 && p.monthsLeft != null };
+  // useful: chỉ đáng nói khi nhịp mới xong trong vòng 12 tháng sau hạn (không hứa "xong 4/2047 thay vì 3/2048")
+  const useful = saved >= 1 && Number.isFinite(months1) && (p.monthsLeft == null || months1 <= p.monthsLeft + 12);
+  return { goal: p.goal, pmt, months0, months1, saved, date0: dt(months0), date1: dt(months1), vsTarget: p.avgMonthly <= 0 && p.monthsLeft != null,
+    useful, monthsLeft: p.monthsLeft, targetDate: p.goal.targetDate || null };
 }
 
 // ---------------------------------------------------------------- Định kỳ ẩn trong lịch sử, chi cho con
@@ -888,7 +903,7 @@ export function insights({ store, now = new Date(), period = 'month' } = {}) {
       if (u.spent > u.limit) add({ id: 'bucket-over:' + u.bucket.id, priority: 80, kind: 'warn', icon: '🚨', title: `Hũ ${nm} đã vượt hạn mức ${moneyShort(u.spent - u.limit)}`, body: `Đã chi ${moneyShort(u.spent)} / hạn mức ${moneyShort(u.limit)} trong ${R.label.toLowerCase()}.`, amount: u.spent - u.limit });
       else if (isCurrent && u.ratio >= 0.85 && dimLeft > 0) add({ id: 'bucket-near:' + u.bucket.id, priority: 72, kind: 'warn', icon: '⚠️', title: `Hũ ${nm} sắp chạm ngưỡng`, body: `Đã dùng ${Math.round(u.ratio * 100)}% hạn mức, chỉ còn ${moneyShort(u.limit - u.spent)} cho ${dimLeft} ngày còn lại.`, amount: u.limit - u.spent });
     }
-    if (!H.buckets.some((b) => H.limitOf(b) > 0) && !D.budgets.length) add({ id: 'need-income', priority: 42, kind: 'tip', icon: '🎯', title: 'Nhập thu nhập tháng để có hạn mức cho từng hũ', body: 'Vào Cài đặt → Thu nhập, Jingle sẽ tự chia hạn mức theo công thức bạn chọn và báo khi sắp vượt.', action: { label: 'Mở Cài đặt', href: '#/settings' } });
+    if (H.buckets.length && !bucketUsage(D, R).some((u) => u.limit > 0) && !D.budgets.length) add({ id: 'need-income', priority: 42, kind: 'tip', icon: '🎯', title: 'Nhập thu nhập tháng để có hạn mức cho từng hũ', body: 'Vào Cài đặt → Thu nhập, Jingle sẽ tự chia hạn mức theo công thức bạn chọn và báo khi sắp vượt.', action: { label: 'Mở Cài đặt', href: '#/settings' } });
 
     // I-15 Hạn mức theo hạng mục / thành viên / thẻ
     for (const b of budgetStatus({ store: D, now: toDate(R.from) })) {
@@ -929,7 +944,7 @@ export function insights({ store, now = new Date(), period = 'month' } = {}) {
   if (cur.income > 0 && (!isCurrent || cur.elapsedDays >= Math.min(cur.days, 10))) {
     const r = Math.round(cur.savingRate * 100);
     const keptS = cur.income - cur.consumeSpread;
-    const savedTxt = cur.saved > 0 ? ` (kể cả ${moneyShort(cur.saved)} đã để dành)` : '';
+    const savedTxt = keptNote(keptS, cur.saved);
     const spreadTxt = cur.consumeSpread !== cur.consume ? ' Khoản đóng theo kỳ, năm đã được tính đều theo tháng.' : '';
     // "để dành thêm" không bao giờ vượt phần thu còn lại sau chi thiết yếu (đã chia đều)
     const essential = sum(spendSpreadIn(D, R.from, R.to).filter((x) => isEssentialTx(x.t) || x.n > 1), (x) => x.v);
@@ -975,7 +990,7 @@ export function insights({ store, now = new Date(), period = 'month' } = {}) {
     const regular = sum(varTx.filter((t) => !isBig(t)), D.eff);
     const variable = oneOff + regular;
     const projected = Math.round(fixed + oneOff + (regular / now.getDate()) * dim);
-    const spendLimit = sum(H.buckets.filter((b) => !isSavingBucket(b) && !(b.categoryIds || []).includes(SAVING)), (b) => H.limitOf(b));
+    const spendLimit = sum(bucketUsage(D, R).filter((u) => !u.saving && !(u.bucket.categoryIds || []).includes(SAVING)), (u) => u.limit);
     const cap = spendLimit || cur.income;
     const title = `Với nhịp này, tháng sẽ chi khoảng ${moneyShort(projected)}`;
     if (cap > 0 && projected > cap) add({ id: 'forecast', priority: 75, kind: 'warn', icon: '🔮', title, body: `Vượt ${spendLimit ? 'hạn mức chi tiêu' : 'thu nhập'} ${moneyShort(projected - cap)}. ${cap - fixed - variable > 0 ? `Mỗi ngày còn lại nên tiêu dưới ${moneyShort((cap - fixed - variable) / (dim - now.getDate()))} để kịp cân lại.` : 'Đã chạm hạn mức, những ngày còn lại chỉ nên chi khoản thiết yếu.'}`, amount: projected - cap });
@@ -1107,8 +1122,9 @@ export function insights({ store, now = new Date(), period = 'month' } = {}) {
     const p = gp.find((x) => x.saved < x.goal.targetAmount);
     if (c && p) {
       const w = whatIf({ store: D, now, cutMonthly: c.saving, goalId: p.goal.id });
-      if (w && Number.isFinite(w.months1) && (w.saved >= 1)) {
-        const when = Number.isFinite(w.months0) ? ` (${addMonthsStr(now, w.months1)} thay vì ${addMonthsStr(now, w.months0)})` : ` (khoảng ${addMonthsStr(now, w.months1)})`;
+      if (w && w.useful) {
+        const due = validDate(w.targetDate) ? `, hạn ${my(w.targetDate)}` : '';
+        const when = Number.isFinite(w.months0) ? ` (xong khoảng ${addMonthsStr(now, w.months1)} thay vì ${addMonthsStr(now, w.months0)}${due})` : ` (xong khoảng ${addMonthsStr(now, w.months1)}${due})`;
         add({ id: 'what-if', priority: 50, kind: 'tip', icon: '✨', title: `${c.title.replace(/^Bớt/, 'Bớt')} (~${moneyShort(c.saving)}/tháng) thì ${p.goal.title} xong sớm ${w.saved === Infinity ? 'hơn hẳn' : w.saved + ' tháng'}`,
           body: `Căn cứ: ${c.body}${when}.`, amount: c.saving });
       }
@@ -1290,7 +1306,7 @@ export function benchmarks({ store, now = new Date() } = {}) {
   items.push({ id: 'wants', icon: '🎈', title: 'Mong muốn', actual: split.wants, target: 0.3, unit: '%', status: split.wants <= 0.3 ? 'ok' : split.wants <= 0.4 ? 'warn' : 'over',
     body: `${P(split.wants)} ${baseTxt} (${moneyShort(wants)}), khuyên ≤ 30%.${byTxt}` });
   items.push({ id: 'savings', icon: '🐷', title: hasIncome ? 'Tiết kiệm (phần giữ lại)' : 'Tiết kiệm', actual: split.savings, target: 0.2, unit: '%', status: !hasIncome && !saveCat ? 'na' : split.savings >= 0.2 ? 'ok' : split.savings >= 0.1 ? 'warn' : 'over',
-    body: hasIncome ? `Giữ lại ${P(split.savings)} thu nhập (${moneyShort(savings)}${saveCat ? `, kể cả ${moneyShort(saveCat)} đã để dành` : ''}), khuyên ≥ 20%.` : 'Ghi khoản thu để biết tỉ lệ tiết kiệm thật, khuyên ≥ 20% thu nhập.' });
+    body: hasIncome ? `Giữ lại ${P(split.savings)} thu nhập, tức ${moneyShort(savings)}${keptNote(savings, saveCat)}. Khuyên ≥ 20%.` : 'Ghi khoản thu để biết tỉ lệ tiết kiệm thật, khuyên ≥ 20% thu nhập.' });
 
   // Quỹ dự phòng 3–6 tháng: MỘT cách tính duy nhất (NT-31) = ví đánh dấu quỹ dự phòng + tài sản dự phòng (emergencyMonths)
   const em = emergencyMonths({ store: D, now });

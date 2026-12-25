@@ -2,12 +2,16 @@
 // chọn nhiều để sửa hàng loạt (nhấn giữ một dòng), và "Dọn sổ" (?review=1) gắn nhanh thông tin còn thiếu.
 // Params: cat, month (YYYY-MM | all), from, to, type, member, necessity, place, tag, account, missing, review
 import { money, dateLabel, escapeHTML as esc } from '../format.js';
-import { coverage } from '../analysis.js';
+import { coverage, isSaving, isRealIncome, OTHER_CATS } from '../analysis.js';
 
 const PAGE = 30;
 const NEC = [['thiet-yeu', 'Thiết yếu', '🟢'], ['nen-co', 'Nên có', '🔵'], ['mong-muon', 'Mong muốn', '🟡'], ['boc-dong', 'Bốc đồng', '🔴']];
 const NEC_MAP = Object.fromEntries(NEC.map(([id, n, i]) => [id, { n, i }]));
 const MISSING = [['necessity', 'Chưa có mức cần thiết'], ['forWho', 'Chưa rõ chi cho ai'], ['place', 'Chưa có nơi chi'], ['category', 'Hạng mục "Khác"']];
+const TYPES = [['', 'Tất cả'], ['chi', 'Chi'], ['thu', 'Thu'], ['de-danh', 'Để dành']];
+/** Loại hiển thị: để dành gồm cả dữ liệu cũ chi + tiet-kiem (H1). */
+const kindOf = (t) => (isSaving(t) ? 'de-danh' : t.type);
+const isOtherCat = (t) => !t.categoryId || OTHER_CATS.includes(t.categoryId) || t.categoryId === 'khac-thu';
 const FILTER_KEYS = ['member', 'necessity', 'place', 'tag', 'account', 'missing'];
 // Giữ bộ lọc trong phiên (quay lại tab vẫn như cũ)
 const state = { q: '', type: '', month: null, cat: '', from: '', to: '', member: '', necessity: '', place: '', tag: '', account: '', missing: '', limit: PAGE };
@@ -36,7 +40,7 @@ export function render(root, ctx) {
     for (const k of FILTER_KEYS) if (P[k]) state[k] = P[k];
   }
   state.limit = PAGE;
-  if (P.review) return renderReview(root, ctx, P.missing === 'forWho' ? 'forWho' : 'necessity');
+  if (P.review) return renderReview(root, ctx, ['forWho', 'category'].includes(P.missing) ? P.missing : 'necessity');
 
   const months = monthsBack(12, now);
   const sel = new Set(); // chọn nhiều
@@ -50,9 +54,7 @@ export function render(root, ctx) {
     </label>
     <div class="chips chips--scroll hi-filters">
       <span class="hi-filters__grp" role="group" aria-label="Loại giao dịch">
-        <button class="chip" data-type="">Tất cả</button>
-        <button class="chip" data-type="chi">Chi</button>
-        <button class="chip" data-type="thu">Thu</button>
+        ${TYPES.map(([k, l]) => `<button class="chip" data-type="${k}">${l}</button>`).join('')}
       </span>
       <span class="hi-filters__sep" aria-hidden="true"></span>
       <button class="chip hi-catbtn" data-catbtn></button>
@@ -71,7 +73,7 @@ export function render(root, ctx) {
   const bulk = root.querySelector('[data-bulk]');
 
   const members = () => (fn(store, 'members') ? store.members() : []);
-  const whoName = (id) => (fn(store, 'memberLabel') ? store.memberLabel(id) : id === 'ca-nha' ? 'Cả nhà' : id === 'khac' ? 'Người ngoài' : members().find((m) => m.id === id)?.name || id);
+  const whoName = (id) => (fn(store, 'memberLabel') ? store.memberLabel(id) : id === 'ca-nha' ? 'Cả nhà' : id === 'khac' ? 'Người khác' : members().find((m) => m.id === id)?.name || id);
   const whoIcon = (id) => (id === 'ca-nha' ? '🏠' : id === 'khac' ? '🤝' : members().find((m) => m.id === id)?.icon || '🙂');
   const accName = (id) => (fn(store, 'account') ? store.account(id)?.name : null) || (store.settings().sources || []).find((s) => s.id === id)?.name || id;
 
@@ -108,9 +110,10 @@ export function render(root, ctx) {
     const opts = {};
     if (state.from && state.to) { opts.from = state.from; opts.to = state.to; }
     else if (state.month) { opts.from = state.month + '-01'; opts.to = lastDay(state.month); }
-    if (state.type) opts.type = state.type;
     if (state.cat) opts.categoryId = state.cat;
+    // lọc loại tại chỗ: "Để dành" gồm cả dữ liệu cũ chi + tiet-kiem, "Chi" không gồm để dành
     let txs = store.transactions(opts);
+    if (state.type) txs = txs.filter((t) => kindOf(t) === state.type);
     // lọc tại chỗ (chạy được cả khi store chưa hỗ trợ các bộ lọc mới)
     if (state.member) txs = txs.filter((t) => t.forWho === state.member);
     if (state.necessity) txs = txs.filter((t) => t.necessity === state.necessity);
@@ -120,38 +123,46 @@ export function render(root, ctx) {
     if (state.missing === 'necessity') txs = txs.filter((t) => t.type === 'chi' && !t.necessity);
     if (state.missing === 'forWho') txs = txs.filter((t) => t.type === 'chi' && !t.forWho);
     if (state.missing === 'place') txs = txs.filter((t) => t.type === 'chi' && !t.place);
-    if (state.missing === 'category') txs = txs.filter((t) => !t.categoryId || t.categoryId === 'khac-chi' || t.categoryId === 'khac-thu');
+    if (state.missing === 'category') txs = txs.filter((t) => !isSaving(t) && (t.type === 'chi' || t.type === 'thu') && isOtherCat(t));
     if (q) {
       txs = txs.filter((t) => {
         const c = store.category(t.categoryId);
-        return fold([t.note, t.purpose, t.raw, t.place, c?.name, ...(t.tags || [])].join(' ')).includes(q) || String(t.amount).includes(q.replace(/\D/g, '') || '¤');
+        // chỉ so số tiền khi cả câu tìm là số (QA-17)
+        const numQ = /^[\d.,\s]+$/.test(q) ? q.replace(/\D/g, '') : '';
+        return fold([t.note, t.purpose, t.raw, t.place, c?.name, ...(t.tags || [])].join(' ')).includes(q) || (!!numQ && String(t.amount).includes(numQ));
       });
     }
     return txs;
   }
 
+  const goalName = (id) => (id && fn(store, 'goals') ? store.goals().find((g) => g.id === id)?.title : null);
   function rowHTML(t) {
+    const k = kindOf(t);
     const c = store.category(t.categoryId) || { name: t.type === 'thu' ? 'Thu khác' : 'Chi khác', icon: t.type === 'thu' ? '🪙' : '📦' };
     const isMove = t.type === 'chuyen' || t.type === 'dieu-chinh';
-    const title = t.note || (isMove ? (t.type === 'chuyen' ? 'Chuyển ví' : 'Điều chỉnh số dư') : c.name);
-    const sub = [t.note ? c.name : null, t.time].filter(Boolean).join(' · ');
-    const sign = t.type === 'thu' ? '+' : t.type === 'chi' ? '−' : '';
+    const title = t.note || (isMove ? (t.type === 'chuyen' ? 'Chuyển ví' : 'Điều chỉnh số dư') : k === 'de-danh' ? 'Để dành' : c.name);
+    const catLbl = k === 'de-danh' ? ['Để dành', goalName(t.goalId)].filter(Boolean).join(' · ') : t.type === 'thu' && t.settlesTxId ? 'Nhận lại tiền chia' : (t.note ? c.name : null);
+    const sub = [catLbl, t.time].filter(Boolean).join(' · ');
+    const sign = k === 'de-danh' ? '→' : t.type === 'thu' ? '+' : t.type === 'chi' ? '−' : '';
     const who = t.forWho && t.forWho !== 'me' && !members().find((m) => m.id === t.forWho)?.isSelf ? `<span class="hi-who" title="${esc(whoName(t.forWho))}" aria-label="Cho ${esc(whoName(t.forWho))}">${esc(whoIcon(t.forWho))}</span>` : '';
     const nec = NEC_MAP[t.necessity] ? `<span class="hi-nec hi-nec--${t.necessity}" aria-label="${esc(NEC_MAP[t.necessity].n)}" title="${esc(NEC_MAP[t.necessity].n)}"></span>` : '';
-    const v = t.type === 'chi' ? eff(store, t) : t.amount;
+    const v = t.type === 'chi' && k !== 'de-danh' ? eff(store, t) : t.amount;
     const on = sel.has(t.id);
     return `<li><button class="row row--tap hi-row${on ? ' is-sel' : ''}" data-id="${esc(t.id)}" ${sel.size ? `aria-pressed="${on}"` : ''}>
       <span class="row__icon hi-ic" aria-hidden="true">${on ? '✓' : esc(c.icon)}${who}</span>
       <span class="row__main"><span class="row__title">${nec}${esc(title)}</span><span class="row__sub">${esc(sub)}${t.split ? ' · phần của bạn' : ''}</span></span>
-      <span class="row__end ${t.type === 'thu' ? 'amt-thu' : 'amt-chi'}">${sign}${esc(money(v))}</span>
+      <span class="row__end ${k === 'de-danh' ? 'amt-save' : t.type === 'thu' ? 'amt-thu' : 'amt-chi'}">${sign}${esc(money(v))}</span>
     </button></li>`;
   }
 
   function draw() {
     syncChips();
     const txs = filtered();
-    const income = txs.filter((t) => t.type === 'thu').reduce((s, t) => s + t.amount, 0);
-    const expense = txs.filter((t) => t.type === 'chi').reduce((s, t) => s + eff(store, t), 0);
+    // NT-07: "Đã thu" chỉ gồm thu nhập thật; H1: "Đã chi" không gồm để dành
+    const income = txs.filter(isRealIncome).reduce((s, t) => s + t.amount, 0);
+    const expense = txs.filter((t) => t.type === 'chi' && !isSaving(t)).reduce((s, t) => s + eff(store, t), 0);
+    const savedT = txs.filter(isSaving).reduce((s, t) => s + t.amount, 0);
+    const nExp = txs.filter((t) => t.type === 'chi' && !isSaving(t)).length;
     const anyData = store.transactions().length > 0;
     drawBulk();
     if (!txs.length) {
@@ -173,16 +184,22 @@ export function render(root, ctx) {
       g.items.push(t); shown++;
     }
     const dayNet = new Map();
-    for (const t of txs) dayNet.set(t.date, (dayNet.get(t.date) || 0) + (t.type === 'thu' ? t.amount : t.type === 'chi' ? -eff(store, t) : 0));
-    const needReview = state.missing === 'necessity' || state.missing === 'forWho' ? txs.length : 0;
+    const daySave = new Map();
+    for (const t of txs) {
+      dayNet.set(t.date, (dayNet.get(t.date) || 0) + (t.type === 'thu' ? t.amount : t.type === 'chi' && !isSaving(t) ? -eff(store, t) : 0));
+      if (isSaving(t)) daySave.set(t.date, (daySave.get(t.date) || 0) + t.amount);
+    }
+    const dayHead = (d) => (!dayNet.get(d) && daySave.get(d) ? `<span class="num amt-save">→${esc(money(daySave.get(d)))}</span>` : `<span class="num">${esc(money(dayNet.get(d), { sign: true }))}</span>`);
+    const needReview = ['necessity', 'forWho', 'category'].includes(state.missing) ? txs.length : 0;
     body.innerHTML = `
       <div class="kpi-row hi-totals">
-        <div class="kpi"><span class="kpi__label">Đã chi · ${txs.length} khoản</span><span class="kpi__value num">${esc(money(expense))}</span></div>
-        <div class="kpi"><span class="kpi__label">Đã thu</span><span class="kpi__value num amt-thu">+${esc(money(income))}</span></div>
+        ${state.type === 'de-danh' ? '' : `<div class="kpi"><span class="kpi__label">Đã chi · ${nExp} khoản</span><span class="kpi__value num">${esc(money(expense))}</span></div>`}
+        ${state.type === 'de-danh' || state.type === 'chi' ? '' : `<div class="kpi"><span class="kpi__label">Đã thu</span><span class="kpi__value num amt-thu">+${esc(money(income))}</span></div>`}
+        ${savedT && state.type !== 'chi' && state.type !== 'thu' ? `<div class="kpi"><span class="kpi__label">Để dành</span><span class="kpi__value num amt-save">→${esc(money(savedT))}</span></div>` : ''}
       </div>
       ${needReview ? `<a class="btn btn--soft btn--block hi-review-cta" href="#/history?review=1&missing=${state.missing}">Dọn sổ nhanh ${needReview} khoản</a>` : ''}
       ${groups.map((g) => `<section class="hi-day">
-        <h2 class="hi-day__head"><span>${esc(dateLabel(g.date, now))}</span><span class="num">${esc(money(dayNet.get(g.date), { sign: true }))}</span></h2>
+        <h2 class="hi-day__head"><span>${esc(dateLabel(g.date, now))}</span>${dayHead(g.date)}</h2>
         <ul class="list card card--flush">${g.items.map(rowHTML).join('')}</ul>
       </section>`).join('')}
       ${txs.length > state.limit ? `<button class="btn btn--soft btn--block hi-more" data-more>Xem thêm (${txs.length - state.limit} khoản)</button>` : ''}
@@ -195,14 +212,26 @@ export function render(root, ctx) {
     root.classList.toggle('hi--bulk', sel.size > 0);
     if (!sel.size) { bulk.innerHTML = ''; return; }
     const hasWho = members().length >= 2;
+    const kinds = selKinds();
+    // NT-24: chỉ đổi hạng mục khi mọi khoản cùng loại chi hoặc cùng loại thu
+    const canCat = kinds.size === 1 && (kinds.has('chi') || kinds.has('thu'));
+    const onlyChi = kinds.size === 1 && kinds.has('chi');
     bulk.innerHTML = `<div class="hi-bulk__top"><b>Đã chọn ${sel.size}</b><button class="btn btn--ghost btn--sm" data-bulk-cancel>Huỷ</button></div>
       <div class="hi-bulk__acts">
-        ${hasWho ? '<button class="btn btn--outline btn--sm" data-bulk="forWho">Cho ai</button>' : ''}
-        <button class="btn btn--outline btn--sm" data-bulk="necessity">Mức cần thiết</button>
-        <button class="btn btn--outline btn--sm" data-bulk="categoryId">Hạng mục</button>
+        ${hasWho && onlyChi ? '<button class="btn btn--outline btn--sm" data-bulk="forWho">Cho ai</button>' : ''}
+        ${onlyChi ? '<button class="btn btn--outline btn--sm" data-bulk="necessity">Mức cần thiết</button>' : ''}
+        ${canCat ? '<button class="btn btn--outline btn--sm" data-bulk="categoryId">Hạng mục</button>' : ''}
         <button class="btn btn--outline btn--sm" data-bulk="tags">Thẻ</button>
         <button class="btn btn--danger btn--sm" data-bulk="delete">Xoá</button>
-      </div>`;
+      </div>
+      ${kinds.size > 1 ? '<p class="tiny muted hi-bulk__note">Đang chọn lẫn nhiều loại nên ẩn nút Hạng mục.</p>' : ''}`;
+    // NT-23: danh sách có khoảng đệm đáy bằng chiều cao thanh + 16px
+    requestAnimationFrame(() => root.style.setProperty('--hi-bulk-h', `${bulk.offsetHeight || 0}px`));
+  }
+  function selKinds() {
+    const all = store.transactions({ includeTransfers: true });
+    const m = new Map(all.map((t) => [t.id, t]));
+    return new Set([...sel].map((id) => m.get(id)).filter(Boolean).map(kindOf));
   }
   function applyBulk(patch, label) {
     const ids = [...sel];
@@ -226,7 +255,7 @@ export function render(root, ctx) {
     let content = '', title = '';
     if (field === 'necessity') { title = 'Mức cần thiết'; content = `<div class="chips">${NEC.map(([id, n, i]) => `<button class="chip" data-v="${id}" data-l="${esc(n)}">${i} ${esc(n)}</button>`).join('')}</div>`; }
     if (field === 'forWho') { title = 'Chi cho ai'; content = `<div class="chips">${whoOptions().map(([id, n, i]) => `<button class="chip" data-v="${esc(id)}" data-l="${esc(n)}">${esc(i)} ${esc(n)}</button>`).join('')}</div>`; }
-    if (field === 'categoryId') { title = 'Đổi hạng mục'; content = `<div class="chips">${store.categories('chi').map((c) => `<button class="chip" data-v="${esc(c.id)}" data-l="${esc(c.name)}">${esc(c.icon)} ${esc(c.name)}</button>`).join('')}</div>`; }
+    if (field === 'categoryId') { const kd = [...selKinds()][0] === 'thu' ? 'thu' : 'chi'; title = 'Đổi hạng mục'; content = `<div class="chips">${store.categories(kd).filter((c) => c.id !== 'tiet-kiem').map((c) => `<button class="chip" data-v="${esc(c.id)}" data-l="${esc(c.name)}">${esc(c.icon)} ${esc(c.name)}</button>`).join('')}</div>`; }
     if (field === 'tags') {
       const tags = fn(store, 'tags') ? store.tags() : [];
       title = 'Gắn thẻ';
@@ -249,7 +278,7 @@ export function render(root, ctx) {
   }
   function whoOptions() {
     const ms = members().filter((m) => !m.archived);
-    return [...ms.map((m) => [m.id, m.isSelf ? 'Mình' : m.name, m.icon || '🙂']), ['ca-nha', 'Cả nhà', '🏠'], ['khac', 'Người ngoài', '🤝']];
+    return [...ms.map((m) => [m.id, m.isSelf ? 'Mình' : m.name, m.icon || '🙂']), ['ca-nha', 'Cả nhà', '🏠'], ['khac', 'Người khác', '🤝']];
   }
 
   // ---------------------------------------------------------------- Bộ lọc mở rộng
@@ -288,9 +317,9 @@ export function render(root, ctx) {
   function fallbackDetail(tx) {
     const c = store.category(tx.categoryId);
     const s = ui.sheet({
-      title: 'Chi tiết khoản ' + (tx.type === 'thu' ? 'thu' : 'chi'),
+      title: isSaving(tx) ? 'Chi tiết khoản để dành' : 'Chi tiết khoản ' + (tx.type === 'thu' ? 'thu' : 'chi'),
       content: `<div class="hi-detail">
-        <div class="hi-detail__amt num ${tx.type === 'thu' ? 'amt-thu' : 'amt-chi'}">${tx.type === 'thu' ? '+' : '−'}${esc(money(tx.amount))}</div>
+        <div class="hi-detail__amt num ${isSaving(tx) ? 'amt-save' : tx.type === 'thu' ? 'amt-thu' : 'amt-chi'}">${isSaving(tx) ? '→' : tx.type === 'thu' ? '+' : '−'}${esc(money(tx.amount))}</div>
         <dl>
           <dt>Hạng mục</dt><dd>${esc(c ? c.icon + ' ' + c.name : '—')}</dd>
           ${tx.note ? `<dt>Ghi chú</dt><dd>${esc(tx.note)}</dd>` : ''}
@@ -359,7 +388,9 @@ export function render(root, ctx) {
   return () => { unsub(); clearTimeout(tmr); clearTimeout(pressTmr); window.removeEventListener('scroll', cancelPress); };
 }
 
-// ==================================================================== Dọn sổ (?review=1&missing=necessity|forWho)
+// ==================================================================== Dọn sổ (?review=1&missing=necessity|forWho|category)
+// category (NT-31): rà các khoản "Chi khác"/chưa có hạng mục, mỗi thẻ có 4 hạng mục gợi ý (parser.categoryCandidates)
+// và hàng chip lướt ngang để chọn hạng mục khác.
 function renderReview(root, ctx, field) {
   const { store, ui } = ctx;
   const now = new Date();
@@ -367,48 +398,88 @@ function renderReview(root, ctx, field) {
   const range = { from: `${from.getFullYear()}-${pad(from.getMonth() + 1)}-${pad(from.getDate())}`, to: `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}` };
   const members = fn(store, 'members') ? store.members().filter((m) => !m.archived) : [];
   const covOf = () => coverage({ store, ...range, now });
-  const covKey = (c) => c.overall;
-  const before = covKey(covOf());
-  const queue = store.transactions({ from: range.from, to: range.to, type: 'chi' })
-    .filter((t) => t.categoryId !== 'tiet-kiem' && (field === 'forWho' ? !t.forWho : !t.necessity));
+  const before = covOf().overall;
+  const spendTx = () => store.transactions({ from: range.from, to: range.to }).filter((t) => t.type === 'chi' && !isSaving(t));
+  const queue = spendTx().filter((t) => (field === 'forWho' ? !t.forWho : field === 'category' ? isOtherCat(t) : !t.necessity));
+  const otherBefore = field === 'category' ? queue.length : 0;
   let i = 0, done = 0;
   root.classList.add('hi', 'hi-rv');
-  const LABEL = field === 'forWho' ? 'chi cho ai' : 'mức cần thiết';
+  const LABEL = field === 'forWho' ? 'chi cho ai' : field === 'category' ? 'hạng mục' : 'mức cần thiết';
   const options = field === 'forWho'
-    ? [...members.map((m) => [m.id, m.isSelf ? 'Mình' : m.name, m.icon || '🙂']), ['ca-nha', 'Cả nhà', '🏠'], ['khac', 'Người ngoài', '🤝']]
+    ? [...members.map((m) => [m.id, m.isSelf ? 'Mình' : m.name, m.icon || '🙂']), ['ca-nha', 'Cả nhà', '🏠'], ['khac', 'Người khác', '🤝']]
     : NEC.map(([id, n, ic]) => [id, n, ic]);
+  // hạng mục chi chọn được (bỏ Chi khác và Tiết kiệm: để dành là loại riêng)
+  const spendCats = store.categories('chi').filter((c) => c.id !== 'tiet-kiem' && !OTHER_CATS.includes(c.id));
+  // hạng mục dùng nhiều nhất làm dự phòng khi parser không gợi ý đủ 4
+  const usage = new Map(); for (const t of spendTx()) if (!isOtherCat(t)) usage.set(t.categoryId, (usage.get(t.categoryId) || 0) + 1);
+  const popular = [...usage.entries()].sort((a, b) => b[1] - a[1]).map(([id]) => id);
+  let parser = null;
+  if (field === 'category') import('../parser.js').then((m) => { parser = m; if (i < queue.length) draw(); }).catch(() => {});
+  function candidates(t) {
+    let ids = [];
+    try {
+      const r = parser?.parseEntry?.(String(t.note || t.raw || ''), { now, categories: store.categories(), members: fn(store, 'members') ? store.members() : [] });
+      ids = [...(r?.categoryCandidates || []), r?.categoryId].filter(Boolean);
+    } catch { ids = []; }
+    const ok = new Set(spendCats.map((c) => c.id));
+    // gợi ý theo người được chi: con → Con cái, Học tập; bố mẹ, ông bà → Phụng dưỡng
+    const who = members.find((m) => m.id === t.forWho);
+    const byWho = who?.relation === 'con' ? ['con-cai', 'hoc-tap'] : ['bo-me', 'ong-ba'].includes(who?.relation) ? ['phung-duong', 'suc-khoe'] : [];
+    const out = [];
+    for (const id of [...ids, ...byWho, ...popular, 'an-uong', 'di-cho', 'mua-sam', 'di-lai']) if (ok.has(id) && !out.includes(id)) out.push(id);
+    return out.slice(0, 4).map((id) => store.category(id)).filter(Boolean);
+  }
 
   function draw() {
     const head = `<header class="page-head"><a class="icon-btn" href="#/history" aria-label="Quay lại">${ui.icon('back', 20)}</a><h1>Dọn sổ</h1>
       ${i < queue.length ? `<span class="hi-rv__count num">${i + 1}/${queue.length}</span>` : ''}</header>`;
     if (i >= queue.length) {
-      const after = covKey(covOf());
-      const other = field === 'necessity' && members.length >= 2 ? store.transactions({ from: range.from, to: range.to, type: 'chi' }).filter((t) => !t.forWho && t.categoryId !== 'tiet-kiem').length : 0;
+      const after = covOf().overall;
+      const otherLeft = field === 'category' ? spendTx().filter(isOtherCat).length : 0;
+      const other = field === 'necessity' && members.length >= 2 ? spendTx().filter((t) => !t.forWho).length : 0;
+      const msg = !queue.length ? `Mọi khoản chi 90 ngày qua đã có ${LABEL}.`
+        : field === 'category' ? `Đã gắn ${done} khoản. Khoản "Chi khác" còn ${otherLeft}/${otherBefore}.`
+          : `Đã gắn ${done} khoản. Độ chi tiết ${Math.round(before * 100)}% → ${Math.round(after * 100)}%.`;
       root.innerHTML = head + `<div class="empty hi-rv__done">
         <div class="empty__art" aria-hidden="true">🎉</div>
         <h3>${queue.length ? 'Sổ đã gọn' : 'Không còn khoản nào thiếu'}</h3>
-        <p>${queue.length ? `Đã gắn ${done} khoản. Độ chi tiết ${Math.round(before * 100)}% → ${Math.round(after * 100)}%.` : `Mọi khoản chi 90 ngày qua đã có ${LABEL}.`}</p>
+        <p>${esc(msg)}</p>
         ${other ? `<a class="btn btn--soft btn--sm" href="#/history?review=1&missing=forWho">Gắn tiếp "chi cho ai" (${other} khoản)</a>` : `<a class="btn btn--soft btn--sm" href="#/reports">Xem báo cáo</a>`}
       </div>`;
       return;
     }
     const t = queue[i];
     const c = store.category(t.categoryId) || { name: 'Chi khác', icon: '📦' };
+    let opts;
+    if (field === 'category') {
+      const cands = candidates(t);
+      const rest = spendCats.filter((x) => !cands.some((y) => y.id === x.id));
+      opts = `<div class="hi-rv__opts">${cands.map((x) => `<button class="btn btn--outline hi-rv__opt" data-v="${esc(x.id)}"><span aria-hidden="true">${esc(x.icon)}</span> ${esc(x.name)}</button>`).join('')}</div>
+        <p class="tiny muted hi-rv__more-l">Hạng mục khác, lướt để xem</p>
+        <div class="chips chips--scroll hi-rv__more" role="group" aria-label="Hạng mục khác">${rest.map((x) => `<button class="chip" data-v="${esc(x.id)}">${esc(x.icon)} ${esc(x.name)}</button>`).join('')}</div>`;
+    } else {
+      opts = `<div class="hi-rv__opts">${options.map(([v, l, ic]) => `<button class="btn btn--outline hi-rv__opt" data-v="${esc(v)}"><span aria-hidden="true">${esc(ic)}</span> ${esc(l)}</button>`).join('')}</div>`;
+    }
     root.innerHTML = head + `
       <div class="progress hi-rv__bar" role="progressbar" aria-valuemin="0" aria-valuemax="${queue.length}" aria-valuenow="${i}"><span style="width:${(i / queue.length) * 100}%"></span></div>
       <article class="card hi-rv__card">
         <div class="hi-rv__icon" aria-hidden="true">${esc(c.icon)}</div>
         <div class="hi-rv__amt num">${esc(money(eff(store, t)))}</div>
-        <div class="hi-rv__note">${esc(t.note || c.name)}</div>
+        <div class="hi-rv__note">${esc(t.note || t.raw || c.name)}</div>
         <div class="hi-rv__meta">${esc(c.name)} · ${esc(dateLabel(t.date, now))}${t.place ? ' · ' + esc(t.place) : ''}</div>
       </article>
-      <p class="hi-rv__q">Khoản này ${field === 'forWho' ? 'chi cho ai' : 'là'}?</p>
-      <div class="hi-rv__opts">${options.map(([v, l, ic]) => `<button class="btn btn--outline hi-rv__opt" data-v="${esc(v)}"><span aria-hidden="true">${esc(ic)}</span> ${esc(l)}</button>`).join('')}</div>
+      <p class="hi-rv__q">Khoản này ${field === 'forWho' ? 'chi cho ai' : field === 'category' ? 'thuộc hạng mục nào' : 'là'}?</p>
+      ${opts}
       <button class="btn btn--ghost btn--block" data-skip>Bỏ qua</button>`;
   }
   root.addEventListener('click', (e) => {
     const b = e.target.closest('button'); if (!b) return;
-    if (b.dataset.v) { store.updateTransaction(queue[i].id, { [field]: b.dataset.v }); done++; i++; ui.vibrate?.(8); draw(); }
+    if (b.dataset.v) {
+      const field2 = field === 'category' ? 'categoryId' : field;
+      if (fn(store, 'updateTransactions')) store.updateTransactions([queue[i].id], { [field2]: b.dataset.v });
+      else store.updateTransaction(queue[i].id, { [field2]: b.dataset.v });
+      done++; i++; ui.vibrate?.(8); draw();
+    }
     else if (b.hasAttribute('data-skip')) { i++; draw(); }
   });
   draw();
