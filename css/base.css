@@ -17,11 +17,11 @@ a { color: var(--primary-ink); }
 /* ---------- Khung app ---------- */
 #app {
   position: relative; max-width: var(--app-max); min-height: 100dvh; margin: 0 auto; background: var(--bg);
-  overflow-x: hidden;
+  overflow-x: hidden; overflow-x: clip;
 }
 @media (min-width: 560px) {
   body { padding: 24px 0; }
-  #app { min-height: calc(100dvh - 48px); border-radius: 32px; box-shadow: var(--sh-3); overflow: hidden; }
+  #app { min-height: calc(100dvh - 48px); border-radius: 32px; box-shadow: var(--sh-3); overflow: hidden; overflow: clip; }
 }
 .view {
   padding: calc(var(--safe-top) + var(--sp-4)) var(--gutter) calc(var(--tabbar-h) + var(--safe-bottom) + var(--sp-10));
