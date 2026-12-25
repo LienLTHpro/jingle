@@ -1,5 +1,5 @@
-/* Token giao diện Jingle (bản 2: "Bạc hà điện + vàng đồng xu") — mọi màu, chữ, khoảng cách, bo góc, bóng đổ nằm ở đây.
-   Giữ nguyên TÊN biến của bản 1; biến mới được đánh dấu (mới). Tỉ lệ tương phản: xem docs/DESIGN.md. */
+/* Token giao diện Jingle (bản 2.1: "Rừng đêm, bạc hà neon, vàng đồng xu") — mọi màu, chữ, khoảng cách, bo góc, bóng đổ nằm ở đây.
+   Giữ nguyên TÊN biến của bản 1–2; biến mới được đánh dấu (mới) hoặc (2.1). Tỉ lệ tương phản: xem docs/DESIGN.md mục 3. */
 :root {
   color-scheme: light;
 
@@ -16,26 +16,45 @@
   /* Chữ */
   --ink: #1B2420;              /* 15.2:1 trên --bg */
   --ink-2: #4B5752;            /* 7.5:1 */
-  --ink-3: #66716C;            /* 5.1:1 trên trắng — đủ AA cho chữ 12px */
+  --ink-3: #5A6560;            /* (2.1) 6.06 trên trắng · 5.35 trên --bg-deep · 5.14 trên --primary-100 */
   --ink-4: #9BA49F;            /* (mới) chỉ cho placeholder/trang trí, KHÔNG cho chữ cần đọc */
-  --on-primary: #003D2E;       /* chữ/icon trên nền bạc hà: xanh rừng đậm, 6.4:1 */
+  --on-primary: #003D2E;       /* chữ/icon trên nền bạc hà: xanh rừng đậm, 7.16:1 trên --primary */
   --on-color: #FFFFFF;         /* (mới) chữ trên nền màu đậm (tooltip, chip màu hũ) */
 
-  /* Thương hiệu — bạc hà điện (Jingle Mint) + vàng đồng xu (Coin Gold) */
-  --primary: #00D4A1;          /* màu nền: nút chính, FAB, chip chọn, thanh tiến độ */
+  /* Thương hiệu tối — "Rừng đêm" (2.1): icon, màn chào, màn khóa, thẻ hero. Mỗi màn tối đa 1 khối tối. */
+  --brand-ink: #0B3B2E;        /* (2.1) trắng trên nền này 12.5:1; cũng là màu chữ wordmark trên nền sáng */
+  --brand-ink-2: #0F5240;      /* (2.1) trắng 9.1:1 */
+  --brand-deep-grad: linear-gradient(150deg, #0F5240 0%, #0B3B2E 55%, #072A20 100%);  /* (2.1) */
+  --on-brand: #FFFFFF;         /* (2.1) chữ chính trên nền tối thương hiệu */
+  --on-brand-2: #C9E9DD;       /* (2.1) chữ phụ trên nền tối, 7.0:1 trên #0F5240 */
+  --primary-neon: #3EF0C0;     /* (2.1) neon trên nền tối: 8.6:1 trên #0B3B2E, 6.3:1 trên #0F5240 */
+  --glow-neon: 0 0 24px rgba(62, 240, 192, .45);  /* (2.1) quầng neon cho logo/điểm sáng */
+
+  /* Thương hiệu — bạc hà neon (Jingle Mint) + vàng đồng xu (Coin Gold) */
+  --primary: #00E0A8;          /* (2.1 sáng hơn) màu nền: nút chính, FAB, thanh tiến độ */
   --primary-600: #007A5E;      /* màu CHỮ/viền nhấn (5.3:1 trên trắng) — trước là nền đậm */
   --primary-ink: #007A5E;      /* (mới) tên rõ nghĩa cho chữ màu chính: link, tab đang chọn */
   --primary-300: #6FF0CC;      /* (mới) viền focus, vòng sóng mic */
-  --primary-100: #C4F7E6;      /* (mới) */
+  --primary-100: #B8F5E1;      /* nền chip đang chọn; --on-primary trên nó ≥ 10:1 */
   --primary-50: #E3FBF3;       /* nền nhạt: btn--soft, ô chọn */
-  --primary-a10: rgba(0, 212, 161, .10);  /* (mới) */
-  --primary-a20: rgba(0, 212, 161, .20);  /* (mới) */
+  --primary-a10: rgba(0, 224, 168, .10);  /* (mới) */
+  --primary-a20: rgba(0, 224, 168, .20);  /* (mới) */
   --on-primary-a10: rgba(0, 61, 46, .08);  /* (mới) lớp phủ trên nền bạc hà */
   --on-primary-a20: rgba(0, 61, 46, .16);  /* (mới) */
-  --primary-grad: linear-gradient(140deg, #3EF0C0 0%, #00D4A1 55%, #00BFA6 100%);
-  --brand-grad: linear-gradient(135deg, #3EF0C0 0%, #00D4A1 45%, #00BFA6 75%, #12B5C9 100%);  /* (mới) logo, màn chào */
-  --hero-grad: radial-gradient(90% 80% at 100% 0%, rgba(255, 200, 61, .26) 0%, rgba(255, 200, 61, 0) 55%),
-              linear-gradient(155deg, #D6FBEE 0%, #ECFDF7 55%, #FFFFFF 100%);  /* (mới) thẻ hero sáng, góc ánh vàng */
+  --primary-grad: linear-gradient(140deg, #4DF5C8 0%, #00E0A8 55%, #00C9A0 100%);  /* đầu đậm 5.78:1 với --on-primary */
+  --brand-grad: var(--brand-deep-grad);  /* (2.1) logo/màn chào dùng nền tối; giữ tên cũ để màn cũ tự đổi */
+  --hero-grad: radial-gradient(80% 70% at 100% 0%, rgba(255, 200, 61, .14) 0%, rgba(255, 200, 61, 0) 55%),
+              var(--brand-deep-grad);  /* (2.1) thẻ hero TỐI, ánh vàng góc trên phải */
+  --hero-ink: #FFFFFF;         /* (2.1) chữ/số chính trong hero */
+  --hero-ink-2: var(--on-brand-2);   /* (2.1) nhãn trong hero */
+  --hero-track: rgba(255, 255, 255, .16);  /* (2.1) rãnh thanh tiến độ trong hero */
+  --hero-fill: var(--primary-neon);  /* (2.1) phần đầy thanh tiến độ trong hero */
+  --hero-line: rgba(255, 255, 255, .14);   /* (2.1) đường kẻ trong hero */
+
+  /* Lựa chọn đang bật (chip, ô chọn) — nền đặc (2.1) */
+  --select-bg: var(--primary-100);
+  --select-ink: var(--on-primary);
+  --select-line: var(--primary);
 
   /* Điểm nhấn — vàng đồng xu: chỉ cho khoảnh khắc vui (đồng xu, hoàn thành, gợi ý tiết kiệm) */
   --accent: #FFC83D;           /* (mới) nền nhấn; chữ trên nó dùng --on-accent */
@@ -96,7 +115,8 @@
   --sh-1: 0 0 0 1px rgba(22, 40, 34, .04), 0 1px 2px rgba(22, 40, 34, .04);
   --sh-2: 0 0 0 1px rgba(22, 40, 34, .04), 0 4px 16px rgba(22, 40, 34, .06);
   --sh-3: 0 12px 36px rgba(22, 40, 34, .14), 0 2px 8px rgba(22, 40, 34, .06);
-  --sh-fab: 0 6px 20px rgba(0, 191, 166, .36), 0 2px 4px rgba(0, 191, 166, .22);
+  --sh-fab: 0 8px 24px rgba(0, 224, 168, .35), 0 2px 4px rgba(11, 59, 46, .18);  /* (2.1) bóng pha mint */
+  --fab-ring: var(--brand-ink);  /* (2.1) viền 3px quanh FAB mic */
 
   /* Chuyển động */
   --ease: cubic-bezier(.2, .8, .2, 1);
@@ -144,8 +164,7 @@
     --primary-a10: rgba(31, 227, 176, .12);
     --primary-a20: rgba(31, 227, 176, .22);
     --primary-grad: linear-gradient(140deg, #5FF5CC 0%, #1FE3B0 55%, #00CDB0 100%);
-    --hero-grad: radial-gradient(90% 80% at 100% 0%, rgba(255, 200, 61, .14) 0%, rgba(255, 200, 61, 0) 55%),
-                 linear-gradient(155deg, #133D31 0%, #18241F 60%, #18201D 100%);
+    /* --hero-grad: giữ nguyên hero tối của chế độ sáng (2.1) */
     --accent: #FFC83D; --on-accent: #3A2A00; --accent-ink: #FFD36B; --accent-50: #3A2F12;
 
     --expense: #FF7E66; --expense-ink: #FF8E78; --expense-50: #3A211C;
@@ -160,6 +179,40 @@
     --sh-1: 0 0 0 1px rgba(255, 255, 255, .04);
     --sh-2: 0 0 0 1px rgba(255, 255, 255, .05), 0 6px 18px rgba(0, 0, 0, .30);
     --sh-3: 0 16px 40px rgba(0, 0, 0, .55);
-    --sh-fab: 0 6px 18px rgba(31, 227, 176, .28);
+    --sh-fab: 0 8px 24px rgba(31, 227, 176, .30);
+    --fab-ring: var(--bg);
+    --select-bg: var(--primary); --select-ink: var(--on-primary); --select-line: var(--primary);
+    --brand-grad: var(--brand-deep-grad);
   }
+}
+
+/* ---------- Bối cảnh tối của thương hiệu (2.1) ----------
+   Mọi phần tử bên trong khối tối (.card--hero, .on-brand, màn chào, màn khóa) dùng lại token như bình thường;
+   ở đây token được đặt lại cho nền tối, nên chữ/badge/thanh tiến độ của các màn tự đạt tương phản mà không phải sửa CSS từng màn.
+   Đo trên điểm sáng nhất của nền (#0F5240): xem DESIGN.md mục 3. */
+.card--hero, .on-brand, .brand-splash {
+  color-scheme: dark;
+  --ink: #FFFFFF;
+  --ink-2: #C9E9DD;
+  --ink-3: #B5DDCE;            /* 6.3:1 trên #0F5240 */
+  --ink-4: rgba(255, 255, 255, .45);
+  --surface: rgba(255, 255, 255, .08);
+  --surface-2: rgba(0, 0, 0, .18);
+  --surface-tint: rgba(0, 0, 0, .18);
+  --bg-deep: var(--hero-track);
+  --line: var(--hero-line);
+  --line-strong: rgba(255, 255, 255, .26);
+  --primary-ink: var(--primary-neon);
+  --primary-600: var(--primary-neon);
+  --primary-50: rgba(0, 0, 0, .22);
+  --primary-a10: rgba(62, 240, 192, .14);
+  --on-primary-a10: rgba(255, 255, 255, .14);
+  --on-primary-a20: rgba(255, 255, 255, .22);
+  --accent-ink: #FFD36B;  --accent-50: rgba(0, 0, 0, .22);
+  --income-ink: #7CF0BE;  --income-50: rgba(0, 0, 0, .22);
+  --expense-ink: #FFB4A3; --expense-50: rgba(0, 0, 0, .22);
+  --ok-ink: #7CF0BE;      --ok-50: rgba(0, 0, 0, .22);
+  --warn-ink: #FFD27A;    --warn-50: rgba(0, 0, 0, .22);
+  --danger-ink: #FFB3B3;  --danger-50: rgba(0, 0, 0, .22);
+  --select-bg: var(--primary-neon); --select-ink: var(--on-primary); --select-line: var(--primary-neon);
 }

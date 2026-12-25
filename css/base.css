@@ -83,7 +83,33 @@ details.collapse[open] > summary::after { transform: rotate(-135deg) translateY(
 .card + .card { margin-top: var(--sp-3); }
 .card--flush { padding: 0; overflow: hidden; }
 .card--tint { background: var(--surface-tint); box-shadow: none; }
-.card--hero { background: var(--hero-grad); color: var(--ink); box-shadow: var(--sh-1); border-radius: var(--r-xl); padding: var(--sp-5); }
+.card--hero { position: relative; background: var(--hero-grad); color: var(--hero-ink); border-radius: var(--r-xl); padding: var(--sp-5);
+  box-shadow: 0 10px 28px rgba(11, 59, 46, .22), 0 2px 6px rgba(11, 59, 46, .12); isolation: isolate; }
+@media (prefers-color-scheme: dark) { .card--hero { box-shadow: inset 0 0 0 1px rgba(62, 240, 192, .16), 0 10px 28px rgba(0, 0, 0, .35); } }
+:root[data-theme="dark"] .card--hero { box-shadow: inset 0 0 0 1px rgba(62, 240, 192, .16), 0 10px 28px rgba(0, 0, 0, .35); }
+:root[data-theme="light"] .card--hero { box-shadow: 0 10px 28px rgba(11, 59, 46, .22), 0 2px 6px rgba(11, 59, 46, .12); }
+/* Trong hero: thanh tiến độ neon, nhãn on-brand-2 (token đã đặt lại ở tokens.css → .card--hero) */
+.card--hero .progress { background: var(--hero-track); }
+.card--hero .progress > span { background: var(--hero-fill); box-shadow: 0 0 10px rgba(62, 240, 192, .45); }
+.card--hero .progress.is-warn > span, .card--hero .progress.is-over > span { background: var(--accent); box-shadow: none; }
+.card--hero .btn--primary { box-shadow: var(--glow-neon); }
+.hero-label { font-size: var(--fs-sm); color: var(--hero-ink-2); margin: 0; }
+.hero-value { font-size: var(--fs-hero); font-weight: var(--fw-semibold); letter-spacing: -.03em; line-height: var(--lh-tight); color: var(--hero-ink);
+  font-variant-numeric: tabular-nums; margin: 0; }
+
+/* ---------- Nền tối thương hiệu cho màn chào, splash, màn khóa (2.1) ----------
+   <div class="brand-splash"> <div class="brand-splash__logo"><img src="./icons/icon.svg" alt=""></div>
+     <h1 class="brand-splash__title">Jingle</h1> <p class="brand-splash__tagline">…</p> … </div>
+   Bên trong dùng token như thường: .brand-splash có cùng bộ token đặt lại như .card--hero (class .on-brand). */
+.brand-splash { position: relative; min-height: 100dvh; background: var(--brand-deep-grad); color: var(--on-brand); overflow: hidden; isolation: isolate; }
+.brand-splash::before { content: ''; position: absolute; z-index: -1; width: 320px; height: 320px; left: 50%; top: 12%; transform: translateX(-50%);
+  border-radius: 50%; background: radial-gradient(circle, rgba(62, 240, 192, .30) 0%, rgba(62, 240, 192, 0) 65%); pointer-events: none; }
+.brand-splash::after { content: ''; position: absolute; z-index: -1; inset: 0 0 auto auto; width: 70%; height: 45%; pointer-events: none;
+  background: radial-gradient(80% 80% at 100% 0%, rgba(255, 200, 61, .16), rgba(255, 200, 61, 0) 70%); }
+.brand-splash__logo { width: 120px; height: 120px; border-radius: 28px; box-shadow: 0 0 0 1px rgba(255, 255, 255, .12), 0 0 48px rgba(62, 240, 192, .35), 0 16px 40px rgba(0, 0, 0, .35); }
+.brand-splash__logo img, .brand-splash__logo svg { width: 100%; height: 100%; border-radius: inherit; }
+.brand-splash__title { font-size: var(--fs-hero); font-weight: var(--fw-black); letter-spacing: -.03em; color: var(--on-brand); margin: 0; }
+.brand-splash__tagline { font-size: var(--fs-md); color: var(--on-brand-2); margin: 0; }
 
 /* ---------- Nút ---------- */
 .btn {
@@ -93,18 +119,19 @@ details.collapse[open] > summary::after { transform: rotate(-135deg) translateY(
   text-decoration: none; white-space: nowrap;
 }
 .btn:active { transform: scale(.98); }
-.btn--primary { background: var(--primary); color: var(--on-primary); box-shadow: 0 2px 8px var(--primary-a20); }
+.btn--primary { background: var(--primary-grad); color: var(--on-primary); box-shadow: 0 4px 14px var(--primary-a20); }
 .btn--primary:active { filter: brightness(.95); }
 .btn--soft { background: var(--primary-50); color: var(--primary-ink); }
 .btn--ghost { background: transparent; color: var(--ink-2); }
 .btn--outline { background: var(--surface); color: var(--ink); box-shadow: inset 0 0 0 1px var(--line-strong); }
 .btn--danger { background: var(--danger-50); color: var(--danger-ink); }
 .btn--block { width: 100%; }
-.btn--sm { min-height: 36px; padding: 0 var(--sp-4); font-size: var(--fs-sm); }
+.btn--sm { min-height: 36px; padding: 0 var(--sp-4); font-size: var(--fs-sm); position: relative; }
+.btn--sm::after { content: ''; position: absolute; left: 0; right: 0; top: 50%; height: 44px; transform: translateY(-50%); } /* vùng chạm 44px */
 .btn[disabled] { opacity: .45; pointer-events: none; }
 .icon-btn { width: 40px; height: 40px; border-radius: var(--r-pill); display: inline-grid; place-items: center; color: var(--ink-2);
   background: var(--surface); box-shadow: var(--sh-1); flex: none; position: relative; }
-.icon-btn::after { content: ''; position: absolute; inset: -2px; } /* vùng chạm 44px */
+.icon-btn::after { content: ''; position: absolute; left: 50%; top: 50%; width: max(100%, 44px); height: max(100%, 44px); transform: translate(-50%, -50%); } /* vùng chạm ≥ 44px */
 .icon-btn svg { width: 20px; height: 20px; }
 .icon-btn:active { transform: scale(.94); }
 
@@ -117,8 +144,9 @@ details.collapse[open] > summary::after { transform: rotate(-135deg) translateY(
   background: var(--surface); border: 1px solid var(--line-strong); font-size: var(--fs-sm); font-weight: var(--fw-medium); color: var(--ink-2);
   white-space: nowrap; transition: background var(--dur-1) var(--ease), border-color var(--dur-1), color var(--dur-1); position: relative;
 }
-.chip::after { content: ''; position: absolute; inset: -6px 0; } /* vùng chạm 44px */
-.chip[aria-pressed="true"], .chip.is-active { background: var(--primary-50); border-color: var(--primary); color: var(--primary-ink); font-weight: var(--fw-semibold); }
+.chip::after { content: ''; position: absolute; left: 50%; top: 50%; width: max(100%, 44px); height: max(100%, 44px); transform: translate(-50%, -50%); } /* vùng chạm ≥ 44×44 */
+/* Chip đang chọn (2.1): nền đặc bạc hà, chữ xanh rừng ≥ 10:1 — nhìn rõ hơn kiểu viền mảnh cũ */
+.chip[aria-pressed="true"], .chip.is-active { background: var(--select-bg); border-color: var(--select-line); color: var(--select-ink); font-weight: var(--fw-semibold); }
 
 /* ---------- Ô nhập ---------- */
 .field { display: grid; gap: 6px; margin-bottom: var(--sp-4); }
@@ -162,11 +190,26 @@ details.collapse[open] > summary::after { transform: rotate(-135deg) translateY(
 .badge--over { background: var(--danger-50); color: var(--danger-ink); }
 .badge--neutral { background: var(--bg-deep); color: var(--ink-2); }
 .badge--accent { background: var(--accent-50); color: var(--accent-ink); }
+.badge--gold { background: var(--accent); color: var(--on-accent); font-weight: var(--fw-semibold); } /* (2.1) "chi hơn dự kiến", "Tổng kết", huy hiệu — đặc, dùng được cả trong hero */
+
+/* ---------- Dải thông báo trên đầu màn (2.1) ----------
+   <div class="banner banner--warn" role="status"><span class="banner__msg">…</span><a class="banner__action" href="…">Sao lưu</a></div> */
+.banner { display: flex; align-items: center; gap: var(--sp-3); min-height: 44px; padding: 6px 6px 6px var(--sp-4); border-radius: var(--r-md);
+  font-size: var(--fs-sm); font-weight: var(--fw-medium); background: var(--surface-2); color: var(--ink-2); margin-bottom: var(--sp-3); }
+.banner__msg { flex: 1; min-width: 0; }
+.banner__action { flex: none; display: inline-flex; align-items: center; min-height: 36px; padding: 0 12px; border-radius: var(--r-pill);
+  font-weight: var(--fw-semibold); color: var(--ink); background: var(--surface); text-decoration: none; position: relative; }
+.banner__action::after { content: ''; position: absolute; left: 0; right: 0; top: 50%; height: 44px; transform: translateY(-50%); }
+.banner--warn { background: var(--warn-50); color: var(--warn-ink); }
+.banner--danger { background: var(--danger-50); color: var(--danger-ink); }
+.banner--info { background: var(--select-bg); color: var(--select-ink); }
+.banner--brand { background: var(--brand-ink); color: var(--on-brand); }
+.banner--brand .banner__action { background: var(--primary-neon); color: var(--on-primary); }
 
 /* ---------- Segmented ---------- */
 .segmented { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; background: var(--bg-deep); border-radius: var(--r-pill); padding: 3px; }
 .segmented button { min-height: 34px; border-radius: var(--r-pill); font-weight: var(--fw-medium); font-size: var(--fs-sm); color: var(--ink-3); position: relative; }
-.segmented button::after { content: ''; position: absolute; inset: -5px 0; }
+.segmented button::after { content: ''; position: absolute; left: 50%; top: 50%; width: max(100%, 44px); height: max(100%, 44px); transform: translate(-50%, -50%); }
 .segmented button[aria-pressed="true"] { background: var(--surface); color: var(--ink); font-weight: var(--fw-semibold); box-shadow: var(--sh-1); }
 
 /* ---------- Trạng thái trống ---------- */
@@ -190,12 +233,14 @@ details.collapse[open] > summary::after { transform: rotate(-135deg) translateY(
 .tab-fab {
   justify-self: center; width: 56px; height: 56px; margin-top: -22px; border-radius: 50%; background: var(--primary-grad);
   color: var(--on-primary); display: grid; place-items: center; box-shadow: var(--sh-fab), 0 0 0 4px var(--bg);
+  border: 3px solid var(--fab-ring);
   transition: transform var(--dur-2) var(--ease-spring);
 }
 .tab-fab:active { transform: scale(.92); }
 .tab-fab svg { width: 24px; height: 24px; }
 
 /* ---------- Bottom sheet ---------- */
+/* z-index tăng dần theo thứ tự mở: ui.sheet đặt inline backdrop = 50 + 2n, sheet = 51 + 2n (NT-19). */
 .sheet-backdrop { position: fixed; inset: 0; background: var(--overlay); z-index: 50; opacity: 0; transition: opacity var(--dur-2) var(--ease); }
 .sheet-backdrop.is-open { opacity: 1; }
 .sheet {
@@ -210,17 +255,24 @@ details.collapse[open] > summary::after { transform: rotate(-135deg) translateY(
 .sheet__actions { display: grid; gap: var(--sp-2); margin-top: var(--sp-6); }
 
 /* ---------- Toast ---------- */
-.toast-wrap { position: fixed; left: 50%; transform: translateX(-50%); top: calc(var(--safe-top) + 12px); z-index: 80;
+/* Toast (NT-20): tối đa 1 cái, ở cạnh dưới, trên tab bar 12px; khi có sheet mở thì nằm trên chân sheet (body.has-sheet). */
+.toast-wrap { position: fixed; left: 50%; transform: translateX(-50%); z-index: 1100;
+  bottom: calc(var(--tabbar-h) + var(--safe-bottom) + 12px); top: auto;
   width: calc(100% - 32px); max-width: 440px; display: grid; gap: 8px; pointer-events: none; }
+body.no-tabbar .toast-wrap { bottom: calc(var(--safe-bottom) + 16px); }
+body.has-sheet .toast-wrap { bottom: calc(var(--safe-bottom) + var(--sheet-foot-h, 88px)); } /* trên chân sheet (thanh Lưu dính đáy ~76px) */
 .toast { pointer-events: auto; display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 8px 8px 8px 16px; border-radius: var(--r-lg);
   background: var(--surface); color: var(--ink); box-shadow: var(--sh-3); font-size: var(--fs-sm); font-weight: var(--fw-medium);
   animation: toast-in var(--dur-3) var(--ease-spring); }
 .toast::before { content: ''; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--ink-3); }
 .toast__msg { flex: 1; }
-.toast__action { color: var(--primary-ink); font-weight: var(--fw-semibold); min-height: 36px; padding: 0 12px; border-radius: var(--r-pill); background: var(--primary-50); }
+.toast__action { color: var(--primary-ink); font-weight: var(--fw-semibold); min-height: 36px; padding: 0 12px; border-radius: var(--r-pill); background: var(--primary-50);
+  position: relative; flex: none; }
+.toast__action::after { content: ''; position: absolute; left: 0; right: 0; top: 50%; height: 44px; transform: translateY(-50%); }
 .toast--ok::before { background: var(--ok); }
-.toast--err::before { background: var(--danger); }
-@keyframes toast-in { from { opacity: 0; transform: translateY(-10px) scale(.98); } to { opacity: 1; transform: none; } }
+.toast--err::before, .toast--danger::before { background: var(--danger); }
+.toast--danger { box-shadow: var(--sh-3), inset 3px 0 0 var(--danger); }
+@keyframes toast-in { from { opacity: 0; transform: translateY(10px) scale(.98); } to { opacity: 1; transform: none; } }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 1ms !important; transition-duration: 1ms !important; }
