@@ -1,0 +1,72 @@
+/* Token giao diện Khéo Chi — mọi màu, khoảng cách, bo góc, bóng đổ nằm ở đây. */
+:root {
+  /* Nền & bề mặt */
+  --bg: #F7F3EC;            /* kem ấm */
+  --bg-deep: #EFE8DC;
+  --surface: #FFFFFF;
+  --surface-2: #FBF8F3;
+  --line: #ECE5D9;
+  --overlay: rgba(28, 33, 31, .42);
+
+  /* Chữ */
+  --ink: #1C2421;
+  --ink-2: #4E5A55;
+  --ink-3: #8A948F;
+  --on-primary: #FFFFFF;
+
+  /* Thương hiệu */
+  --primary: #0E7C66;       /* xanh ngọc lục bảo */
+  --primary-600: #0A6655;
+  --primary-50: #E3F3EE;
+  --primary-grad: linear-gradient(135deg, #12A182 0%, #0E7C66 55%, #0A5C4C 100%);
+
+  /* Ngữ nghĩa */
+  --expense: #E8664F;       /* san hô — chi */
+  --expense-50: #FDECE8;
+  --income: #23A870;        /* bạc hà — thu */
+  --income-50: #E3F6EC;
+  --warn: #E89B2C;
+  --warn-50: #FDF2DF;
+  --danger: #D64545;
+  --danger-50: #FBE6E6;
+  --ok: #23A870;
+  --ok-50: #E3F6EC;
+
+  /* Màu hũ/nhóm trong công thức (b1..b8) */
+  --b1: #0E7C66; --b1-50: #E3F3EE;
+  --b2: #3C8DDE; --b2-50: #E5F0FB;
+  --b3: #8B6CE0; --b3-50: #EFEAFB;
+  --b4: #E0A31F; --b4-50: #FBF1DC;
+  --b5: #E8664F; --b5-50: #FDECE8;
+  --b6: #D9558F; --b6-50: #FBE7F0;
+  --b7: #2FA7A0; --b7-50: #E1F4F3;
+  --b8: #7A8B3A; --b8-50: #EFF2E0;
+
+  /* Chữ */
+  --font: 'Be Vietnam Pro', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --fs-xs: 12px; --fs-sm: 13px; --fs-md: 15px; --fs-lg: 17px; --fs-xl: 20px; --fs-2xl: 26px; --fs-3xl: 34px; --fs-hero: 44px;
+  --fw-regular: 400; --fw-medium: 500; --fw-semibold: 600; --fw-bold: 700; --fw-black: 800;
+
+  /* Khoảng cách */
+  --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 20px; --sp-6: 24px; --sp-8: 32px; --sp-10: 40px;
+
+  /* Bo góc */
+  --r-sm: 10px; --r-md: 14px; --r-lg: 20px; --r-xl: 26px; --r-pill: 999px;
+
+  /* Bóng */
+  --sh-1: 0 1px 2px rgba(40, 35, 25, .05), 0 2px 8px rgba(40, 35, 25, .05);
+  --sh-2: 0 4px 14px rgba(40, 35, 25, .08), 0 1px 3px rgba(40, 35, 25, .06);
+  --sh-3: 0 14px 40px rgba(20, 60, 50, .18), 0 4px 12px rgba(20, 40, 35, .10);
+  --sh-fab: 0 10px 28px rgba(14, 124, 102, .45), 0 3px 8px rgba(14, 124, 102, .3);
+
+  /* Chuyển động */
+  --ease: cubic-bezier(.2, .8, .2, 1);
+  --ease-spring: cubic-bezier(.34, 1.56, .64, 1);
+  --dur-1: 140ms; --dur-2: 240ms; --dur-3: 380ms;
+
+  /* Bố cục */
+  --app-max: 480px;
+  --tabbar-h: 68px;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+}

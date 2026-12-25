@@ -1,0 +1,86 @@
+// Khởi động app: khóa, router hash, tab bar, mở luồng ghi nhận.
+import store from './store.js';
+import ui, { icon } from './ui.js';
+
+const ROUTES = {
+  home: () => import('./views/home.js'),
+  history: () => import('./views/history.js'),
+  reports: () => import('./views/reports.js'),
+  settings: () => import('./views/settings.js'),
+  formulas: () => import('./views/formulas.js'),
+  onboarding: () => import('./views/onboarding.js'),
+};
+const TABS = [
+  { id: 'home', label: 'Trang chủ', icon: 'home' },
+  { id: 'history', label: 'Lịch sử', icon: 'history' },
+  { id: 'fab' },
+  { id: 'reports', label: 'Báo cáo', icon: 'chart' },
+  { id: 'settings', label: 'Cài đặt', icon: 'settings' },
+];
+const NO_TABBAR = new Set(['onboarding']);
+
+const viewEl = document.getElementById('view');
+const tabbar = document.getElementById('tabbar');
+let cleanup = null;
+
+export function navigate(path) { location.hash = path.startsWith('#') ? path : '#/' + path.replace(/^\//, ''); }
+
+function parseHash() {
+  const h = location.hash.replace(/^#\/?/, '');
+  if (h.startsWith('f=')) return { name: 'formulas', params: { share: decodeURIComponent(h.slice(2)) } };
+  const [name, q = ''] = h.split('?');
+  return { name: ROUTES[name] ? name : 'home', params: Object.fromEntries(new URLSearchParams(q)) };
+}
+
+function renderTabbar(active) {
+  tabbar.hidden = NO_TABBAR.has(active);
+  tabbar.innerHTML = TABS.map((t) => t.id === 'fab'
+    ? `<button class="tab-fab" data-fab aria-label="Ghi bằng giọng nói">${icon('mic', 28)}</button>`
+    : `<a class="tab" href="#/${t.id}" ${t.id === active ? 'aria-current="page"' : ''}>${icon(t.icon)}<span>${t.label}</span></a>`).join('');
+  tabbar.querySelector('[data-fab]').onclick = () => ui.emit('capture:voice');
+}
+
+async function route() {
+  const { name, params } = parseHash();
+  if (!store.settings().onboarded && name !== 'onboarding' && !params.share) { navigate('onboarding'); return; }
+  try { cleanup?.(); } catch { /* bỏ qua */ }
+  cleanup = null;
+  renderTabbar(name);
+  let mod;
+  try { mod = await ROUTES[name](); } catch (e) {
+    console.error(e);
+    viewEl.innerHTML = `<div class="view"><div class="empty"><div class="empty__art">🛠️</div><h3>Màn hình này đang được hoàn thiện</h3><p>Bạn quay lại sau nhé.</p></div></div>`;
+    return;
+  }
+  viewEl.innerHTML = '';
+  const root = document.createElement('div');
+  root.className = 'view' + (NO_TABBAR.has(name) ? ' view--plain' : '');
+  viewEl.append(root);
+  window.scrollTo(0, 0);
+  const ctx = { store, ui, navigate, params };
+  cleanup = mod.render(root, ctx) || null;
+}
+
+// Mở luồng ghi nhận từ bất kỳ đâu
+async function openCapture(mode) {
+  try {
+    const m = await import('./views/capture.js');
+    m.openCapture({ store, ui, navigate, params: {} }, mode);
+  } catch (e) { console.error(e); ui.toast('Chưa mở được phần ghi nhận', { type: 'err' }); }
+}
+ui.on('capture:voice', () => openCapture('voice'));
+ui.on('capture:open', (mode) => openCapture(mode || 'voice'));
+
+async function boot() {
+  // Khóa app (Face ID / PIN) nếu đã bật
+  try {
+    const lock = await import('./lock.js');
+    if (store.settings().lock?.type && store.settings().lock.type !== 'none') await lock.unlockGate({ store, ui });
+  } catch (e) { console.warn('lock', e); }
+  window.addEventListener('hashchange', route);
+  route();
+  // Lối tắt từ màn hình chính điện thoại: ?action=voice
+  if (new URLSearchParams(location.search).get('action') === 'voice') setTimeout(() => openCapture('voice'), 400);
+  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('./sw.js').catch(() => {});
+}
+boot();
