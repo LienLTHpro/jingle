@@ -6,38 +6,108 @@ export function emit(name, detail) { bus.dispatchEvent(new CustomEvent(name, { d
 export function on(name, fn) { const h = (e) => fn(e.detail); bus.addEventListener(name, h); return () => bus.removeEventListener(name, h); }
 
 // ---------- Toast ----------
+// Tối đa 1 toast: toast mới thay toast cũ (NT-20). Vị trí: cạnh dưới, trên tab bar; khi có sheet thì trên chân sheet (CSS body.has-sheet).
 let wrap;
-export function toast(message, { type = 'default', action, onAction, duration = 3200 } = {}) {
-  if (!wrap) { wrap = document.createElement('div'); wrap.className = 'toast-wrap'; wrap.setAttribute('aria-live', 'polite'); document.body.append(wrap); }
+let current = null;
+/**
+ * toast(message, { type: 'default'|'ok'|'err'|'danger', action, onAction, duration })
+ * type 'danger' = lỗi cần chú ý (chữ đậm hơn, mặc định 8 giây). Trả về hàm đóng.
+ */
+export function toast(message, { type = 'default', action, onAction, duration } = {}) {
+  if (typeof document === 'undefined') return () => {};
+  if (!wrap || !wrap.isConnected) {
+    wrap = document.createElement('div'); wrap.className = 'toast-wrap'; wrap.setAttribute('aria-live', 'polite'); wrap.setAttribute('role', 'status');
+    document.body.append(wrap);
+  }
+  current?.(true);
   const el = document.createElement('div');
   el.className = `toast toast--${type}`;
-  el.innerHTML = `<span class="toast__msg">${escapeHTML(message)}</span>${action ? `<button class="toast__action">${escapeHTML(action)}</button>` : ''}`;
-  const close = () => { el.style.transition = 'opacity .2s'; el.style.opacity = '0'; setTimeout(() => el.remove(), 200); };
-  if (action) el.querySelector('.toast__action').onclick = () => { onAction?.(); close(); };
-  wrap.append(el); setTimeout(close, duration);
-  return close;
+  if (type === 'danger' || type === 'err') el.setAttribute('role', 'alert');
+  el.innerHTML = `<span class="toast__msg">${escapeHTML(message)}</span>${action ? `<button type="button" class="toast__action">${escapeHTML(action)}</button>` : ''}`;
+  let timer = 0; let gone = false;
+  const close = (instant = false) => {
+    if (gone) return; gone = true; clearTimeout(timer);
+    if (current === close) current = null;
+    if (instant) { el.remove(); return; }
+    el.style.transition = 'opacity .2s'; el.style.opacity = '0'; setTimeout(() => el.remove(), 200);
+  };
+  if (action) el.querySelector('.toast__action').onclick = () => { try { onAction?.(); } finally { close(); } };
+  wrap.append(el);
+  timer = setTimeout(close, duration ?? (type === 'danger' ? 8000 : action ? 5000 : 3200));
+  current = close;
+  return () => close();
 }
 
 // ---------- Bottom sheet ----------
+// Nhiều sheet chồng nhau: z-index tăng dần theo thứ tự mở (backdrop 50+2n, sheet 51+2n) — NT-19.
+// Esc và nút Quay lại (Android/trình duyệt) đóng sheet trên cùng — NT-21.
+const stack = [];
+let armed = false;      // đã đẩy 1 mục lịch sử cho "đang có sheet"
+let ignorePop = 0;
+function syncBody() {
+  if (typeof document === 'undefined') return;
+  document.body.classList.toggle('has-sheet', stack.length > 0);
+}
+function arm() {
+  if (armed || typeof history === 'undefined') return;
+  try { history.pushState({ ...(history.state || {}), jingleSheet: 1 }, ''); armed = true; } catch { /* bỏ qua */ }
+}
+function disarmLater() {
+  setTimeout(() => {
+    if (stack.length) return;                 // đã mở sheet khác → dùng lại mục lịch sử cũ
+    if (armed && history.state?.jingleSheet) { ignorePop++; history.back(); }
+    armed = false;
+  }, 420);
+}
+if (typeof window !== 'undefined') {
+  window.addEventListener('popstate', () => {
+    if (ignorePop) { ignorePop--; return; }
+    if (!armed || history.state?.jingleSheet) return;
+    armed = false;
+    const top = stack[stack.length - 1];
+    if (!top) return;
+    if (top.dismissible) top.close();
+    if (stack.length) arm();                  // còn sheet bên dưới (hoặc sheet không đóng được) → giữ nút back
+  });
+  window.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || !stack.length) return;
+    const top = stack[stack.length - 1];
+    if (top.dismissible) { e.preventDefault(); top.close(); }
+  });
+}
+/** Số sheet đang mở. */
+export function openSheets() { return stack.length; }
+/** Đóng mọi sheet (dùng khi đổi màn). */
+export function closeAllSheets() { [...stack].reverse().forEach((s) => s.close()); }
+
 /**
  * Mở bottom sheet. content: chuỗi HTML hoặc Node. Trả về { el, body, close }.
- * onClose được gọi khi đóng (chạm nền, vuốt, hoặc close()).
+ * onClose được gọi khi đóng (chạm nền, vuốt, Esc, nút back, hoặc close()).
  */
 export function sheet({ title = '', content = '', onClose, dismissible = true } = {}) {
+  const n = stack.length;
   const backdrop = document.createElement('div'); backdrop.className = 'sheet-backdrop';
   const el = document.createElement('section'); el.className = 'sheet'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true');
+  backdrop.style.zIndex = String(50 + 2 * n); el.style.zIndex = String(51 + 2 * n);
   el.innerHTML = `<div class="sheet__grip"></div>${title ? `<h2 class="sheet__title">${escapeHTML(title)}</h2>` : ''}<div class="sheet__body"></div>`;
+  if (title) { const id = 'sheet-t-' + Math.random().toString(36).slice(2, 8); el.querySelector('.sheet__title').id = id; el.setAttribute('aria-labelledby', id); }
   const body = el.querySelector('.sheet__body');
   if (typeof content === 'string') body.innerHTML = content; else if (content) body.append(content);
   document.body.append(backdrop, el);
   requestAnimationFrame(() => { backdrop.classList.add('is-open'); el.classList.add('is-open'); });
   let closed = false;
+  const entry = { dismissible, close: null };
   const close = () => {
     if (closed) return; closed = true;
+    const i = stack.indexOf(entry); if (i >= 0) stack.splice(i, 1);
+    syncBody(); if (!stack.length) disarmLater();
     backdrop.classList.remove('is-open'); el.classList.remove('is-open');
-    setTimeout(() => { backdrop.remove(); el.remove(); }, 380); onClose?.();
+    setTimeout(() => { backdrop.remove(); el.remove(); }, 380);
+    try { onClose?.(); } catch (e) { console.error(e); }
   };
-  if (dismissible) backdrop.onclick = close;
+  entry.close = close;
+  stack.push(entry); syncBody(); arm();
+  backdrop.onclick = () => { if (dismissible) close(); };
   // vuốt xuống để đóng
   let y0 = null;
   el.addEventListener('touchstart', (e) => { if (el.scrollTop <= 0) y0 = e.touches[0].clientY; }, { passive: true });
@@ -96,5 +166,5 @@ export function icon(name, size = 24) {
   return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[name] || ''}</svg>`;
 }
 
-export const ui = { toast, sheet, confirm, vibrate, icon, emit, on };
+export const ui = { toast, sheet, confirm, vibrate, icon, emit, on, closeAllSheets, openSheets };
 export default ui;

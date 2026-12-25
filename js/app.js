@@ -36,8 +36,12 @@ function applyTheme() {
   if (root.dataset.theme !== theme) root.dataset.theme = theme;
   const dark = theme === 'dark' || (theme === 'auto' && window.matchMedia?.('(prefers-color-scheme: dark)').matches);
   root.style.colorScheme = theme === 'auto' ? '' : theme;
-  const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.content = getComputedStyle(root).getPropertyValue('--bg').trim() || (dark ? '#101614' : '#FAFAF7');
+  // Hai thẻ theme-color (sáng/tối theo media). Khi người dùng ép Sáng/Tối thì cả hai lấy màu nền đang dùng.
+  const bg = getComputedStyle(root).getPropertyValue('--bg').trim() || (dark ? '#101614' : '#FAFAF7');
+  document.querySelectorAll('meta[name="theme-color"]').forEach((m) => {
+    if (!m.dataset.auto) m.dataset.auto = m.content;
+    m.content = theme === 'auto' ? m.dataset.auto : bg;
+  });
 }
 // Cầu nối tạm: nếu tokens.css chưa có khối :root[data-theme=…] thì dựng từ khối @media (prefers-color-scheme: dark) sẵn có,
 // để lựa chọn "Sáng"/"Tối" ép được giao diện. Khi tokens.css đã có data-theme thì cầu nối tự bỏ qua.
@@ -73,13 +77,20 @@ export function navigate(path) { location.hash = path.startsWith('#') ? path : '
 
 function parseHash() {
   const h = location.hash.replace(/^#\/?/, '');
-  if (h.startsWith('f=')) return { name: 'formulas', params: { share: decodeURIComponent(h.slice(2)) } };
+  if (h.startsWith('f=')) {
+    // Link chia sẻ bị cắt (VD "%E0%A4%A") làm decodeURIComponent ném URIError → vẫn mở màn "Link công thức bị hỏng" (NT-12).
+    let share; try { share = decodeURIComponent(h.slice(2)); } catch { share = '\u0000broken'; }
+    return { name: 'formulas', params: { share: share || '\u0000broken' } };
+  }
   const [name, q = ''] = h.split('?');
-  return { name: ROUTES[name] ? name : 'home', params: Object.fromEntries(new URLSearchParams(q)) };
+  let params = {};
+  try { params = Object.fromEntries(new URLSearchParams(q)); } catch { params = {}; }
+  return { name: ROUTES[name] ? name : 'home', params };
 }
 
 function renderTabbar(active) {
   tabbar.hidden = NO_TABBAR.has(active);
+  document.body.classList.toggle('no-tabbar', tabbar.hidden);
   tabbar.innerHTML = TABS.map((t) => t.id === 'fab'
     ? `<button class="tab-fab" data-fab aria-label="Ghi bằng giọng nói">${icon('mic', 28)}</button>`
     : `<a class="tab" href="#/${t.id}" ${t.id === active ? 'aria-current="page"' : ''}>${icon(t.icon)}<span>${t.label}</span></a>`).join('');
@@ -89,11 +100,12 @@ function renderTabbar(active) {
 async function route() {
   const { name, params } = parseHash();
   if (!store.settings().onboarded && name !== 'onboarding' && !params.share) { navigate('onboarding'); return; }
+  ui.closeAllSheets();
   document.querySelectorAll('.sheet, .sheet-backdrop').forEach((el) => el.remove());
   try { cleanup?.(); } catch { /* bỏ qua */ }
   cleanup = null;
   renderTabbar(name);
-  if (params.share && !store.settings().onboarded) tabbar.hidden = true;
+  if (params.share && !store.settings().onboarded) { tabbar.hidden = true; document.body.classList.add('no-tabbar'); }
   let mod;
   try { mod = await ROUTES[name](); } catch (e) {
     console.error(e);
@@ -122,6 +134,39 @@ async function openCapture(mode) {
 ui.on('capture:voice', () => openCapture('voice'));
 ui.on('capture:open', (mode) => openCapture(mode || 'voice'));
 
+// ---------- An toàn dữ liệu (H4, NT-09, NT-10) ----------
+// Lưu thất bại (bộ nhớ đầy…) → toast lỗi dài có nút Sao lưu. Gộp các lỗi liên tiếp: tối đa 1 toast / 10 giây.
+let lastSaveToast = 0;
+function onSaveError(detail = {}) {
+  const now = Date.now();
+  if (now - lastSaveToast < 10000) return;
+  lastSaveToast = now;
+  const msg = detail.reason === 'quota' ? 'Chưa lưu được vì bộ nhớ đầy' : 'Chưa lưu được dữ liệu trên máy này';
+  ui.toast(msg, { type: 'danger', duration: 8000, action: 'Sao lưu', onAction: () => navigate('settings?backup=1') });
+}
+// Dữ liệu cũ hỏng → đã cất bản gốc; báo 1 lần.
+function onDataRecovered(detail = {}) {
+  const key = detail.key || store.meta?.()?.recoveredFrom || '';
+  const nudgeKey = 'recovered:' + key;
+  try { if (store.meta?.()?.nudges?.[nudgeKey]) return; } catch { /* bỏ qua */ }
+  const show = () => {
+    const s = ui.sheet({
+      title: 'Dữ liệu cũ bị lỗi',
+      content: `<p style="margin:0 0 8px;color:var(--ink-2)">Dữ liệu cũ bị lỗi, đã cất bản gốc để cứu. Liên hệ hỗ trợ hoặc khôi phục từ file sao lưu.</p>
+        <p class="hint" style="margin:0">Mã bản gốc: <code>${String(key).replace(/[^\w:.-]/g, '')}</code></p>
+        <div class="sheet__actions"><button type="button" class="btn btn--primary btn--block" data-restore>Khôi phục từ file sao lưu</button>
+        <button type="button" class="btn btn--ghost btn--block" data-ok>Để sau</button></div>`,
+    });
+    s.body.querySelector('[data-restore]').onclick = () => { s.close(); navigate('settings?restore=1'); };
+    s.body.querySelector('[data-ok]').onclick = () => s.close();
+    try { store.markNudge?.(nudgeKey); } catch { /* bỏ qua */ }
+  };
+  if (booted) show(); else pendingRecovered = show;
+}
+let booted = false; let pendingRecovered = null;
+window.addEventListener('jingle:save-error', (e) => onSaveError(e.detail));
+window.addEventListener('jingle:data-recovered', (e) => onDataRecovered(e.detail));
+
 async function boot() {
   // Khóa app (Face ID / PIN) nếu đã bật
   try {
@@ -129,7 +174,11 @@ async function boot() {
     if (store.settings().lock?.type && store.settings().lock.type !== 'none') await lock.unlockGate({ store, ui });
   } catch (e) { console.warn('lock', e); }
   window.addEventListener('hashchange', route);
-  route();
+  await route();
+  booted = true;
+  // Sự kiện phát trước khi app sẵn sàng (store nạp lúc import) hoặc store chỉ để lại dấu trong meta
+  if (pendingRecovered) { const f = pendingRecovered; pendingRecovered = null; setTimeout(f, 300); }
+  else { try { const rk = store.meta?.()?.recoveredFrom; if (rk) setTimeout(() => onDataRecovered({ key: rk }), 300); } catch { /* bỏ qua */ } }
   // Lối tắt từ màn hình chính điện thoại: ?action=voice
   if (new URLSearchParams(location.search).get('action') === 'voice') setTimeout(() => openCapture('voice'), 400);
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('./sw.js').catch(() => {});

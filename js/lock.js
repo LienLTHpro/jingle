@@ -95,23 +95,25 @@ function ensureStyles() {
   st.id = 'kc-lock-style';
   st.textContent = `
 .kc-lock { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; overflow-y: auto;
-  background: var(--primary-grad); color: var(--on-primary);
+  background: var(--brand-deep-grad); color: var(--on-brand);
   padding: calc(var(--safe-top) + var(--sp-6)) var(--sp-5) calc(var(--safe-bottom) + var(--sp-6));
   animation: kc-fade var(--dur-2) var(--ease); }
 .kc-lock::before { content: ''; position: absolute; inset: 0; pointer-events: none;
-  background: radial-gradient(120% 60% at 20% 0%, rgba(255,255,255,.18), transparent 60%),
-              radial-gradient(90% 50% at 100% 100%, rgba(0,0,0,.18), transparent 60%); }
+  background: radial-gradient(60% 40% at 50% 18%, rgba(62,240,192,.22), transparent 70%),
+              radial-gradient(70% 45% at 100% 0%, rgba(255,200,61,.12), transparent 70%); }
 .kc-lock.is-leaving { animation: kc-out var(--dur-3) var(--ease) forwards; }
 .kc-lock__inner { position: relative; width: 100%; max-width: 360px; display: grid; justify-items: center; gap: var(--sp-4); text-align: center; }
-.kc-lock__logo { width: 76px; height: 76px; border-radius: 22px; box-shadow: 0 0 0 3px rgba(255,255,255,.75), 0 12px 32px rgba(0,61,46,.35); }
+.kc-lock__logo { width: 76px; height: 76px; border-radius: 20px; box-shadow: 0 0 0 1px rgba(255,255,255,.14), 0 0 36px rgba(62,240,192,.35), 0 12px 32px rgba(0,0,0,.35); }
 .kc-lock__hello { margin: var(--sp-2) 0 0; font-size: var(--fs-2xl); font-weight: var(--fw-bold); letter-spacing: -.02em; }
-.kc-lock__sub { margin: 0; opacity: .82; font-size: var(--fs-md); min-height: 1.45em; }
-.kc-lock__face { margin-top: var(--sp-2); background: rgba(255,255,255,.16); color: #fff; border: 1.5px solid rgba(255,255,255,.35);
+.kc-lock__sub { margin: 0; color: var(--on-brand-2); font-size: var(--fs-md); min-height: 1.45em; }
+.kc-lock__face { margin-top: var(--sp-2); background: rgba(255,255,255,.12); color: var(--on-brand); border: 1.5px solid rgba(255,255,255,.30);
   backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
 .kc-lock__face:active { background: rgba(255,255,255,.26); }
-.kc-lock__link { color: #fff; opacity: .8; font-size: var(--fs-sm); font-weight: var(--fw-medium); min-height: 44px; padding: 0 var(--sp-3); }
-.kc-lock__panel { background: rgba(0,0,0,.18); border-radius: var(--r-lg); padding: var(--sp-4); font-size: var(--fs-sm); text-align: left; display: grid; gap: var(--sp-3); }
+.kc-lock__link { color: var(--on-brand-2); font-size: var(--fs-sm); font-weight: var(--fw-medium); min-height: 44px; padding: 0 var(--sp-3); }
+.kc-lock__panel { background: rgba(0,0,0,.22); color: var(--on-brand); border-radius: var(--r-lg); padding: var(--sp-4); font-size: var(--fs-sm); text-align: left; display: grid; gap: var(--sp-3); }
 .kc-lock__panel p { margin: 0; }
+.kc-lock__wipe { background: var(--surface); color: var(--danger-ink); box-shadow: inset 0 0 0 1px var(--line-strong); }
+.kc-lock__warn { color: var(--warn-ink); font-weight: var(--fw-semibold); }
 @keyframes kc-fade { from { opacity: 0; } to { opacity: 1; } }
 @keyframes kc-out { to { opacity: 0; transform: scale(1.04); } }
 
@@ -138,12 +140,12 @@ function ensureStyles() {
 @keyframes kc-shake { 0%,100% { transform: none; } 20% { transform: translateX(-12px); } 40% { transform: translateX(10px); } 60% { transform: translateX(-7px); } 80% { transform: translateX(4px); } }
 
 /* Phiên bản trên nền thương hiệu (màn khóa) */
-.kc-pad--brand { color: #fff; }
-.kc-pad--brand .kc-key { background: rgba(255,255,255,.14); color: #fff; box-shadow: none; border: 1px solid rgba(255,255,255,.18); }
+.kc-pad--brand { color: var(--on-brand); }
+.kc-pad--brand .kc-key { background: rgba(255,255,255,.10); color: var(--on-brand); box-shadow: none; border: 1px solid rgba(255,255,255,.16); }
 .kc-pad--brand .kc-key:active { background: rgba(255,255,255,.32); }
-.kc-pad--brand .kc-key--fn { background: transparent; border-color: transparent; color: #fff; }
-.kc-pad--brand .kc-pad__msg { color: rgba(255,255,255,.85); }
-.kc-pad--brand .kc-pad__msg.is-err { color: #FFE1DA; }
+.kc-pad--brand .kc-key--fn { background: transparent; border-color: transparent; color: var(--on-brand); }
+.kc-pad--brand .kc-pad__msg { color: var(--on-brand-2); }
+.kc-pad--brand .kc-pad__msg.is-err { color: var(--danger-ink); }
 .kc-pad__title { margin: 0; font-size: var(--fs-lg); font-weight: var(--fw-semibold); }
 @media (max-height: 640px) { .kc-pad__keys { grid-template-columns: repeat(3, 66px); gap: 10px 22px; } .kc-key { width: 66px; height: 66px; font-size: 26px; } }
 `;
@@ -370,7 +372,7 @@ export function unlockGate({ store, ui }) {
     const usePasskey = lock.type === 'passkey' && !!lock.credentialId && isPasskeySupported();
     const name = store.settings().name || '';
     const root = document.createElement('div');
-    root.className = 'kc-lock';
+    root.className = 'kc-lock on-brand';
     root.setAttribute('role', 'dialog');
     root.setAttribute('aria-modal', 'true');
     root.setAttribute('aria-label', 'Jingle đang khóa');
@@ -465,14 +467,28 @@ export function unlockGate({ store, ui }) {
       panel.className = 'kc-lock__panel';
       panel.innerHTML = `
         <p><b>Mã PIN chỉ lưu trên máy này</b> nên Jingle không thể khôi phục giúp bạn.</p>
-        <p>Nếu không nhớ được, bạn có thể xóa toàn bộ dữ liệu để bắt đầu lại. Các khoản đã ghi sẽ mất, trừ khi bạn có file sao lưu.</p>
+        <p>Nếu không nhớ được, bạn có thể xóa toàn bộ dữ liệu để bắt đầu lại.</p>
+        <p class="kc-lock__warn">Dữ liệu sẽ mất, không khôi phục được. Nên xuất file sao lưu trước.</p>
         <div style="display:grid;gap:8px">
-          <button type="button" class="btn btn--block" style="background:#fff;color:var(--danger)" data-wipe>Xóa dữ liệu và bắt đầu lại</button>
-          <button type="button" class="btn btn--block kc-lock__face" data-back>Để mình nhớ lại</button>
+          <button type="button" class="btn btn--block kc-lock__face" data-export>Xuất file trước</button>
+          <button type="button" class="btn btn--block kc-lock__wipe" data-wipe>Xóa dữ liệu và bắt đầu lại</button>
+          <button type="button" class="btn btn--block btn--ghost" style="color:var(--on-brand-2)" data-back>Để mình nhớ lại</button>
         </div>`;
       btn.replaceWith(panel);
       let armed = false;
       panel.querySelector('[data-back]').onclick = () => panel.replaceWith(btn);
+      // Xuất file trước khi xóa: dữ liệu vẫn đọc được dù chưa mở khóa (chỉ lưu trên máy người dùng).
+      panel.querySelector('[data-export]').onclick = () => {
+        try {
+          const blob = new Blob([store.exportJSON()], { type: 'application/json' });
+          const a = document.createElement('a');
+          a.href = URL.createObjectURL(blob);
+          a.download = `jingle-sao-luu-${new Date().toISOString().slice(0, 10)}.json`;
+          document.body.append(a); a.click(); a.remove();
+          setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+          ui?.toast?.('Đã xuất file sao lưu', { type: 'ok' });
+        } catch { ui?.toast?.('Chưa xuất được file', { type: 'err' }); }
+      };
       panel.querySelector('[data-wipe]').onclick = (ev) => {
         if (!armed) { armed = true; ev.currentTarget.textContent = 'Chạm lần nữa để xóa hẳn'; return; }
         store.resetAll();
