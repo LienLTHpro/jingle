@@ -39,7 +39,7 @@ entry('chuyển 500k', { type: null, amount: 500000, categoryId: null, missing: 
 entry('tối qua ăn lẩu với team 1 triệu rưỡi', { type: 'chi', amount: 1500000, date: '2026-11-25', categoryId: 'an-uong', note: 'Ăn lẩu với team' });
 entry('được bố mẹ cho 2 củ', { type: 'thu', amount: 2000000, categoryId: 'duoc-cho' });
 entry('bảo hiểm nhân thọ năm nay 12 triệu', { type: 'chi', amount: 12000000, categoryId: 'bao-hiem' });
-entry('gửi tiết kiệm 5tr', { type: 'chi', amount: 5000000, categoryId: 'tiet-kiem' });
+entry('gửi tiết kiệm 5tr', { type: 'de-danh', amount: 5000000, categoryId: 'tiet-kiem' }); // đổi có chủ đích (ACCEPTANCE NT-04): chi → de-danh
 entry('ck cho chị Hoa tiền học tiếng Trung 1.800.000', { type: 'chi', amount: 1800000, categoryId: 'hoc-tap' });
 entry('khám răng 300', { type: 'chi', amount: 300000, categoryId: 'suc-khoe', note: 'Khám răng' });
 
@@ -126,7 +126,7 @@ function entry2(text, exp, extra = {}) {
 }
 entry2('mua váy cho bé Na ở Aeon 450k', { type: 'chi', amount: 450000, categoryId: 'mua-sam', forWho: 'c1', place: 'Aeon' });
 entry2('đóng học phí cho con 4tr5', { categoryId: 'con-cai', forWho: 'child?', amount: 4500000 });
-entry2('biếu mẹ 2 triệu', { type: 'chi', forWho: 'm1', categoryId: 'hieu-hi', amount: 2000000 });
+entry2('biếu mẹ 2 triệu', { type: 'chi', forWho: 'm1', categoryId: 'phung-duong', amount: 2000000 }); // đổi có chủ đích (ACCEPTANCE NT-28): hieu-hi → phung-duong
 entry2('mẹ cho 2 triệu', { type: 'thu', categoryId: 'duoc-cho', forWho: null, amount: 2000000 });
 entry2('đi chợ Winmart 320k', { categoryId: 'di-cho', place: 'Winmart', forWho: null, amount: 320000 });
 entry2('tiền internet 220k hằng tháng ngày 10', { categoryId: 'hoa-don', repeat: { freq: 'month', day: 10 }, amount: 220000, date: '2026-11-26', note: 'Tiền internet' });
@@ -172,6 +172,116 @@ check('v2 parseEntries 3 khoản có "và", không tách khi phần không có t
 check('v2: không có thành viên thì "cho mẹ" → forWho null, phrase giữ lại', () => {
   const r = parseEntry('chuyển khoản cho mẹ 3 triệu', { now: NOW });
   assert.equal(r.forWho, null); assert.equal(r.forWhoPhrase, 'mẹ'); assert.equal(r.accountHint, 'ngan-hang');
+});
+
+/* ---------- Đợt sửa 2.1 (docs/qa/ACCEPTANCE.md) ---------- */
+const M = [{ id: 'me', isSelf: true }, { id: 'c1', name: 'Uyên', relation: 'con', aliases: ['uyên'] }, { id: 'c2', name: 'Bin', relation: 'con', aliases: ['bin'] },
+  { id: 'h', name: 'Anh Tuấn', relation: 'vo-chong', aliases: ['anh tuấn', 'chồng'] }, { id: 'm1', name: 'Mẹ', relation: 'bo-me', aliases: ['mẹ'] }];
+const G = [{ id: 'g1', title: 'Du học Mỹ' }, { id: 'g2', title: 'Mua xe' }];
+const NOW2 = new Date(2026, 11, 26, 10, 0);
+function e21(text, exp) {
+  check(`2.1 parseEntry("${text}")`, () => {
+    const r = parseEntry(text, { now: NOW2, members: M, goals: G });
+    for (const [k, v] of Object.entries(exp)) {
+      assert.deepEqual(r[k], v, `${k}: nhận ${JSON.stringify(r[k])}, cần ${JSON.stringify(v)}\n   kết quả: ${JSON.stringify(r)}`);
+    }
+  });
+}
+// NT-01: "đi chợ" là chi, "dì cho"/"mẹ cho" vẫn là thu
+e21('đi chợ 230k', { type: 'chi', categoryId: 'di-cho', amount: 230000 });
+e21('di cho 230k', { type: 'chi', categoryId: 'di-cho', amount: 230000 });
+e21('đi chợ 150 nghìn', { type: 'chi', categoryId: 'di-cho', amount: 150000 });
+e21('đi chợ bảy trăm rưỡi', { type: 'chi', categoryId: 'di-cho', amount: 750000 });
+e21('đi chợ năm trăm', { type: 'chi', categoryId: 'di-cho', amount: 500000 });
+e21('Đi chợ 230 nghìn', { type: 'chi', categoryId: 'di-cho' });
+e21('dì cho 500k', { type: 'thu', amount: 500000 });
+e21('mẹ cho 2 triệu', { type: 'thu', categoryId: 'duoc-cho', forWho: null });
+// NT-02: tiền người khác đưa → thu
+e21('thằng cả gửi cho 5 triệu', { type: 'thu', categoryId: 'duoc-cho', forWho: null, amount: 5000000 });
+e21('con gái gửi 2 triệu', { type: 'thu', categoryId: 'duoc-cho', forWho: null });
+e21('anh Tuấn chuyển cho 10 triệu tiền chợ', { type: 'thu', categoryId: 'khac-thu', forWho: null, fromWho: 'h' });
+e21('Uyên gửi 1 triệu', { type: 'thu', categoryId: 'duoc-cho', fromWho: 'c1' });
+e21('bà nội cho 500k tiền ăn', { type: 'thu', categoryId: 'duoc-cho' });
+e21('gửi về cho mẹ 2tr', { type: 'chi' });
+e21('chuyển cho chị Lan 500k', { type: 'chi' });
+e21('gửi xe 5k', { type: 'chi', categoryId: 'di-lai' });
+e21('ck tiền nhà 3tr5', { type: 'chi', categoryId: 'nha-cua', amount: 3500000 });
+e21('chị gửi tiền điện 500k', { type: 'chi', categoryId: 'hoa-don' });
+e21('anh Tuấn mua tivi 10 triệu', { type: 'chi' });
+// NT-03: câu chi đời thường không bị hỏi chi/thu
+for (const [t, c] of [['cf 35k', 'an-uong'], ['highland 65k', 'an-uong'], ['cắt tóc 80k', 'lam-dep'], ['mì cay 79k', 'an-uong'], ['đi spa 800k', 'lam-dep'],
+  ['đi bar 850k', 'giai-tri'], ['sửa ti vi 300k', 'nha-cua'], ['viếng đám ma 500k', 'hieu-hi'], ['tân gia 500k', 'hieu-hi'], ['giặt đồ 60k', 'nha-cua'],
+  ['nạp 4g 90k', 'hoa-don'], ['giúp việc 3 triệu', 'nha-cua'], ['bi-a 120k', 'giai-tri'], ['làm móng 200k', 'lam-dep'], ['katinat 59k', 'an-uong']]) {
+  check(`2.1 NT-03 "${t}" → chi · ${c}, không hỏi loại`, () => {
+    const r = parseEntry(t, { now: NOW2, members: M });
+    assert.equal(r.type, 'chi'); assert.equal(r.categoryId, c); assert.ok(!r.missing.includes('type'));
+  });
+}
+check('2.1 NT-03 không từ khóa nào → mặc định chi, typeGuessed, không thiếu type', () => {
+  const r = parseEntry('xyz abc 120k', { now: NOW2 });
+  assert.equal(r.type, 'chi'); assert.equal(r.typeGuessed, true); assert.ok(!r.missing.includes('type'));
+  assert.equal(parseEntry('cf 35k', { now: NOW2 }).typeGuessed, false);
+});
+check('2.1 NT-03 mượn/vay vẫn hỏi, "+500k" là thu', () => {
+  assert.equal(parseEntry('mượn Lan 500k', { now: NOW2 }).type, null);
+  assert.ok(parseEntry('vay anh Nam 5 triệu', { now: NOW2 }).missing.includes('type'));
+  assert.equal(parseEntry('+500k', { now: NOW2 }).type, 'thu');
+});
+// NT-04: để dành
+e21('chuyển 10 triệu vào quỹ du học', { type: 'de-danh', categoryId: 'tiet-kiem', goalId: 'g1', forWho: null });
+e21('bỏ heo 2 triệu mua xe', { type: 'de-danh', categoryId: 'tiet-kiem', goalId: 'g2' });
+e21('gửi tiết kiệm 5tr', { type: 'de-danh', categoryId: 'tiet-kiem' });
+e21('để dành 3 triệu', { type: 'de-danh', categoryId: 'tiet-kiem' });
+e21('nạp quỹ 1 triệu', { type: 'de-danh' });
+e21('mua chứng chỉ quỹ 2 triệu', { type: 'de-danh' });
+e21('lãi tiết kiệm 500k', { type: 'thu', categoryId: 'dau-tu-thu' });
+e21('rút tiết kiệm 10 triệu', { type: null });
+// NT-27: tách theo "với"
+check('2.1 NT-27 "cafe highland 55k với grab về 85k" → 2 khoản', () => {
+  const l = parseEntries('cafe highland 55k với grab về 85k', { now: NOW2 });
+  assert.equal(l.length, 2);
+  assert.equal(l[0].amount, 55000); assert.equal(l[0].categoryId, 'an-uong');
+  assert.equal(l[1].amount, 85000); assert.equal(l[1].categoryId, 'di-lai');
+  const one = parseEntries('ăn lẩu chia đôi với Lan 600k', { now: NOW2 });
+  assert.equal(one.length, 1); assert.equal(one[0].split.people, 2);
+});
+// NT-28: thờ cúng, phụng dưỡng, nhóm con
+e21('giỗ bố mua đồ lễ 1tr', { type: 'chi', categoryId: 'tho-cung' });
+e21('rằm mua hoa quả lễ 200k', { type: 'chi', categoryId: 'tho-cung' });
+e21('biếu mẹ 2 triệu', { type: 'chi', categoryId: 'phung-duong', forWho: 'm1' });
+e21('gửi về cho mẹ 2tr', { categoryId: 'phung-duong', forWho: 'm1' });
+e21('biếu sếp 500k', { categoryId: 'hieu-hi' });
+e21('mừng cưới 1tr', { categoryId: 'hieu-hi' });
+e21('mua thuốc cho mẹ 150k', { categoryId: 'suc-khoe', forWho: 'm1' });
+e21('quà noel cho 2 đứa 500k', { forWho: 'child?' });
+e21('mua đồ chơi cho các con 300k', { forWho: 'child?', categoryId: 'con-cai' });
+// H2: gợi ý chia đều
+e21('học phí kỳ 1 48 triệu', { spreadHint: 6, categoryId: 'con-cai' });
+e21('học phí học kỳ 2 30 triệu', { spreadHint: 6 });
+e21('bảo hiểm cả năm 24 triệu', { spreadHint: 12, categoryId: 'bao-hiem' });
+e21('học phí quý 6 triệu', { spreadHint: 3 });
+e21('đi chợ năm trăm', { spreadHint: null });
+e21('tiền quỹ lớp 200k', { spreadHint: null });
+// Phụ lục USER_FEEDBACK: những gì app hiểu đúng (không làm hỏng)
+for (const [t, v] of [['90 cành', 90000], ['12 củ', 12e6], ['3tr5', 3.5e6], ['1tr29', 1.29e6], ['1,25 triệu', 1.25e6], ['2tr7', 2.7e6],
+  ['bốn mươi lăm nghìn', 45000], ['một triệu rưỡi', 1.5e6], ['sáu triệu năm trăm', 6.5e6], ['1 triệu 2', 1.2e6]]) amount(t, v);
+check('2.1 phụ lục: tách phẩy, chia 4, hôm qua, trả momo, hằng tháng', () => {
+  assert.equal(parseEntries('phở 45k, gửi xe 5k', { now: NOW2 }).length, 2);
+  assert.equal(parseEntry('ăn lẩu 800k chia 4', { now: NOW2 }).split.people, 4);
+  assert.equal(parseEntry('hôm qua ăn phở 45k', { now: NOW2 }).date, '2026-12-25');
+  assert.equal(parseEntry('trà sữa 50k trả momo', { now: NOW2 }).accountHint, 'vi-dien-tu');
+  assert.equal(parseEntry('internet 220k hằng tháng', { now: NOW2 }).repeat.freq, 'month');
+});
+check('2.1 phụ lục: nơi chi Shopee, Lazada, Grab, CGV, Aeon, Netflix', () => {
+  for (const [t, p] of [['mua áo shopee 200k', 'Shopee'], ['lazada 150k', 'Lazada'], ['grab 50k', 'Grab'], ['xem phim CGV 180k', 'CGV'], ['đi Aeon 900k', 'Aeon'], ['netflix 260k', 'Netflix']]) {
+    assert.equal(parseEntry(t, { now: NOW2 }).place, p, t);
+  }
+});
+check('2.1 phụ lục: gắn người cho Bin, cho uyên, cả nhà; mục tiêu quỹ du học', () => {
+  assert.equal(parseEntry('mua sách cho Bin 120k', { now: NOW2, members: M }).forWho, 'c2');
+  assert.equal(parseEntry('mua váy cho uyên 300k', { now: NOW2, members: M }).forWho, 'c1');
+  assert.equal(parseEntry('đi ăn cả nhà 900k', { now: NOW2, members: M }).forWho, 'ca-nha');
+  assert.equal(parseEntry('góp quỹ du học 5 triệu', { now: NOW2, goals: G }).goalId, 'g1');
 });
 
 /* ---------- parseAmount ---------- */

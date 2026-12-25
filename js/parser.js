@@ -267,6 +267,8 @@ function extractTime(ctx, periodHint) {
     for (const { m, s, e } of matches(pt.re, cur(ctx))) {
       let h = toHour(m[pt.h]);
       if (h === undefined) continue;
+      // "nạp 4g", "gói 5g": mạng di động, không phải giờ
+      if (/^\d{1,2}\s*g(?![a-z])/.test(m[2].replace(/^luc\s+/, '')) && /(nap|goi|mang|data|sim|cuoc|wifi|dang ky)\s*$/.test(cur(ctx).slice(0, s))) continue;
       if (pt.word || !/^\d/.test(m[pt.h])) {
         const pos = s + m[2].indexOf(m[pt.h]);
         const rawH = R.slice(pos, pos + m[pt.h].length);
@@ -548,6 +550,82 @@ const CHI_CUES = [
   ['sắm', 2], ['đặt', 2], ['thuê', 3], ['đi chợ', 2], ['vừa giảm', 3], ['bị trừ', 3], ['trừ tiền', 3],
 ];
 const SELF = '(?:minh|to|toi|tao|tui)';
+const GIVER_RE = /^(?:duoc )?(bo me|ba me|bo|me|ba|ma|ong ba|ong|ba noi|ba ngoai|ong noi|ong ngoai|chong|vo|anh|chi|co|chu|bac|di|cau|mo|thim|sep|cong ty)(?: [a-z]+)? cho$/;
+
+/** Từ tại vị trí [s,e) của F, kèm chữ gốc tương ứng. */
+function wordsAt(F, R) {
+  const out = [];
+  const re = /\S+/g; let m;
+  while ((m = re.exec(F))) out.push({ f: m[0], r: R.slice(m.index, m.index + m[0].length), s: m.index, e: m.index + m[0].length });
+  return out;
+}
+// "mẹ cho", "dì cho" ở cuối câu (đã che số tiền). "đi chợ" / "di cho" (không dấu) không tính.
+function tailGiver(F, R) {
+  const ws = wordsAt(F, R);
+  const tail = ws.map((w) => w.f).join(' ');
+  const m = GIVER_RE.exec(tail);
+  if (!m) return false;
+  const last = ws[ws.length - 1];
+  if (!accentOk(last.r, 'cho') || (STRICT && last.r.toLowerCase() !== 'cho')) return false;
+  const first = ws[tail.startsWith('duoc ') ? 1 : 0];
+  if (first.f === 'di' && first.r.toLowerCase() !== 'dì') return false; // "đi chợ", "di cho"
+  if (STRICT && PERSON_RAW[first.f] && !PERSON_RAW[first.f].includes(first.r.toLowerCase())) return false;
+  return true;
+}
+// Dạng có dấu chấp nhận cho từ chỉ người (so khi câu có dấu)
+const PERSON_RAW = {
+  bo: ['bố'], me: ['mẹ', 'mệ'], ba: ['ba', 'bà'], ma: ['má'], ong: ['ông'], chong: ['chồng'], vo: ['vợ'], anh: ['anh'], chi: ['chị'],
+  co: ['cô'], chu: ['chú'], bac: ['bác'], di: ['dì'], cau: ['cậu'], mo: ['mợ'], thim: ['thím'], sep: ['sếp'], em: ['em'], con: ['con'],
+  thang: ['thằng'], cai: ['cái'], chau: ['cháu'], ban: ['bạn'], cong: ['công'], nha: ['nhà'], dua: ['đứa'], be: ['bé'], cu: ['cu'],
+};
+
+/**
+ * NT-02: "<người> gửi/chuyển/ck/cho/biếu (về) (cho) <tiền>" là tiền người khác đưa mình → thu.
+ * Trả { fromWho, rel } hoặc null. TF: chữ bỏ dấu đã che số tiền, ngày, giờ. amtS: vị trí số tiền.
+ */
+const GIVE_VERB_RE = /(^|\s)(chuyen khoan|chuyen tien|chuyen|ck|gui|cho|bieu|dua|li xi|mung tuoi)(?=\s|$)/g;
+const GIVE_VERB_RAW = { chuyen: ['chuyển'], 'chuyen khoan': ['chuyển khoản'], 'chuyen tien': ['chuyển tiền'], ck: ['ck'], gui: ['gửi'], cho: ['cho'], bieu: ['biếu'], dua: ['đưa'], 'li xi': ['lì xì'], 'mung tuoi': ['mừng tuổi'] };
+const SPEND_VERB_RE = /(^|\s)(mua|tra|dong|nop|thanh toan|tt|chi|tien (?:nha|dien|nuoc|hoc|mang|internet|wifi|gas|xang|phi|thue|gui xe|bao hiem))(?=\s|$)/;
+const AFTER_OK_RE = /^(?:ve(?: cho)?|cho(?: (?:minh|to|toi|tui|em|bo|me|ong|ba|con|chau|ca nha|nha minh))?)?$/;
+const SUBJECT_HEAD = new Set(['con', 'thang', 'cai', 'bo', 'me', 'ba', 'ma', 'ong', 'anh', 'chi', 'em', 'co', 'chu', 'di', 'cau', 'mo', 'thim', 'bac', 'vo', 'chong', 'sep', 'cong', 'ban', 'chau', 'nha', 'be', 'cu', 'dua']);
+function giverSubject(TF, R, amtS, members) {
+  GIVE_VERB_RE.lastIndex = 0;
+  const m = GIVE_VERB_RE.exec(TF);
+  if (!m) return null;
+  const vs = m.index + m[1].length, ve = vs + m[2].length;
+  const vRaw = R.slice(vs, ve).toLowerCase().replace(/\s+/g, ' ');
+  if (STRICT && !(GIVE_VERB_RAW[m[2]] || []).includes(vRaw)) return null;
+  if (!STRICT && !accentOkAny(vRaw, GIVE_VERB_RAW[m[2]] || [m[2]])) return null;
+  const subjF = TF.slice(0, vs).replace(/\s+/g, ' ').trim().replace(/^duoc /, '');
+  if (!subjF) return null;
+  const sw = wordsAt(TF.slice(0, vs), R).filter((w) => w.f !== 'duoc');
+  const head = sw[0];
+  if (!head || new RegExp('^' + SELF + '$').test(head.f)) return null;
+  // người đưa: thành viên (tên/biệt danh) hoặc từ chỉ người
+  let fromWho = null, rel = null;
+  const subjRaw = R.slice(head.s, vs).toLowerCase().trim();
+  for (const mem of members || []) {
+    if (!mem || mem.archived || mem.isSelf) continue;
+    const names = [mem.name, ...(mem.aliases || [])].map((x) => String(x || '').toLowerCase().trim()).filter(Boolean);
+    if (names.some((n) => normalize(subjRaw) === normalize(n) || normalize(subjRaw).endsWith(' ' + normalize(n)) || normalize(subjRaw).startsWith(normalize(n) + ' '))) { fromWho = mem.id; rel = mem.relation; break; }
+  }
+  if (!fromWho) {
+    if (!SUBJECT_HEAD.has(head.f)) return null;
+    if (head.f === 'di' && head.r.toLowerCase() !== 'dì') return null; // "đi", "di" (không dấu) không phải người
+    if (STRICT && PERSON_RAW[head.f] && !PERSON_RAW[head.f].includes(head.r.toLowerCase())) return null;
+    if (sw.length > 3) return null;
+  }
+  // sau động từ: chỉ còn "cho", "về cho", "cho mình/mẹ…" hoặc không còn gì (tới số tiền)
+  const end = amtS != null && amtS > ve ? amtS : TF.length;
+  const afterF = TF.slice(ve, end).replace(/\s+/g, ' ').trim();
+  if (!AFTER_OK_RE.test(afterF)) return null;
+  const choAt = TF.indexOf('cho', ve);
+  if (afterF.includes('cho') && choAt >= 0 && !accentOk(R.slice(choAt, choAt + 3), 'cho')) return null;
+  if (afterF.includes('cho') && choAt >= 0 && STRICT && R.slice(choAt, choAt + 3).toLowerCase() !== 'cho') return null;
+  // không có động từ chi tiêu
+  if (SPEND_VERB_RE.test(TF.slice(ve))) return null;
+  return { fromWho, rel };
+}
 
 function typeCues(F, R, insideSpans, insideKind) {
   const all = [];
@@ -562,11 +640,8 @@ function typeCues(F, R, insideSpans, insideKind) {
     if (isEm && !(verb && hasSubject)) continue;
     all.push({ s, e, w: verb ? 4 : 1.5, t: 'thu' });
   }
-  // "bố mẹ cho" / "mẹ cho" ở cuối câu → thu
-  const tail = F.replace(/\s+/g, ' ').trim();
-  if (/^(?:duoc )?(?:bo me|ba me|bo|me|ba|ma|ong ba|ong|ba noi|ba ngoai|ong noi|ong ngoai|chong|vo|anh|chi|co|chu|bac|di|cau|mo|thim|sep|cong ty)(?: [a-z]+)? cho$/.test(tail)) {
-    all.push({ s: 0, e: 0, w: 3, t: 'thu' });
-  }
+  // "bố mẹ cho" / "mẹ cho" ở cuối câu → thu. So dấu trên chữ gốc: "đi chợ" ≠ "dì cho" (NT-01)
+  if (tailGiver(F, R)) all.push({ s: 0, e: 0, w: 3, t: 'thu' });
   // cụm dài thắng cụm ngắn chồng lên nó
   all.sort((a, b) => (b.e - b.s) - (a.e - a.s));
   const used = [];
@@ -805,6 +880,9 @@ function extractForWho(F, R, members) {
     }
   }
   cands.push({ phrase: 'cả nhà', who: 'ca-nha', needGive: false }, { phrase: 'cả gia đình', who: 'ca-nha', needGive: false });
+  // NT-28: "cho 2 đứa", "cho các con" → nhiều con thì hỏi (child?)
+  const kidsWho = kids.length === 1 ? kids[0].id : 'child?';
+  ['2 đứa', 'hai đứa', 'mấy đứa', 'các con', 'hai con', '2 con', 'bọn trẻ', 'lũ trẻ', 'tụi nhỏ', 'hai bé', '2 bé', 'các bé'].forEach((w) => cands.push({ phrase: w, who: kidsWho, needGive: true, rel: 'con' }));
   OUTSIDERS.forEach((w) => cands.push({ phrase: w, who: 'khac', needGive: true }));
   cands.sort((a, b) => b.phrase.length - a.phrase.length);
   const taken = [];
@@ -921,6 +999,61 @@ function extractGoal(F, goals) {
 }
 
 /* ------------------------------------------------------------------ */
+/* Đợt sửa 2.1: để dành, chia đều, phụng dưỡng                         */
+/* ------------------------------------------------------------------ */
+
+// H1.2: cụm "để dành" → type 'de-danh'
+const SAVE_PHRASES = ['để dành', 'bỏ heo', 'bỏ ống', 'nuôi heo', 'gửi tiết kiệm', 'gửi tk', 'tiết kiệm', 'góp quỹ', 'nạp quỹ',
+  'mua vàng tích lũy', 'mua vàng tích luỹ', 'mua chứng chỉ quỹ', 'tích lũy', 'tích luỹ', 'đầu tư', 'mua vàng'];
+const SAVE_INTO_RE = /(^|\s)(chuyen|chuyen khoan|ck|gui|bo|nap|gop|dong)\s+(?:\S+\s+){0,3}?vao\s+(quy|so|muc tieu|heo|tai khoan tiet kiem|tk tiet kiem)(?=\s|$)/;
+const NOT_SAVE_RE = /(^|\s)(lai|rut|tien lai|lai suat|tat toan)(?=\s|$)/;
+function savingHit(F, R) {
+  if (NOT_SAVE_RE.test(F)) return false;
+  for (const p of SAVE_PHRASES) if (findPhrase(F, R, p).length) return true;
+  const m = SAVE_INTO_RE.exec(F);
+  if (m) {
+    const qs = m.index + m[0].length - m[3].length;
+    const raw = R.slice(qs, qs + m[3].length).toLowerCase();
+    if (!STRICT || ['quỹ', 'sổ', 'mục tiêu', 'heo', 'tài khoản tiết kiệm', 'tk tiết kiệm'].includes(raw)) return true;
+  }
+  return false;
+}
+
+// H2: "kỳ/học kỳ" → 6, "năm/cả năm/hằng năm" → 12, "quý" → 3
+function spreadHintOf(F, R, repeat) {
+  if (repeat?.freq === 'year') return 12;
+  if (repeat?.freq === 'quarter') return 3;
+  if (findPhrase(F, R, 'học kỳ').length || findPhrase(F, R, 'học kì').length || findPhrase(F, R, 'nửa năm').length) return 6;
+  for (const h of findPhrase(F, R, 'kỳ').concat(findPhrase(F, R, 'kì'))) {
+    const raw = R.slice(h.s, h.e).toLowerCase();
+    if (raw === 'kỳ' || raw === 'kì') {
+      if (/(dinh|ky)\s*$/.test(F.slice(0, h.s))) continue;
+      return 6;
+    }
+  }
+  for (const p of ['cả năm', 'hằng năm', 'hàng năm', 'mỗi năm', 'năm nay', '1 năm', 'một năm']) if (findPhrase(F, R, p).length) return 12;
+  for (const h of findPhrase(F, R, 'năm')) {
+    if (R.slice(h.s, h.e).toLowerCase() !== 'năm') continue;
+    const after = F.slice(h.e).trimStart();
+    if (/^(trieu|tram|muoi|chuc|nghin|ngan|tuoi|nguoi|cai|lan|thang|\d)/.test(after)) continue; // "năm trăm", "năm người"
+    const before = F.slice(0, h.s).trimEnd();
+    if (/(thu|thang|muoi|tram|trieu|ngay)$/.test(before)) continue; // "thứ năm", "mười năm…"
+    return 12;
+  }
+  for (const p of ['hằng quý', 'hàng quý', 'mỗi quý', 'quý']) {
+    for (const h of findPhrase(F, R, p)) {
+      if (p === 'quý' && R.slice(h.s, h.e).toLowerCase() !== 'quý') continue; // không nhầm "quỹ"
+      return 3;
+    }
+  }
+  return null;
+}
+
+// NT-28: chi cho bố mẹ/ông bà theo kiểu biếu, gửi, cho → Phụng dưỡng
+const PARENT_GIVE_RE = /(^|\s)(bieu|gui|dua|phung duong|cho)(?=\s|$)/;
+const NOT_PARENT_GIVE_RE = /(^|\s)(qua|mung|sinh nhat|li xi|mua|thuoc|kham|vien phi)(?=\s|$)/;
+
+/* ------------------------------------------------------------------ */
 /* Hàm chính                                                            */
 /* ------------------------------------------------------------------ */
 
@@ -1015,6 +1148,13 @@ export function parseEntry(text, opts = {}) {
   };
 
   let type = amt && amt.sign ? (amt.sign === '+' ? 'thu' : 'chi') : null;
+  let typeStrength = type ? 100 : strength;
+  let fromWho = null, giver = null;
+  // NT-02: người khác gửi/chuyển cho mình → thu
+  if (!type) {
+    giver = giverSubject(TF, R, amt && !amt.foreign ? amt.s : null, members);
+    if (giver) { type = 'thu'; hint = 'thu'; typeStrength = 4; fromWho = giver.fromWho; }
+  }
   let best = pick(type);
   if (!type) {
     if (hint && best && best.cat.kind !== hint && strength <= 1) type = best.cat.kind; // tín hiệu yếu → theo hạng mục
@@ -1022,7 +1162,28 @@ export function parseEntry(text, opts = {}) {
     else if (best) type = best.cat.kind;
   }
   if (type && best && best.cat.kind !== type) best = pick(type);
-  const categoryId = best ? best.cat.id : null;
+  let categoryId = best ? best.cat.id : null;
+  if (giver) categoryId = giver.rel === 'vo-chong' ? 'khac-thu' : 'duoc-cho';
+  // H1.2/NT-04: để dành (trừ "lãi tiết kiệm", "rút tiết kiệm"; trừ khi có dấu ±)
+  const saveText = TF;
+  const withdraw = /(^|\s)(rut|tat toan)(?=\s|$)/.test(TF) && (categoryId === 'tiet-kiem' || savingHit(TF.replace(/(^|\s)(rut|tat toan)(?=\s|$)/g, ' '), R));
+  if (withdraw) { type = null; categoryId = null; typeStrength = 0; } // rút tiết kiệm: hỏi lại, không tính là thu nhập hay chi
+  else if (!(amt && amt.sign) && !giver && (savingHit(saveText, R) || (gl.goalId && SAVE_INTO_RE.test(saveText)) || (type !== 'thu' && categoryId === 'tiet-kiem'))) {
+    type = 'de-danh'; categoryId = 'tiet-kiem'; typeStrength = Math.max(typeStrength, 4);
+  } else if (type === 'chi' && categoryId === 'tiet-kiem') type = 'de-danh';
+  // NT-03: có số tiền, không tín hiệu thu, không dấu "+" → mặc định chi (trừ mượn/vay/chuyển trống — vẫn hỏi)
+  let typeGuessed = false;
+  const AMBIG_RE = /(^|\s)(muon|vay|chuyen|chuyen tien|rut|tat toan)(?=\s|$)/;
+  if (!type && amount !== null && !(amt && amt.sign === '+') && !AMBIG_RE.test(TF)) {
+    type = 'chi'; typeGuessed = true;
+    best = pick('chi'); categoryId = best ? best.cat.id : null;
+  }
+  // NT-28: biếu/gửi/cho bố mẹ, ông bà → Phụng dưỡng
+  const whoMem = who.forWho ? (members || []).find((x) => x && x.id === who.forWho) : null;
+  const toParent = (whoMem && ['bo-me', 'ong-ba'].includes(whoMem.relation)) || (!whoMem && ['bo-me', 'ong-ba'].includes(who.rel));
+  if (type === 'chi' && toParent && PARENT_GIVE_RE.test(TF) && !NOT_PARENT_GIVE_RE.test(TF) && (!categoryId || ['hieu-hi', 'khac-chi', 'phung-duong', 'tu-thien'].includes(categoryId))) {
+    categoryId = 'phung-duong';
+  }
 
   // Ghi chú, mục đích
   const note = buildNote(R, F, regionS, regionE, holes);
@@ -1032,23 +1193,26 @@ export function parseEntry(text, opts = {}) {
   if (amount === null) missing.push('amount');
   if (!type) missing.push('type');
   if (!categoryId) missing.push('category');
+  const spreadHint = type === 'chi' ? spreadHintOf(TF, R, repeat) : null;
 
   let confidence = 0.1;
   if (amount !== null) confidence += amt.implied ? 0.3 : 0.4;
   if (type) confidence += amt && amt.sign ? 0.25 : strength >= 2 ? 0.25 : 0.15;
-  if (categoryId) confidence += best.score >= 3 ? 0.25 : 0.15;
+  if (categoryId) confidence += best && best.cat.id === categoryId && best.score >= 3 ? 0.25 : 0.15;
   confidence = Math.round(Math.min(1, confidence) * 100) / 100;
 
   const necessityHint = nec ? 'boc-dong' : null;
   const out = {
     type, amount, date, time, categoryId, note, purpose, missing, confidence,
+    // --- đợt 2.1
+    typeGuessed, typeStrength, fromWho, spreadHint,
     // --- bản 2
-    forWho: type === 'thu' ? null : who.forWho, forWhoPhrase: type === 'thu' ? null : who.phrase,
+    forWho: type === 'thu' || type === 'de-danh' ? null : who.forWho, forWhoPhrase: type === 'thu' || type === 'de-danh' ? null : who.phrase,
     place: plc.place, repeat, tags,
     necessityHint, planned: necessityHint ? false : plan ? plan.value : null, mood: mood ? mood.value : null,
     split: spl ? spl.split : null, accountHint: acc ? acc.value : null, goalId: gl.goalId,
     // hạng mục khả dĩ theo điểm (để thẻ xác nhận gợi ý 3 hạng mục tiếp theo)
-    categoryCandidates: scored.filter((x) => !type || x.cat.kind === type).sort((a, b) => b.score - a.score).map((x) => x.cat.id).slice(0, 4),
+    categoryCandidates: (type === 'de-danh' ? [] : scored.filter((x) => !type || x.cat.kind === type).sort((a, b) => b.score - a.score).map((x) => x.cat.id)).slice(0, 4),
   };
   if (amt && amt.foreign) out.foreignCurrency = amt.foreign; // ngoại tệ: chưa quy đổi, UI hỏi lại
   return out;
@@ -1062,7 +1226,7 @@ export function parseEntry(text, opts = {}) {
 export function parseEntries(text, opts = {}) {
   const whole = parseEntry(text, opts);
   const raw = String(text ?? '');
-  const parts = raw.split(/\s*[;\n]\s*|,\s+|\s+(?:và|với cả|rồi|thêm|xong)\s+/i).map((x) => x.trim()).filter(Boolean);
+  const parts = raw.split(/\s*[;\n]\s*|,\s+|\s+(?:và|với cả|với|rồi|thêm|xong)\s+/i).map((x) => x.trim()).filter(Boolean);
   if (parts.length < 2) return [whole];
   const list = parts.map((p) => parseEntry(p, opts));
   if (list.some((e) => e.amount == null)) return [whole];
