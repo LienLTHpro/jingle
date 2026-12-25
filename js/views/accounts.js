@@ -1,5 +1,5 @@
 // Ví & tài khoản (#/accounts) — tổng tiền có thể tiêu, số dư từng ví, khớp số dư, chuyển tiền giữa ví.
-import { data, esc, money, moneyShort, icon, pageHead, moneyField, textField, chipGroup, bindChips, switchHTML, moneyIn, ACCOUNT_KINDS, ymd } from './pf-kit.js';
+import { data, esc, money, moneyShort, icon, pageHead, moneyField, textField, chipGroup, bindChips, switchHTML, moneyIn, ACCOUNT_KINDS, ymd, parseMoneyInput, bindMoneyInput, fmtMoneyInput } from './pf-kit.js';
 
 const KIND_ICON = Object.fromEntries(ACCOUNT_KINDS.map((k) => [k.id, k.icon]));
 const GROUPS = [
@@ -25,9 +25,9 @@ export function render(root, ctx) {
     const total = D.spendableTotal();
     root.innerHTML = `${pageHead('Ví & tài khoản', { action: `<button class="icon-btn" data-new aria-label="Thêm ví">${icon('plus', 20)}</button>` })}
       <div class="card card--hero pf-hero">
-        <p class="pf-hero__label">Có thể tiêu</p>
+        <p class="pf-hero__label">Tiền đang có (ví tiêu được)</p>
         <p class="pf-hero__big money">${esc(money(total))}</p>
-        <p class="pf-hero__sub">Tổng các ví được tính vào tiền tiêu được</p>
+        <p class="pf-hero__sub">Tổng số dư các ví dùng để tiêu, không gồm sổ tiết kiệm, đầu tư</p>
         <div class="pf-hero__actions">
           <button class="btn btn--outline btn--sm" data-transfer ${accs.length < 2 ? 'disabled' : ''}>⇄ Chuyển tiền</button>
           <button class="btn btn--outline btn--sm" data-match ${!accs.length ? 'disabled' : ''}>✓ Khớp số dư</button>
@@ -116,30 +116,64 @@ export function render(root, ctx) {
     });
   }
 
+  /**
+   * NT-11: khớp số dư an toàn. Ô điền sẵn số dư hiện tại; ô trống thì nút Khớp bị khóa;
+   * chênh > 20% hoặc > 5tr thì hỏi lại; toast có "Hoàn tác" (xóa khoản điều chỉnh vừa tạo).
+   */
   function matchSheet(id) {
     const accs = D.accounts();
     let sel = id || accs[0]?.id;
+    const shown = (accId) => { const acc = D.accounts().find((x) => x.id === accId); const b = D.balance(accId); return acc?.kind === 'the-tin-dung' ? Math.max(0, -b) : b; };
+    const label = (accId) => (D.accounts().find((x) => x.id === accId)?.kind === 'the-tin-dung' ? 'Đang nợ trên thẻ (số thật)' : 'Số dư thật');
     const sh = ui.sheet({
       title: 'Khớp số dư',
       content: `<form class="pf-form" novalidate>
         <p class="hint pf-sheet-intro">Nhập số dư thật (xem trong app ngân hàng hoặc đếm tiền mặt). Jingle ghi một khoản điều chỉnh, không tính vào thu chi.</p>
         ${chipGroup('acc', accs.map((a) => ({ id: a.id, name: a.name, icon: a.icon })), sel, { label: 'Ví' })}
         <p class="small muted" data-cur></p>
-        ${moneyField('m-actual', 'Số dư thật', 0)}
-        <div class="sheet__actions"><button class="btn btn--primary btn--block" type="submit">Khớp</button></div></form>`,
+        ${moneyField('m-actual', label(sel), Math.abs(shown(sel)))}
+        <p class="small pf-diff" data-diff aria-live="polite"></p>
+        <div class="sheet__actions"><button class="btn btn--primary btn--block" type="submit" data-ok>Khớp</button></div></form>`,
     });
     const f = sh.body.querySelector('form');
-    const getV = moneyIn(f, '#m-actual');
-    const showCur = () => { f.querySelector('[data-cur]').textContent = `Jingle đang tính: ${money(D.balance(sel))}`; };
-    bindChips(f, 'acc', (v) => { sel = v; showCur(); });
-    showCur();
-    f.addEventListener('submit', (e) => {
-      e.preventDefault(); if (!sel) return;
+    const inp = f.querySelector('#m-actual');
+    const okBtn = f.querySelector('[data-ok]');
+    let v = parseMoneyInput(inp.value);
+    bindMoneyInput(inp, (n) => { v = n; refresh(); });
+    const isEmpty = () => !String(inp.value).trim();
+    function refresh() {
+      const cur = shown(sel);
+      f.querySelector('[data-cur]').textContent = `Jingle đang tính: ${money(cur)}`;
+      okBtn.disabled = isEmpty();
+      const d = isEmpty() ? 0 : v - cur;
+      f.querySelector('[data-diff]').textContent = isEmpty() ? 'Nhập số dư thật để khớp.' : d ? `Chênh ${money(d, { sign: true })}` : 'Khớp với số Jingle đang tính.';
+    }
+    bindChips(f, 'acc', (val) => {
+      sel = val;
+      const n = Math.abs(shown(sel)); inp.value = n ? fmtMoneyInput(n) : '0'; v = n;
+      f.querySelector('label[for="m-actual"]').textContent = label(sel);
+      refresh();
+    });
+    if (!inp.value) inp.value = '0';
+    refresh();
+    f.addEventListener('submit', async (e) => {
+      e.preventDefault(); if (!sel || isEmpty()) { refresh(); return; }
       const acc = D.accounts().find((x) => x.id === sel);
-      const actual = acc?.kind === 'the-tin-dung' ? -getV() : getV();
+      const cur = shown(sel);
+      const diff = v - cur;
+      if (Math.abs(diff) > 5e6 || (cur !== 0 && Math.abs(diff) > Math.abs(cur) * 0.2) || (cur === 0 && Math.abs(diff) > 5e6)) {
+        const ok = await ui.confirm({ title: 'Chênh khá nhiều, khớp chứ?', message: `${acc?.name || 'Ví'}: Jingle đang tính ${money(cur)}, bạn nhập ${money(v)} (chênh ${money(diff, { sign: true })}).`, okText: 'Khớp số dư', cancelText: 'Xem lại' });
+        if (!ok) return;
+      }
+      const actual = acc?.kind === 'the-tin-dung' ? -v : v;
       const tx = D.adjustBalance(sel, actual, 'Khớp số dư');
       if (!D.profile()?.accountsConfirmed) D.saveProfile({ accountsConfirmed: true });
-      sh.close(); ui.toast(tx ? `Đã khớp, chênh ${money(tx.amount, { sign: true })}` : 'Số dư đã khớp sẵn', { type: 'ok' });
+      sh.close();
+      if (!tx) { ui.toast('Số dư đã khớp sẵn', { type: 'ok' }); return; }
+      ui.toast(`Đã khớp, chênh ${money(tx.amount, { sign: true })}`, {
+        type: 'ok', duration: 6000, action: 'Hoàn tác',
+        onAction: () => { try { if (tx.id && typeof store.deleteTransaction === 'function') store.deleteTransaction(tx.id); else if (tx.amount) D.adjustBalance(sel, D.balance(sel) - tx.amount, 'Hoàn tác khớp số dư'); ui.toast('Đã hoàn tác'); } catch (err) { console.warn(err); } },
+      });
     });
   }
 

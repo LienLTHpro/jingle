@@ -1,16 +1,28 @@
 // Mục tiêu (#/goals) — nhiều mục tiêu xếp theo ưu tiên. Dùng lại câu hỏi và bộ tính của bản 1 (goalFieldsHTML, planGoal),
 // thêm loại "Trả nợ" (chọn khoản nợ) và "Tự tạo" (tên, số tiền, hạn).
 import { GOAL_TYPES } from '../data/presets.js';
-import { defaultInputs, withAssumptions, monthlyRate, pmtToReach, monthsToReach, RISK_RETURN } from '../goals.js';
-import { goalFieldsHTML, bindGoalFields, goalHowHTML, buildGoal, goalV2 } from './onboarding.js';
+import { defaultInputs, withAssumptions, monthlyRate, pmtToReach, monthsToReach, RISK_RETURN, adjustInputs } from '../goals.js';
+import { goalFieldsHTML, bindGoalFields, goalHowHTML, buildGoal, goalV2, goalWarnHTML, goalLaterHTML, goalAdjustFromClick } from './onboarding.js';
+import * as analysis from '../analysis.js';
 import { data, esc, money, moneyShort, icon, pageHead, ring, moneyField, textField, chipGroup, bindChips, moneyIn, dm, ymd } from './pf-kit.js';
 
 const EXTRA_TYPES = [{ id: 'tra-no', name: 'Trả nợ', icon: '🧾' }, { id: 'tu-tao', name: 'Tự tạo', icon: '✨' }];
 const ADD_TYPES = [...GOAL_TYPES.filter((g) => g.id !== 'tu-do'), ...EXTRA_TYPES];
 const monthsBetween = (a, b) => (b.getFullYear() - a.getFullYear()) * 12 + (b.getMonth() - a.getMonth());
 
-let analysisMod = null;
-import('../analysis.js').then((m) => { analysisMod = m; }).catch(() => {});
+// Số "Cần …/tháng" lấy từ analysis.goalProgress (cùng nguồn với Báo cáo) — import tĩnh để lần vẽ đầu đã khớp (NT-15).
+const analysisMod = analysis;
+
+/** Nhãn trạng thái nhịp góp, không bao giờ ra "Chậm  tháng" hay "Infinity" (NT-15). */
+export function paceLabel(p) {
+  if (!p || p.onTrack == null) return null;
+  if (p.onTrack === true) return { cls: 'ok', text: 'Đúng nhịp ✓' };
+  const d = p.delayMonths;
+  if (d === Infinity) return { cls: 'warn', text: 'Nhịp hiện tại không kịp' };
+  if (d == null || !Number.isFinite(Number(d))) return { cls: 'warn', text: Number(p.avgMonthly) > 0 ? 'Chưa đúng nhịp' : 'Chưa có khoản góp' };
+  if (Number(d) <= 0) return { cls: 'warn', text: 'Cần góp đều hơn' };
+  return { cls: 'warn', text: `Chậm ${Math.round(Number(d))} tháng` };
+}
 
 export function render(root, ctx) {
   const { store, ui, navigate, params } = ctx;
@@ -49,15 +61,20 @@ export function render(root, ctx) {
   }
   function cardHTML(p, i, n) {
     const g = p.goal;
+    const pace = paceLabel(p);
     const status = g.status === 'done' ? '<span class="badge badge--ok">Đã xong</span>' : g.status === 'paused' ? '<span class="badge badge--neutral">Tạm dừng</span>'
-      : p.onTrack === true ? '<span class="badge badge--ok">Đúng nhịp ✓</span>' : p.onTrack === false ? `<span class="badge badge--warn">Chậm ${p.delayMonths || ''} tháng</span>` : '';
+      : pace ? `<span class="badge badge--${pace.cls}">${esc(pace.text)}</span>` : '';
+    const inc = income();
+    const heavy = g.status !== 'done' && inc > 0 && Number(p.needMonthly) > inc * 0.5;
     return `<div class="card pf-goal" data-goal="${esc(g.id)}">
       <button class="pf-goal__main" data-open="${esc(g.id)}">
         ${ring(p.pct, { size: 48 })}
         <span class="pf-goal__text"><span class="pf-goal__title">${esc(g.icon || '🎯')} ${esc(g.title)}</span>
           <span class="pf-goal__sub">${esc(moneyShort(p.saved))} / ${esc(moneyShort(g.targetAmount))}${g.targetDate ? ` · hạn ${esc(g.targetDate.slice(5, 7))}/${esc(g.targetDate.slice(0, 4))}` : ''}</span>
-          <span class="pf-goal__need">${p.needMonthly ? `Cần <b class="money">${esc(moneyShort(p.needMonthly))}</b>/tháng` : ''} ${status}</span></span>
+          <span class="pf-goal__need">${p.needMonthly ? `Cần <b class="money">${esc(moneyShort(p.needMonthly))}</b>/tháng` : ''} ${status}</span>
+          ${heavy ? `<span class="pf-goal__heavy">⚠️ Bằng ${Math.round(p.needMonthly / inc * 100)}% thu nhập, nên lùi hạn hoặc giảm mục tiêu</span>` : ''}</span>
       </button>
+      ${heavy && GOAL_TYPES.some((t) => t.id === g.type) && g.inputs && Object.keys(g.inputs).length ? `<div class="goal-warn__acts pf-goal__acts"><button type="button" class="btn btn--soft btn--sm" data-quick-adjust="delay" data-gid="${esc(g.id)}">Lùi hạn 1 năm</button><button type="button" class="btn btn--soft btn--sm" data-quick-adjust="reduce" data-gid="${esc(g.id)}">Giảm mục tiêu</button></div>` : ''}
       ${i >= 0 && n > 1 ? `<span class="pf-goal__order"><span class="pf-prio" aria-label="Ưu tiên ${i + 1}">${i + 1}</span>
         <button class="icon-btn pf-mini" data-up="${esc(g.id)}" aria-label="Ưu tiên cao hơn" ${i === 0 ? 'disabled' : ''}>↑</button>
         <button class="icon-btn pf-mini" data-down="${esc(g.id)}" aria-label="Ưu tiên thấp hơn" ${i === n - 1 ? 'disabled' : ''}>↓</button></span>` : ''}
@@ -72,6 +89,14 @@ export function render(root, ctx) {
     D.reorderGoals([...ids, ...doneIds]);
   }
 
+  /** Du học: các năm học và số tiền từng năm (plan.phases, H6). */
+  function phasesHTML(g) {
+    const ph = (g.plan?.phases || []).filter((x) => x && Number(x.amount) > 0);
+    if (ph.length < 2) return '';
+    return `<p class="field-label pf-gap">Theo từng năm học</p><div class="card card--flush set-group pf-phases">${ph.map((x, i) => `<div class="row"><span class="row__main"><span class="row__title">Năm ${x.year}${i === 0 ? ' · cần trước khi đi' : ' · đóng dần'}</span><span class="row__sub">${esc(String(x.date).slice(5, 7))}/${esc(String(x.date).slice(0, 4))}</span></span><span class="row__end money">${esc(moneyShort(x.amount))}</span></div>`).join('')}</div>
+      ${g.plan?.laterYearsMonthly ? `<p class="hint pf-hint-tight">Từ năm 2: khoảng ${esc(moneyShort(g.plan.laterYearsMonthly))}/tháng trong lúc học.</p>` : ''}`;
+  }
+
   // ------------------------------------------------ chi tiết
   function detail(id) {
     const g = D.goal(id); if (!g) return;
@@ -81,8 +106,9 @@ export function render(root, ctx) {
     const sh = ui.sheet({
       title: `${g.icon || '🎯'} ${g.title}`,
       content: `<div class="pf-gd">
-        <div class="pf-gd__top">${ring(p.pct, { size: 64 })}<div><p class="pf-hero__label">Mỗi tháng cần để dành</p><p class="pf-gd__big money">${esc(money(Math.round(p.needMonthly / 1000) * 1000))}</p>
+        <div class="pf-gd__top">${ring(p.pct, { size: 64 })}<div><p class="pf-hero__label">Mỗi tháng cần để dành</p><p class="pf-gd__big money">${p.needMonthly ? esc(money(Math.round(p.needMonthly / 1000) * 1000)) : (p.saved >= g.targetAmount ? 'Đã đủ 🎉' : 'Chưa tính được')}</p>
           <p class="small muted">Đã có ${esc(money(p.saved))} / ${esc(money(g.targetAmount))}${g.targetDate ? ` · hạn ${esc(g.targetDate.slice(5, 7))}/${esc(g.targetDate.slice(0, 4))}` : ''}</p></div></div>
+        ${phasesHTML(g)}
         ${accs.length ? `${chipGroup('link', accs.map((a) => ({ id: a.id, name: a.name, icon: a.icon })), g.linkedAccountIds || [], { multi: true, label: 'Ví để dành cho mục tiêu này' })}<p class="hint pf-hint-tight">Số dư các ví được chọn tính vào tiến độ.</p>` : ''}
         ${contrib.length ? `<p class="field-label pf-gap">Đóng góp gần đây</p><div class="card card--flush set-group pf-contrib">${contrib.map((t) => `<div class="row"><span class="row__main"><span class="row__title">${esc(t.note || 'Để dành')}</span><span class="row__sub">${dm(t.date)}</span></span><span class="row__end money">${esc(moneyShort(t.amount))}</span></div>`).join('')}</div>` : '<p class="hint pf-gap">Ghi "gửi tiết kiệm cho ' + esc(g.title.toLowerCase()) + ' 2 triệu" là Jingle tính vào mục tiêu này.</p>'}
         <div class="sheet__actions">
@@ -107,7 +133,7 @@ export function render(root, ctx) {
   function edit(g0, preType) {
     const isNew = !g0;
     let type = g0?.type || preType || 'quy-du-phong';
-    let inputs = g0?.inputs && Object.keys(g0.inputs).length ? { ...g0.inputs } : defaultInputs(type, { income: income() });
+    let inputs = g0?.inputs && Object.keys(g0.inputs).length ? { ...defaultInputs(type, { income: income(), area: D.profile()?.area }), ...g0.inputs } : defaultInputs(type, { income: income(), area: D.profile()?.area });
     const A = withAssumptions({ ...riskA(), ...(g0?.assumptions || {}) });
     const custom = { title: g0?.title || '', target: g0?.targetAmount || 0, start: g0?.startAmount || 0, date: g0?.targetDate ? g0.targetDate.slice(0, 7) : '', debtId: g0?.debtId || null, months: g0?.inputs?.months || 12 };
     const sh = ui.sheet({ title: isNew ? 'Mục tiêu mới' : 'Sửa mục tiêu', content: '<div class="pf-ge"></div>' });
@@ -129,7 +155,7 @@ export function render(root, ctx) {
           ${chipGroup('months', [6, 12, 24, 36].map((m) => ({ id: String(m), name: `${m} tháng` })), String(custom.months), { label: 'Muốn trả xong trong' })}
           <p class="small muted" data-calc></p>`;
       }
-      return `<div class="pf-goal-fields">${goalFieldsHTML(type, inputs)}</div><div data-result></div>`;
+      return `<div class="pf-goal-fields">${goalFieldsHTML(type, inputs, { income: income() })}</div><div data-result></div>`;
     }
     function drawE() {
       box.innerHTML = `${isNew ? `<div class="chips chips--scroll pf-types">${ADD_TYPES.map((t) => `<button class="chip" data-gt="${t.id}" aria-pressed="${t.id === type}">${t.icon} ${esc(t.name)}</button>`).join('')}</div>` : ''}
@@ -137,13 +163,14 @@ export function render(root, ctx) {
         <div class="sheet__actions"><button class="btn btn--primary btn--block" data-save>${isNew ? 'Thêm mục tiêu' : 'Lưu'}</button></div>`;
       if (type === 'tu-tao') { getT = moneyIn(box, '#g-target'); getS = moneyIn(box, '#g-start'); box.addEventListener('input', calc); }
       else if (type === 'tra-no') { bindChips(box, 'debt', (v) => { custom.debtId = v; calc(); }); bindChips(box, 'months', (v) => { custom.months = Number(v); calc(); }); if (!custom.debtId) custom.debtId = D.debts().find((d) => d.direction !== 'cho-vay')?.id || null; }
-      else bindGoalFields(box.querySelector('.pf-goal-fields'), inputs, refresh);
+      else bindGoalFields(box.querySelector('.pf-goal-fields'), inputs, refresh, { type, income: income() });
       refresh(); calc();
     }
     function refresh() {
       const el = box.querySelector('[data-result]'); if (!el) return;
       const res = buildGoal(type, inputs, A, income()).result;
-      el.innerHTML = res ? `<div class="card card--tint pf-ge__res"><span class="muted small">Cần tích lũy</span> <b class="money">${esc(moneyShort(res.targetCorpus))}</b> · <span class="muted small">mỗi tháng</span> <b class="money pf-accent">${esc(moneyShort(res.monthlySaving))}</b></div>
+      el.innerHTML = res ? `<div class="card card--tint pf-ge__res"><span class="muted small">${type === 'du-hoc' ? 'Trước khi đi cần' : 'Cần tích lũy'}</span> <b class="money">${esc(moneyShort(res.targetCorpus))}</b> · <span class="muted small">mỗi tháng</span> <b class="money pf-accent">${esc(moneyShort(res.monthlySaving))}</b>${goalLaterHTML(res)}</div>
+        ${goalWarnHTML(type, res, income())}
         <details class="collapse"><summary>Xem cách tính</summary>${goalHowHTML(type, res, income())}</details>` : '';
     }
     function customPlan() {
@@ -168,7 +195,15 @@ export function render(root, ctx) {
     }
     box.addEventListener('click', (e) => {
       const gt = e.target.closest('[data-gt]');
-      if (gt) { type = gt.dataset.gt; inputs = defaultInputs(type, { income: income() }); drawE(); return; }
+      if (gt) { type = gt.dataset.gt; inputs = defaultInputs(type, { income: income(), area: D.profile()?.area }); drawE(); return; }
+      const adj = goalAdjustFromClick(e, type, inputs);
+      if (adj) {
+        Object.assign(inputs, adj);
+        const fb = box.querySelector('.pf-goal-fields');
+        fb.innerHTML = goalFieldsHTML(type, inputs, { income: income() });
+        bindGoalFields(fb, inputs, refresh, { type, income: income() }); refresh();
+        return;
+      }
       if (e.target.closest('[data-close]')) { sh.close(); return; }
       if (!e.target.closest('[data-save]')) return;
       const base = isNew ? {} : { id: g0.id, priority: g0.priority, linkedAccountIds: g0.linkedAccountIds || [], linkedAssetIds: g0.linkedAssetIds || [], status: g0.status, createdAt: g0.createdAt };
@@ -194,6 +229,15 @@ export function render(root, ctx) {
 
   root.addEventListener('click', (e) => {
     if (e.target.closest('[data-new]')) return edit(null);
+    const qa = e.target.closest('[data-quick-adjust]');
+    if (qa) {
+      const g = D.goal(qa.dataset.gid); if (!g) return;
+      const inputs = adjustInputs(g.type, { ...defaultInputs(g.type, { income: income(), area: D.profile()?.area }), ...(g.inputs || {}) }, qa.dataset.quickAdjust);
+      const A = withAssumptions({ ...riskA(), ...(g.assumptions || {}) });
+      D.saveGoal(goalV2(g.type, inputs, A, income(), { id: g.id, priority: g.priority, linkedAccountIds: g.linkedAccountIds || [], linkedAssetIds: g.linkedAssetIds || [], status: g.status, createdAt: g.createdAt, title: g.title }));
+      ui.toast(qa.dataset.quickAdjust === 'delay' ? `Đã lùi hạn "${g.title}" 1 năm` : `Đã giảm mục tiêu "${g.title}" khoảng 20%`, { type: 'ok' });
+      return;
+    }
     const up = e.target.closest('[data-up]'); if (up) return move(up.dataset.up, -1);
     const dn = e.target.closest('[data-down]'); if (dn) return move(dn.dataset.down, 1);
     const o = e.target.closest('[data-open]'); if (o) detail(o.dataset.open);

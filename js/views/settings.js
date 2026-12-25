@@ -25,7 +25,7 @@ const CAPTURE_MODES = [
 const THEMES = [{ id: 'auto', name: 'Tự động' }, { id: 'light', name: 'Sáng' }, { id: 'dark', name: 'Tối' }];
 
 export function render(root, ctx) {
-  const { store, ui, navigate } = ctx;
+  const { store, ui, navigate, params = {} } = ctx;
   const D = data(store);
   let lockReady = null; // null = đang kiểm, true/false
 
@@ -303,16 +303,52 @@ export function render(root, ctx) {
     } catch (e) { console.error(e); ui.toast('Chưa sao lưu được', { type: 'err' }); }
   }
 
+  /**
+   * NT-08 (H4): khôi phục an toàn — kiểm thử file trước (dryRun), hiện sheet xem trước, xác nhận mới thay,
+   * toast có "Hoàn tác" (store.undoRestore). File hỏng thì báo lỗi tiếng Việt, dữ liệu hiện tại giữ nguyên.
+   */
   async function importData(file) {
     if (!file) return;
-    if (file.size > 20 * 1024 * 1024) { ui.toast('File quá lớn', { type: 'err' }); return; }
-    const ok = await ui.confirm({ title: 'Khôi phục từ file này?', message: `Dữ liệu hiện tại trên máy sẽ được thay bằng nội dung trong "${file.name}".`, okText: 'Khôi phục', danger: true });
-    if (!ok) return;
-    try {
-      store.importJSON(await file.text());
-      ui.toast('Đã khôi phục dữ liệu', { type: 'ok' });
+    if (file.size > 20 * 1024 * 1024) { ui.toast('File quá lớn (trên 20MB), không phải file sao lưu của Jingle', { type: 'err' }); return; }
+    let text;
+    try { text = await file.text(); } catch (e) { console.warn(e); ui.toast('Không đọc được file này', { type: 'err' }); return; }
+    const errMsg = (e) => (e && (e.name === 'ImportError' || (store.ImportError && e instanceof store.ImportError)) && e.message ? e.message : 'File sao lưu không hợp lệ. Dữ liệu hiện tại được giữ nguyên.');
+    let info = null;
+    try { info = store.importJSON(text, { dryRun: true }); } catch (e) { ui.toast(errMsg(e), { type: 'err', duration: 6000 }); return; }
+    const c = info?.counts || null;
+    const curN = store.transactions({ includeTransfers: true }).length;
+    const summary = c ? `File có ${c.transactions} khoản, ${c.accounts} ví, ${c.goals} mục tiêu, ${c.recurrings} khoản định kỳ.` : `File "${file.name}".`;
+    const sh = ui.sheet({
+      title: 'Khôi phục từ file sao lưu',
+      content: `<div class="set-restore">
+        <p class="set-restore__file">${icon('upload', 18)} <b>${esc(file.name)}</b></p>
+        <p>${esc(summary)}</p>
+        ${info?.warnings?.length ? `<ul class="set-restore__warn">${info.warnings.map((w) => `<li>${esc(w)}</li>`).join('')}</ul>` : ''}
+        <p class="set-restore__q">Thay toàn bộ dữ liệu hiện tại (${curN} khoản) bằng file này?</p>
+        <p class="hint">Jingle cất bản hiện tại để bạn bấm <b>Hoàn tác</b> ngay sau khi khôi phục.</p>
+        <div class="sheet__actions"><button class="btn btn--danger btn--block" data-restore-ok>Thay toàn bộ dữ liệu</button>
+          <button class="btn btn--ghost btn--block" data-restore-no>Thôi</button></div></div>`,
+    });
+    sh.body.querySelector('[data-restore-no]').addEventListener('click', () => sh.close());
+    sh.body.querySelector('[data-restore-ok]').addEventListener('click', () => {
+      let res;
+      try { res = store.importJSON(text); } catch (e) { console.warn(e); sh.close(); ui.toast(errMsg(e), { type: 'err', duration: 6000 }); return; }
+      sh.close();
+      const canUndo = typeof store.undoRestore === 'function' && (typeof store.hasRestoreBackup !== 'function' || store.hasRestoreBackup());
+      const n = res?.counts?.transactions;
       navigate(store.settings().onboarded ? 'home' : 'onboarding');
-    } catch (e) { console.error(e); ui.toast('File sao lưu không hợp lệ', { type: 'err' }); }
+      setTimeout(() => ui.toast(n != null ? `Đã khôi phục ${n} khoản` : 'Đã khôi phục dữ liệu', {
+        type: 'ok', duration: 8000,
+        ...(canUndo ? { action: 'Hoàn tác', onAction: () => {
+          if (store.undoRestore()) {
+            const to = store.settings().onboarded ? 'home' : 'onboarding';
+            if (location.hash === `#/${to}`) window.dispatchEvent(new HashChangeEvent('hashchange')); else navigate(to);
+            ui.toast('Đã trả lại dữ liệu trước khi khôi phục', { type: 'ok' });
+          }
+          else ui.toast('Không còn bản cũ để hoàn tác', { type: 'err' });
+        } } : {}),
+      }), 120);
+    });
   }
 
   async function resetData() {
@@ -359,5 +395,20 @@ export function render(root, ctx) {
 
   draw();
   loadLock().then((m) => { lockReady = !!m; draw(); });
+  // NT-10: toast "bộ nhớ đầy" mở #/settings?backup=1 → đưa tới nhóm Dữ liệu và mời sao lưu ngay
+  if (params.backup === '1') setTimeout(() => {
+    root.querySelector('[data-act="export"]')?.scrollIntoView({ block: 'center' });
+    const sh = ui.sheet({ title: 'Sao lưu ngay', content: `<p>Bộ nhớ trên máy sắp đầy hoặc vừa lưu không được. Tải file sao lưu để không mất dữ liệu, rồi dọn bớt ảnh hóa đơn hoặc khoản cũ.</p>
+      <div class="sheet__actions"><button class="btn btn--primary btn--block" data-bk>Tải file sao lưu</button></div>` });
+    sh.body.querySelector('[data-bk]').addEventListener('click', () => { sh.close(); exportData(); });
+  }, 80);
+  // Sheet "dữ liệu hỏng" (D) mở #/settings?restore=1 → khôi phục từ file sao lưu (có xem trước + Hoàn tác).
+  // Hộp chọn file cần một lần chạm của người dùng nên mở qua sheet có nút.
+  if (params.restore === '1') setTimeout(() => {
+    root.querySelector('[data-act="import"]')?.scrollIntoView({ block: 'center' });
+    const sh = ui.sheet({ title: 'Khôi phục từ file sao lưu', content: `<p>Chọn file sao lưu Jingle (.json) đã tải trước đó. Jingle cho xem trước số khoản, và bạn bấm <b>Hoàn tác</b> được ngay sau khi khôi phục.</p>
+      <div class="sheet__actions"><button class="btn btn--primary btn--block" data-pick>Chọn file sao lưu</button></div>` });
+    sh.body.querySelector('[data-pick]').addEventListener('click', () => { sh.close(); root.querySelector('[data-file]')?.click(); });
+  }, 80);
   return store.subscribe(() => draw());
 }
