@@ -9,6 +9,7 @@
 // - Đây là GIẢ ĐỊNH THAM KHẢO để có con số định hướng, KHÔNG PHẢI TƯ VẤN TÀI CHÍNH.
 
 import { DEFAULT_CATEGORIES, GOAL_TYPES } from './data/presets.js';
+import * as PRESETS from './data/presets.js';
 
 export const DISCLAIMER = 'Giả định tham khảo — không phải tư vấn tài chính.';
 
@@ -488,4 +489,96 @@ export function suggestFormula(goalType, { monthlyIncome = 0, monthlySaving = 0,
       { id: 'give', name: 'Cho đi', icon: '🤲', color: 'b6', mode: 'percent', value: pct.give, categoryIds: ids.give },
     ],
   };
+}
+
+// ---------------------------------------------------------------- BẢN 2: nhiều mục tiêu, khẩu vị rủi ro, gợi ý hạn mức
+
+/** Lợi suất năm giả định theo khẩu vị rủi ro (%, giả định tham khảo). */
+export const RISK_RETURN = Object.freeze({ 'than-trong': 5, 'can-bang': 7, 'mao-hiem': 9 });
+
+/**
+ * Số tháng nhỏ nhất để fv(rate, n, pmt, pv) ≥ target. Đã đủ → 0. Không bao giờ đạt (hoặc quá 100 năm) → Infinity.
+ * rate là lãi tháng (dùng monthlyRate(%/năm) để quy đổi).
+ */
+export function monthsToReach(rate, target, pmt, pv = 0) {
+  const r = num(rate), T = num(target), p = num(pmt), v = num(pv);
+  if (v >= T) return 0;
+  const MAX = 1200;
+  let n;
+  if (!r) {
+    if (p <= 0) return Infinity;
+    n = Math.ceil((T - v) / p - 1e-9);
+  } else {
+    const a = T * r + p, b = v * r + p;
+    if (b <= 0 || a / b <= 0) return Infinity;
+    n = Math.ceil(Math.log(a / b) / Math.log(1 + r) - 1e-9);
+  }
+  if (!Number.isFinite(n) || n > MAX) return Infinity;
+  n = Math.max(1, n);
+  while (n > 1 && fv(r, n - 1, p, v) >= T) n -= 1;
+  while (n <= MAX && fv(r, n, p, v) < T) n += 1;
+  return n > MAX ? Infinity : n;
+}
+
+/** Đơn giá giả định cho gợi ý hạn mức. Ưu tiên HABIT_PRICES trong presets.js (Gói A) nếu đã có. */
+export const HABIT_PRICES_DEFAULT = Object.freeze({
+  meal: 60000, coffee: 35000, motorbikeMonth: 300000, eventGift: 500000,
+  onlineOrder: 250000, carMonth: 3000000, rideHailMonth: 1200000, publicMonth: 300000,
+});
+const WEEKS_PER_MONTH = 4.33;
+const MID = {
+  eatOutPerWeek: { 0: 0, '1-2': 1.5, '3-5': 4, '6-10': 8, '10+': 12 },
+  coffeePerWeek: { 0: 0, '1-3': 2, '4-7': 5.5, '7+': 9 },
+  onlinePerMonth: { hiem: 1, thang: 3, tuan: 10, ngay: 25 },
+  eventsPerMonth: { 0: 0, '1-2': 1.5, '3+': 3.5 },
+};
+const ADULT_REL = new Set(['ban-than', 'vo-chong', 'bo-me', 'ong-ba', 'anh-chi-em']);
+const round50k = (v) => Math.round(v / 50000) * 50000;
+const vnd = (n) => new Intl.NumberFormat('vi-VN').format(Math.round(n)) + 'đ';
+
+/**
+ * Gợi ý hạn mức theo hạng mục từ câu trả lời thói quen (profile.habits).
+ * Tần suất lấy điểm giữa khoảng × 4,33 tuần × đơn giá giả định. Có `actuals` ({ categoryId: trung bình tháng thực tế },
+ * từ ≥ 30 ngày dữ liệu) thì dùng số thực tế thay cho giả định.
+ * @returns {{scope:'category', refId:string, amount:number, why:string}[]}
+ */
+export function suggestBudgets({ habits = {}, members = [], monthlyIncome = 0, actuals = null, prices } = {}) {
+  const P = { ...HABIT_PRICES_DEFAULT, ...(PRESETS.HABIT_PRICES || {}), ...(prices || {}) };
+  const h = habits || {};
+  const adults = Math.max(1, (members || []).filter((m) => m && !m.archived && ADULT_REL.has(m.relation || (m.isSelf ? 'ban-than' : ''))).length || 1);
+  const out = [];
+  const push = (refId, amount, why) => {
+    const real = actuals && Number(actuals[refId]) > 0 ? Number(actuals[refId]) : null;
+    const amt = round50k(real ?? amount);
+    if (amt > 0) out.push({ scope: 'category', refId, amount: amt, why: real ? `Theo trung bình thực tế của bạn (${vnd(real)}/tháng)` : why });
+  };
+  const ppl = adults > 1 ? ` × ${adults} người lớn` : '';
+  const meals = (MID.eatOutPerWeek[h.eatOutPerWeek] ?? 0) * WEEKS_PER_MONTH;
+  const cups = (MID.coffeePerWeek[h.coffeePerWeek] ?? 0) * WEEKS_PER_MONTH;
+  if (h.eatOutPerWeek != null || h.coffeePerWeek != null) {
+    const parts = [];
+    if (meals) parts.push(`~${Math.round(meals)} bữa ăn ngoài × ${vnd(P.meal)}${ppl}`);
+    if (cups) parts.push(`~${Math.round(cups)} ly cà phê/trà sữa × ${vnd(P.coffee)}`);
+    push('an-uong', meals * P.meal * adults + cups * P.coffee, parts.length ? `${parts.join(' + ')} mỗi tháng` : 'Ít ăn ngoài');
+  }
+  if (h.onlineShopping) {
+    const n = MID.onlinePerMonth[h.onlineShopping] ?? 0;
+    push('mua-sam', n * P.onlineOrder, `~${n} đơn online/tháng × ${vnd(P.onlineOrder)}`);
+  }
+  if (h.transport) {
+    const t = h.transport;
+    const [amt, label] = t === 'o-to' ? [P.carMonth, 'Xăng, gửi ô tô'] : t === 'xe-cong-nghe' ? [P.rideHailMonth * adults, `Xe công nghệ${ppl}`]
+      : t === 'cong-cong' ? [P.publicMonth * adults, `Vé xe công cộng${ppl}`] : [P.motorbikeMonth * adults, `Xăng, gửi xe máy${ppl}`];
+    push('di-lai', amt, `${label}, khoảng ${vnd(amt)}/tháng`);
+  }
+  if (h.eventsPerMonth != null) {
+    const n = MID.eventsPerMonth[h.eventsPerMonth] ?? 0;
+    push('hieu-hi', n * P.eventGift, `~${String(n).replace('.', ',')} đám/tháng × ${vnd(P.eventGift)}`);
+  }
+  const total = out.reduce((s, b) => s + b.amount, 0);
+  if (monthlyIncome > 0 && total > monthlyIncome * 0.7) {
+    const k = monthlyIncome * 0.7 / total;
+    out.forEach((b) => { b.amount = round50k(b.amount * k); b.why += ' (đã thu nhỏ cho vừa thu nhập)'; });
+  }
+  return out;
 }

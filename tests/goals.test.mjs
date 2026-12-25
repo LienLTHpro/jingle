@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   ASSUMPTIONS, fv, pmtToReach, loanPayment, monthlyRate, planRetirement, planHouse, planStudyAbroad,
   planEmergency, planCar, suggestFormula, planGoal, defaultInputs, GOAL_QUESTIONS, summarizePlan,
+  monthsToReach, suggestBudgets, RISK_RETURN, HABIT_PRICES_DEFAULT,
 } from '../js/goals.js';
 import { DEFAULT_CATEGORIES, GOAL_TYPES } from '../js/data/presets.js';
 
@@ -145,6 +146,52 @@ test('suggestFormula: hạng mục tự thêm rơi vào Thiết yếu', () => {
   const cats = [...DEFAULT_CATEGORIES, { id: 'thu-cung', name: 'Thú cưng', icon: '🐶', kind: 'chi', keywords: [] }];
   const f = suggestFormula('tu-do', { categories: cats });
   assert.ok(f.buckets.find((b) => b.id === 'nec').categoryIds.includes('thu-cung'));
+});
+
+// ---------------- bản 2
+test('monthsToReach: số tháng nhỏ nhất, khớp mô phỏng', () => {
+  for (const [r, T, p, v] of [[0.005, 1e8, 1e6, 0], [monthlyRate(7), 6e8, 7.1e6, 2.04e8], [0, 1e7, 3e5, 1e6], [monthlyRate(5), 5e7, 2e6, 0]]) {
+    const n = monthsToReach(r, T, p, v);
+    assert.ok(simulate(r, n, p, v) >= T - 1e-6, 'đủ sau n tháng');
+    assert.ok(n === 1 || simulate(r, n - 1, p, v) < T, 'n − 1 tháng chưa đủ');
+  }
+  assert.equal(monthsToReach(0, 1e7, 3e5, 1e6), 30);        // tính tay: 9tr / 300k = 30 tháng
+  assert.equal(monthsToReach(0.005, 1e8, 1e6, 0), 82);       // 1,005^n ≥ 1,5 ⇒ n = 81,3 → 82
+  assert.equal(monthsToReach(0.01, 100, 0, 200), 0, 'đã đủ');
+  assert.equal(monthsToReach(0, 100, 0, 0), Infinity, 'không góp, không lãi');
+  assert.equal(monthsToReach(0.005, 1e12, 1, 0), Infinity, 'quá 100 năm');
+});
+
+test('what-if: góp thêm thì đạt sớm hơn', () => {
+  const i = monthlyRate(6);
+  const n0 = monthsToReach(i, 1e8, 3e6, 2e7), n1 = monthsToReach(i, 1e8, 3.45e6, 2e7);
+  assert.ok(n1 < n0 && n0 - n1 >= 1);
+});
+
+test('RISK_RETURN đúng hợp đồng', () => {
+  assert.deepEqual({ ...RISK_RETURN }, { 'than-trong': 5, 'can-bang': 7, 'mao-hiem': 9 });
+});
+
+test('suggestBudgets: tính theo điểm giữa × 4,33 tuần × đơn giá giả định', () => {
+  const me = { id: 'me', isSelf: true, relation: 'ban-than' };
+  const r = suggestBudgets({ habits: { eatOutPerWeek: '3-5', coffeePerWeek: '0', transport: 'xe-may', eventsPerMonth: '1-2' }, members: [me] });
+  const by = Object.fromEntries(r.map((b) => [b.refId, b]));
+  assert.equal(by['an-uong'].amount, Math.round(4 * 4.33 * 60000 / 50000) * 50000);   // 1.039.200 → 1.050.000
+  assert.equal(by['di-lai'].amount, 300000);
+  assert.equal(by['hieu-hi'].amount, 750000);
+  r.forEach((b) => { assert.equal(b.scope, 'category'); assert.ok(b.why.length > 5); assert.equal(b.amount % 50000, 0); });
+  // 2 người lớn → ăn ngoài gấp đôi; con không tính người lớn
+  const r2 = suggestBudgets({ habits: { eatOutPerWeek: '3-5' }, members: [me, { relation: 'vo-chong' }, { relation: 'con' }] });
+  assert.equal(r2[0].amount, Math.round(4 * 4.33 * 60000 * 2 / 50000) * 50000);
+  // chưa trả lời gì → không gợi ý
+  assert.equal(suggestBudgets({ habits: {} }).length, 0);
+  // có số thực tế thì dùng số thực tế
+  const r3 = suggestBudgets({ habits: { eatOutPerWeek: '3-5' }, members: [me], actuals: { 'an-uong': 2.2e6 } });
+  assert.equal(r3[0].amount, 2.2e6); assert.match(r3[0].why, /thực tế/);
+  // vượt 70% thu nhập thì thu nhỏ
+  const r4 = suggestBudgets({ habits: { eatOutPerWeek: '10+', onlineShopping: 'ngay', transport: 'o-to' }, members: [me], monthlyIncome: 5e6 });
+  assert.ok(r4.reduce((s, b) => s + b.amount, 0) <= 5e6 * 0.7 + 100000);
+  assert.ok(HABIT_PRICES_DEFAULT.meal === 60000 && HABIT_PRICES_DEFAULT.eventGift === 500000);
 });
 
 console.log(`\n${passed} bài kiểm tra đạt.`);

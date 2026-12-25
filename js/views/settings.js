@@ -1,21 +1,12 @@
-// Trang Cài đặt — nhóm danh sách kiểu iOS nhưng ấm hơn.
+// Trang Cài đặt bản 2 — gọn: thẻ Hồ sơ tài chính ở đầu, các nhóm hàng mở màn con hoặc sheet nhỏ.
 import { escapeHTML, money, moneyShort } from '../format.js';
 import { icon } from '../ui.js';
-import { GOAL_TYPES } from '../data/presets.js';
-import { ASSUMPTION_FIELDS, ASSUMPTIONS, DISCLAIMER, defaultInputs, withAssumptions, suggestFormula } from '../goals.js';
-import { bindMoneyInput, fmtMoneyInput, formulaBarHTML, formulaLegendHTML, EMOJIS } from './formulas.js';
-import { goalFieldsHTML, bindGoalFields, goalResultHTML, buildGoal } from './onboarding.js';
+import { formulaBarHTML, EMOJIS } from './formulas.js';
+import { data, ring, switchHTML, monthlyOf, download } from './pf-kit.js';
 
 const esc = escapeHTML;
-const VERSION = '1.0';
-const goalOf = (id) => GOAL_TYPES.find((g) => g.id === id) || null;
+const VERSION = '2.0';
 const slug = (s) => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30);
-// Giả định nào ảnh hưởng tới loại mục tiêu nào
-const assumptionFor = (type, key) => ({
-  inflation: ['nghi-huu', 'mua-nha'], eduInflation: ['du-hoc'], returnRate: ['nghi-huu', 'mua-nha', 'du-hoc', 'mua-xe'],
-  emergencyMonths: ['nghi-huu'], withdrawalRate: ['nghi-huu'], lifeExpectancy: ['nghi-huu'],
-}[key] || []).includes(type);
-const rid = (p) => `${p}-${Math.random().toString(36).slice(2, 7)}`;
 
 // Module khóa của Team Nền tảng — tải lười, chưa có thì hiện "Sắp có".
 let lockMod; let lockTried = false;
@@ -26,8 +17,16 @@ async function loadLock() {
   return lockMod;
 }
 
+const CAPTURE_MODES = [
+  { id: 'nhanh', name: 'Nhanh', desc: 'Không hỏi thêm gì, nói xong là lưu.' },
+  { id: 'can-bang', name: 'Cân bằng', desc: 'Hỏi tối đa 1 câu 1 chạm khi thật cần (khuyên dùng).' },
+  { id: 'chi-tiet', name: 'Chi tiết', desc: 'Hỏi tối đa 3 câu để báo cáo chính xác hơn.' },
+];
+const THEMES = [{ id: 'auto', name: 'Tự động' }, { id: 'light', name: 'Sáng' }, { id: 'dark', name: 'Tối' }];
+
 export function render(root, ctx) {
   const { store, ui, navigate } = ctx;
+  const D = data(store);
   let lockReady = null; // null = đang kiểm, true/false
 
   function row({ act, ic, iconBg, title, sub, end = '', chevron = true, extra = '' }) {
@@ -37,220 +36,165 @@ export function render(root, ctx) {
       ${end ? `<span class="set-end">${end}</span>` : ''}${chevron ? `<span class="set-chev">${icon('chevron', 18)}</span>` : ''}
     </button>`;
   }
-  const sw = (key, on, label) => `<button class="switch" role="switch" aria-checked="${!!on}" data-switch="${key}" aria-label="${esc(label)}"><span></span></button>`;
+  const safe = (fn, d) => { try { return fn(); } catch (e) { console.warn(e); return d; } };
 
   function draw() {
     const s = store.settings();
     const f = store.activeFormula();
-    const goal = s.goal; const g = goal && goalOf(goal.type);
     const lockType = s.lock?.type || 'none';
     const lockLabel = lockType === 'passkey' ? 'Face ID / vân tay' : lockType === 'pin' ? 'Mã PIN' : 'Đang tắt';
     const r = s.reports || {};
-    const reviews = r.reviews || [];
-    const initial = (s.name || 'K').trim().charAt(0).toUpperCase() || 'K';
+    const initial = (s.name || 'J').trim().charAt(0).toUpperCase() || 'J';
+    const comp = safe(() => D.profileCompletion(), { pct: 0, items: [] });
+    const missing = comp.items.filter((x) => !x.done).sort((a, b) => b.weight - a.weight)[0];
+    const accs = safe(() => D.accounts(), []);
+    const total = safe(() => D.spendableTotal(), 0);
+    const recs = safe(() => D.recurrings({ active: true }), []);
+    const recMonthly = recs.filter((x) => x.type !== 'thu').reduce((a, x) => a + monthlyOf(x), 0);
+    const goals = safe(() => D.goals({ status: 'active' }), []);
+    const budgets = safe(() => D.budgets(), []);
+    const members = safe(() => D.members(), []);
+    const mode = CAPTURE_MODES.find((m) => m.id === (s.captureMode || 'can-bang')) || CAPTURE_MODES[1];
+    const rem = { daysBefore: 2, backupEveryDays: 30, ...(s.reminders || {}) };
+    const theme = s.theme || 'auto';
+    const repOn = [['daily', 'Ngày'], ['weekly', 'Tuần'], ['monthly', 'Tháng']].filter(([k]) => r[k]).map(([, t]) => t);
+    const storage = safe(() => D.storageInfo(), { bytes: 0, pct: 0 });
+    const stPct = Math.round(Number(storage.pct) || 0); // store trả % (0–100)
+    const demoOn = safe(() => !!store.isDemo?.(), false);
+    const lb = safe(() => store.meta?.()?.lastBackupAt, null);
+    const lastBackup = lb ? new Date(lb).toLocaleDateString('vi-VN') : '';
 
     root.innerHTML = `
       <header class="page-head"><h1>Cài đặt</h1></header>
 
-      <button class="card set-profile" data-act="profile">
+      <a class="card set-profile" href="#/profile">
         <span class="set-avatar" aria-hidden="true">${esc(initial)}</span>
-        <span class="set-profile__main"><b>${esc(s.name || 'Bạn')}</b>
-          <span>Thu nhập ${s.monthlyIncome ? `<b class="money">${esc(money(s.monthlyIncome))}</b>/tháng` : 'chưa nhập'}</span></span>
-        <span class="set-chev">${icon('edit', 18)}</span>
-      </button>
+        <span class="set-profile__main"><b>${esc(s.name || 'Hồ sơ của bạn')}</b>
+          <span>${comp.pct >= 100 ? 'Hồ sơ tài chính đã đầy đủ' : missing ? `Còn thiếu: ${esc(missing.label)}` : 'Hồ sơ tài chính'}</span></span>
+        ${ring(comp.pct / 100, { size: 44 })}
+      </a>
 
-      <h2 class="section-title">Mục tiêu</h2>
-      ${g && goal.type !== 'tu-do' ? `
-      <button class="card set-goal" data-act="goal">
-        <span class="set-goal__icon">${g.icon}</span>
-        <span class="set-goal__main">
-          <span class="set-goal__title">${esc(g.name)}${goal.targetDate ? ` · ${esc(goal.targetDate.slice(5))}/${esc(goal.targetDate.slice(0, 4))}` : ''}</span>
-          <span class="set-goal__big money">${esc(moneyShort(goal.targetAmount))}</span>
-          <span class="set-goal__sub">Để dành <b class="money">${esc(moneyShort(goal.monthlySaving))}</b>/tháng</span>
-        </span>
-        <span class="set-goal__cta">Xem / chỉnh ${icon('chevron', 16)}</span>
-      </button>` : `
-      <button class="card set-goal set-goal--empty" data-act="goal">
-        <span class="set-goal__icon">${g ? g.icon : '🎯'}</span>
-        <span class="set-goal__main"><span class="set-goal__title">${g ? esc(g.name) : 'Chưa đặt mục tiêu'}</span>
-          <span class="set-goal__sub">Đặt mục tiêu để biết mỗi tháng cần để dành bao nhiêu</span></span>
-        <span class="set-goal__cta">Đặt ${icon('chevron', 16)}</span>
-      </button>`}
+      <section class="section">
+        <h2 class="section-title">Tiền của tôi</h2>
+        <div class="card card--flush set-group">
+          ${row({ act: 'go', extra: ' data-to="accounts"', ic: icon('wallet', 20), iconBg: 'b1-50', title: 'Ví & tài khoản', sub: accs.length ? `${accs.length} ví · có thể tiêu <b class="money">${esc(moneyShort(total))}</b>` : 'Thêm ví để biết còn bao nhiêu' })}
+          ${row({ act: 'go', extra: ' data-to="recurring"', ic: '🔁', iconBg: 'b2-50', title: 'Khoản định kỳ', sub: recs.length ? `${recs.length} khoản · ~${esc(moneyShort(recMonthly))}/tháng` : 'Tiền nhà, điện nước, học phí…' })}
+          ${row({ act: 'go', extra: ' data-to="goals"', ic: '🎯', iconBg: 'accent-50', title: 'Mục tiêu', sub: goals.length ? `${goals.length} mục tiêu · ưu tiên 1: ${esc(goals[0].title || '')}` : 'Đặt mục tiêu để biết mỗi tháng cần để dành bao nhiêu' })}
+        </div>
+      </section>
 
-      <h2 class="section-title">Chi tiêu</h2>
-      <div class="card card--flush set-group">
-        <button class="row row--tap set-row set-row--formula" data-act="formulas">
-          <span class="row__icon set-ic" style="background:var(--b2-50)">🧮</span>
-          <span class="row__main"><span class="row__title">Công thức đang dùng</span><span class="row__sub">${esc(f.name)}</span>
-            ${formulaBarHTML(f, Number(s.monthlyIncome) || 0)}</span>
-          <span class="set-chev">${icon('chevron', 18)}</span>
-        </button>
-        ${row({ act: 'categories', ic: '🏷️', iconBg: 'b4-50', title: 'Hạng mục', sub: `${store.categories('chi').length} hạng mục chi · ${store.categories('thu').length} hạng mục thu` })}
-      </div>
+      <section class="section">
+        <h2 class="section-title">Chi tiêu</h2>
+        <div class="card card--flush set-group">
+          <button class="row row--tap set-row set-row--formula" data-act="formulas">
+            <span class="row__icon set-ic" style="background:var(--b3-50)">🧮</span>
+            <span class="row__main"><span class="row__title">Công thức đang dùng</span><span class="row__sub">${esc(f.name)}</span>
+              ${formulaBarHTML(f, Number(s.monthlyIncome) || 0)}</span>
+            <span class="set-chev">${icon('chevron', 18)}</span>
+          </button>
+          ${row({ act: 'go', extra: ' data-to="budgets"', ic: '🚦', iconBg: 'warn-50', title: 'Hạn mức', sub: budgets.length ? `${budgets.length} hạn mức` : 'Đặt trần cho từng mục' })}
+          ${row({ act: 'categories', ic: '🏷️', iconBg: 'b4-50', title: 'Hạng mục', sub: `${store.categories('chi').length} chi · ${store.categories('thu').length} thu` })}
+          ${row({ act: 'go', extra: ' data-to="members"', ic: '👨‍👩‍👧', iconBg: 'b6-50', title: 'Thành viên', sub: members.length > 1 ? members.map((m) => esc(m.name)).slice(0, 4).join(', ') : 'Thêm người nhà để biết chi cho ai' })}
+        </div>
+      </section>
 
-      <h2 class="section-title">Nguồn tiền</h2>
-      <div class="card card--flush set-group">
-        ${(s.sources || []).map((x) => row({ act: 'source', ic: esc(x.icon || '💰'), title: esc(x.name), end: x.id === s.defaultSourceId ? '<span class="badge badge--neutral">Mặc định</span>' : '', extra: ` data-id="${esc(x.id)}"` })).join('')}
-        <button class="row row--tap set-row set-add" data-act="add-source"><span class="row__icon set-ic">${icon('plus', 20)}</span><span class="row__main"><span class="row__title">Thêm nguồn tiền</span></span></button>
-      </div>
+      <section class="section">
+        <h2 class="section-title">Ghi chép</h2>
+        <div class="card card--flush set-group">
+          ${row({ act: 'capture-mode', ic: '🎙️', iconBg: 'primary-50', title: 'Chế độ ghi', sub: esc(mode.desc), end: `<span class="badge badge--neutral">${esc(mode.name)}</span>` })}
+          <div class="row set-row"><span class="row__icon set-ic" style="background:var(--b5-50)">😊</span><span class="row__main"><span class="row__title">Theo dõi cảm xúc</span><span class="row__sub">Hỏi tâm trạng với khoản mua vì thích</span></span>${switchHTML('trackMood', s.trackMood, 'Theo dõi cảm xúc')}</div>
+          ${row({ act: 'ask-planned', ic: '🤔', iconBg: 'b7-50', title: 'Hỏi “dự định hay ngẫu hứng”', sub: `Với khoản từ ${esc(moneyShort(s.askPlannedFrom ?? 200000))}` })}
+          ${row({ act: 'impulse', ic: '🎯', iconBg: 'danger-50', title: 'Mức chi ngẫu hứng mong muốn', sub: `Không quá ${Math.round((s.impulseTarget ?? 0.1) * 100)}% chi tiêu` })}
+        </div>
+      </section>
 
-      <h2 class="section-title">Báo cáo</h2>
-      <div class="card card--flush set-group">
-        ${[['daily', '☀️', 'Mỗi ngày', 'Tối điểm lại hôm nay'], ['weekly', '📅', 'Mỗi tuần', 'Tổng kết sáng thứ Hai'], ['monthly', '🗓️', 'Mỗi tháng', 'Tổng kết + gợi ý khoản nên bớt']].map(([k, ic, t, sub]) => `
-          <div class="row set-row"><span class="row__icon set-ic">${ic}</span><span class="row__main"><span class="row__title">${t}</span><span class="row__sub">${sub}</span></span>${sw(k, r[k], t)}</div>`).join('')}
-        <div class="row set-row set-row--stack"><span class="row__main"><span class="row__title">Tổng kết dài hạn</span>
-          <span class="chips set-reviews">${[3, 6, 9, 12].map((m) => `<button class="chip" data-review="${m}" aria-pressed="${reviews.includes(m)}">${m} tháng</button>`).join('')}</span></span></div>
-      </div>
+      <section class="section">
+        <h2 class="section-title">Nhắc nhở & báo cáo</h2>
+        <div class="card card--flush set-group">
+          ${row({ act: 'days-before', ic: icon('bell', 20), iconBg: 'b2-50', title: 'Báo trước hạn', sub: rem.daysBefore ? `${rem.daysBefore} ngày trước khi đến hạn` : 'Đúng ngày đến hạn' })}
+          ${row({ act: 'reports', ic: '📊', iconBg: 'b3-50', title: 'Báo cáo định kỳ', sub: repOn.length ? `Mỗi ${repOn.join(', ').toLowerCase()}` : 'Đang tắt' })}
+          ${row({ act: 'ics', ic: '📅', iconBg: 'b1-50', title: 'Thêm tất cả nhắc vào Lịch', sub: recs.length ? 'Điện thoại tự nhắc dù không mở app' : 'Chưa có khoản định kỳ nào', chevron: false })}
+          ${row({ act: 'backup-every', ic: '💾', iconBg: 'b4-50', title: 'Nhắc sao lưu', sub: rem.backupEveryDays ? `Mỗi ${rem.backupEveryDays} ngày` : 'Không nhắc' })}
+        </div>
+      </section>
 
-      <h2 class="section-title">Bảo mật</h2>
-      <div class="card card--flush set-group">
-        ${row({ act: 'lock', ic: icon('face', 22), iconBg: 'primary-50', title: 'Khóa ứng dụng', sub: lockReady === false ? 'Mở app bằng Face ID, vân tay hoặc mã PIN' : lockLabel, end: lockReady === false ? '<span class="badge badge--neutral">Sắp có</span>' : '' })}
-      </div>
+      <section class="section">
+        <h2 class="section-title">Giao diện</h2>
+        <div class="card set-theme">
+          <span class="row__title">Chế độ tối</span>
+          <div class="segmented" role="group" aria-label="Chế độ tối">${THEMES.map((t) => `<button data-theme-v="${t.id}" aria-pressed="${theme === t.id}">${t.name}</button>`).join('')}</div>
+        </div>
+      </section>
 
-      <h2 class="section-title">Dữ liệu</h2>
-      <div class="card card--flush set-group">
-        ${row({ act: 'export', ic: icon('download', 20), iconBg: 'b2-50', title: 'Sao lưu', sub: 'Tải về file dữ liệu (.json)', chevron: false })}
-        ${row({ act: 'import', ic: icon('upload', 20), iconBg: 'b7-50', title: 'Khôi phục', sub: 'Mở file sao lưu đã tải trước đó', chevron: false })}
-        ${row({ act: 'reset', ic: icon('trash', 20), iconBg: 'danger-50', title: '<span class="set-danger">Xoá toàn bộ dữ liệu</span>', chevron: false })}
-      </div>
+      <section class="section">
+        <h2 class="section-title">Bảo mật</h2>
+        <div class="card card--flush set-group">
+          ${row({ act: 'lock', ic: icon('face', 22), iconBg: 'primary-50', title: 'Khóa ứng dụng', sub: lockReady === false ? 'Mở app bằng Face ID, vân tay hoặc mã PIN' : lockLabel, end: lockReady === false ? '<span class="badge badge--neutral">Sắp có</span>' : '' })}
+        </div>
+      </section>
+
+      <section class="section">
+        <h2 class="section-title">Dữ liệu</h2>
+        <div class="card card--flush set-group">
+          ${demoOn ? row({ act: 'exit-demo', ic: '🧪', iconBg: 'accent-50', title: 'Thoát dữ liệu mẫu', sub: 'Quay lại dữ liệu thật của bạn', chevron: false }) : ''}
+          ${row({ act: 'export', ic: icon('download', 20), iconBg: 'b2-50', title: 'Sao lưu', sub: lastBackup ? `Lần gần nhất ${lastBackup}` : 'Tải về file dữ liệu (.json)', chevron: false })}
+          ${row({ act: 'import', ic: icon('upload', 20), iconBg: 'b7-50', title: 'Khôi phục', sub: 'Mở file sao lưu đã tải trước đó', chevron: false })}
+          ${row({ act: 'go', extra: ' data-to="data"', ic: '📄', iconBg: 'b8-50', title: 'Nhập & xuất file', sub: 'Xuất Excel (CSV), nhập sao kê ngân hàng' })}
+          ${stPct < 50 ? '' : row({ act: 'storage', ic: '🗄️', iconBg: stPct >= 70 ? 'warn-50' : 'surface-2', title: 'Bộ nhớ đã dùng', sub: `${(storage.bytes / 1024 / 1024).toFixed(storage.bytes > 1048576 ? 1 : 2).replace('.', ',')} MB / 5 MB${stPct >= 70 ? ' · nên sao lưu và dọn bớt' : ''}`, end: `<span class="badge ${stPct >= 70 ? 'badge--warn' : 'badge--neutral'}">${stPct}%</span>`, chevron: false })}
+          ${row({ act: 'reset', ic: icon('trash', 20), iconBg: 'danger-50', title: '<span class="set-danger">Xoá toàn bộ dữ liệu</span>', chevron: false })}
+        </div>
+      </section>
       <input type="file" accept="application/json,.json" hidden data-file>
 
       <div class="set-about">
         <div class="set-about__logo">Jingle</div>
-        <p>Nói là ghi — tiêu khéo mỗi ngày · Phiên bản ${VERSION}</p>
-        <p>${icon('lock', 14)} Dữ liệu chỉ lưu trên máy của bạn</p>
+        <p>Nói là ghi, tiêu khéo mỗi ngày · Phiên bản ${VERSION}</p>
+        <p>${icon('lock', 14)} Dữ liệu chỉ lưu trên máy của bạn · đã dùng ${String(stPct).replace('.', ',')}% bộ nhớ</p>
       </div>`;
   }
 
-  // ------------------------------------------------ sheets
-
-  function profileSheet() {
-    const s = store.settings();
-    let income = Number(s.monthlyIncome) || 0;
+  // ------------------------------------------------ sheets nhỏ chọn 1
+  function pickSheet({ title, intro = '', options, value, onPick }) {
     const sh = ui.sheet({
-      title: 'Hồ sơ của bạn',
-      content: `<div class="field"><label for="set-name">Tên gọi</label><input id="set-name" class="input" maxlength="30" value="${esc(s.name)}"></div>
-        <div class="field"><label for="set-inc">Thu nhập mỗi tháng</label>
-          <div class="set-money"><input id="set-inc" class="input num" value="${fmtMoneyInput(income)}" placeholder="0"><span>đ</span></div>
-          <p class="hint">Dùng để tính hạn mức các hũ theo %.</p></div>
-        <div class="sheet__actions"><button class="btn btn--primary btn--block" data-save>Lưu</button></div>`,
+      title,
+      content: `${intro ? `<p class="hint set-pick__intro">${esc(intro)}</p>` : ''}<div class="card card--flush set-pick">${options.map((o) => `
+        <button class="row row--tap set-row" data-v="${esc(String(o.id))}" aria-pressed="${String(o.id) === String(value)}">
+          <span class="row__main"><span class="row__title">${esc(o.name)}</span>${o.desc ? `<span class="row__sub set-pick__desc">${esc(o.desc)}</span>` : ''}</span>
+          ${String(o.id) === String(value) ? `<span class="set-lock-on">${icon('check', 20)}</span>` : ''}</button>`).join('')}</div>`,
     });
-    bindMoneyInput(sh.body.querySelector('#set-inc'), (n) => { income = n; });
-    sh.body.querySelector('[data-save]').onclick = () => {
-      store.saveSettings({ name: sh.body.querySelector('#set-name').value.trim(), monthlyIncome: income });
-      ui.toast('Đã lưu hồ sơ', { type: 'ok' }); sh.close();
-    };
+    sh.body.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-v]'); if (!b) return;
+      const o = options.find((x) => String(x.id) === b.dataset.v); onPick(o.id); sh.close();
+    });
   }
+  const setRem = (patch) => store.saveSettings({ reminders: { daysBefore: 2, weeklyReviewDay: 0, backupEveryDays: 30, ...(store.settings().reminders || {}), ...patch } });
 
-  function goalSheet() {
-    const s = store.settings();
-    const income = Number(s.monthlyIncome) || 0;
-    let type = s.goal?.type || 'nghi-huu';
-    let inputs = s.goal?.inputs && s.goal.type === type ? { ...s.goal.inputs } : defaultInputs(type, { income });
-    let A = withAssumptions(s.goal?.assumptions);
-    const sh = ui.sheet({ title: 'Mục tiêu tài chính', content: '<div class="set-goal-sheet"></div>' });
-    const box = sh.body.querySelector('.set-goal-sheet');
-
-    function drawSheet() {
-      box.innerHTML = `
-        <div class="chips chips--scroll set-goal-types">${GOAL_TYPES.map((g) => `<button class="chip" data-gt="${g.id}" aria-pressed="${g.id === type}">${g.icon} ${esc(g.name)}</button>`).join('')}</div>
-        <div class="set-goal-fields">${goalFieldsHTML(type, inputs)}</div>
-        <div data-result>${goalResultHTML(type, buildGoal(type, inputs, A, income).result, income)}</div>
-        ${type !== 'tu-do' && type !== 'quy-du-phong' ? `
-        <details class="set-assume">
-          <summary>${icon('spark', 18)} Giả định tính toán <span class="hint">— chỉnh được</span></summary>
-          <p class="hint">${esc(DISCLAIMER)}</p>
-          ${ASSUMPTION_FIELDS.filter((a) => assumptionFor(type, a.key)).map((a) => `<label class="set-assume__row">
-            <span><b>${esc(a.label)}</b><small>${esc(a.why)}</small></span>
-            <span class="set-assume__in"><input class="input num" type="number" inputmode="decimal" data-as="${a.key}" min="${a.min}" max="${a.max}" step="${a.step}" value="${A[a.key]}"><em>${esc(a.unit)}</em></span>
-          </label>`).join('')}
-          <button class="btn btn--ghost btn--sm" data-reset-as>Về mặc định</button>
-        </details>` : ''}
-        <div class="sheet__actions"><button class="btn btn--primary btn--block" data-save>Lưu mục tiêu</button>
-          <button class="btn btn--soft btn--block" data-suggest-formula>${icon('spark', 18)} Xem công thức hợp mục tiêu</button></div>`;
-      bindGoalFields(box.querySelector('.set-goal-fields'), inputs, refresh);
-    }
-    function refresh() { box.querySelector('[data-result]').innerHTML = goalResultHTML(type, buildGoal(type, inputs, A, income).result, income); }
-
+  function reportsSheet() {
+    const sh = ui.sheet({ title: 'Báo cáo định kỳ', content: '<div class="set-rep"></div>' });
+    const box = sh.body.querySelector('.set-rep');
+    const drawR = () => {
+      const r = store.settings().reports || {}; const reviews = r.reviews || [];
+      box.innerHTML = `<div class="card card--flush set-group">${[['daily', '☀️', 'Mỗi ngày', 'Tối điểm lại hôm nay'], ['weekly', '📅', 'Mỗi tuần', 'Tổng kết sáng thứ Hai'], ['monthly', '🗓️', 'Mỗi tháng', 'Tổng kết + gợi ý khoản nên bớt']].map(([k, ic, t, sub]) => `
+          <div class="row set-row"><span class="row__icon set-ic">${ic}</span><span class="row__main"><span class="row__title">${t}</span><span class="row__sub">${sub}</span></span>${switchHTML(k, r[k], t)}</div>`).join('')}</div>
+        <p class="field-label set-rep__label">Tổng kết dài hạn</p>
+        <div class="chips">${[3, 6, 9, 12].map((m) => `<button class="chip" data-review="${m}" aria-pressed="${reviews.includes(m)}">${m} tháng</button>`).join('')}</div>
+        <p class="hint set-rep__label">Báo cáo hiện sẵn khi bạn mở app. Thông báo đẩy cần máy chủ, sẽ có ở bản sau.</p>`;
+    };
     box.addEventListener('click', (e) => {
-      const gt = e.target.closest('[data-gt]');
-      if (gt) { type = gt.dataset.gt; inputs = s.goal?.type === type && s.goal.inputs ? { ...s.goal.inputs } : defaultInputs(type, { income }); drawSheet(); return; }
-      if (e.target.closest('[data-reset-as]')) { A = { ...ASSUMPTIONS }; box.querySelectorAll('[data-as]').forEach((i) => { i.value = A[i.dataset.as]; }); refresh(); return; }
-      if (e.target.closest('[data-save]')) {
-        store.saveSettings({ goal: buildGoal(type, inputs, A, income) });
-        ui.toast('Đã lưu mục tiêu', { type: 'ok' }); sh.close(); return;
-      }
-      if (e.target.closest('[data-suggest-formula]')) {
-        store.saveSettings({ goal: buildGoal(type, inputs, A, income) });
-        sh.close(); suggestFormulaSheet();
-      }
+      const r = { ...store.settings().reports };
+      const swi = e.target.closest('[data-switch]');
+      if (swi) { r[swi.dataset.switch] = !r[swi.dataset.switch]; store.saveSettings({ reports: r }); drawR(); return; }
+      const rv = e.target.closest('[data-review]');
+      if (rv) { const m = Number(rv.dataset.review); const l = r.reviews || []; r.reviews = l.includes(m) ? l.filter((x) => x !== m) : [...l, m].sort((a, b) => a - b); store.saveSettings({ reports: r }); drawR(); }
     });
-    box.addEventListener('input', (e) => {
-      const k = e.target.dataset.as; if (!k) return;
-      const f = ASSUMPTION_FIELDS.find((x) => x.key === k);
-      const v = parseFloat(String(e.target.value).replace(',', '.'));
-      if (Number.isFinite(v)) { A = { ...A, [k]: Math.min(f.max, Math.max(f.min, v)) }; refresh(); }
-    });
-    drawSheet();
+    drawR();
   }
 
-  function suggestFormulaSheet() {
-    const s = store.settings();
-    const fsug = suggestFormula(s.goal?.type || 'tu-do', { monthlyIncome: s.monthlyIncome, monthlySaving: s.goal?.monthlySaving, categories: store.categories() });
-    const sh = ui.sheet({
-      title: 'Công thức gợi ý',
-      content: `<p class="set-sug-name"><b>${esc(fsug.name)}</b></p><p class="hint">${esc(fsug.description)}</p>
-        ${formulaBarHTML(fsug, Number(s.monthlyIncome) || 0)}${formulaLegendHTML(fsug)}
-        <div class="sheet__actions"><button class="btn btn--primary btn--block" data-use>Lưu và dùng ngay</button>
-        <button class="btn btn--ghost btn--block" data-close>Để sau</button></div>`,
-    });
-    sh.body.querySelector('[data-use]').onclick = () => {
-      const saved = store.saveFormula(fsug); store.saveSettings({ activeFormulaId: saved.id });
-      ui.toast(`Đang dùng "${saved.name}"`, { type: 'ok' }); sh.close();
-    };
-    sh.body.querySelector('[data-close]').onclick = () => sh.close();
-  }
-
-  function sourceSheet(id) {
-    const s = store.settings();
-    const list = [...(s.sources || [])];
-    const src = id ? list.find((x) => x.id === id) : { id: null, name: '', icon: '💳' };
-    if (!src) return;
-    let ic = src.icon || '💳';
-    const SRC_EMOJI = ['💵', '🏦', '📱', '💳', '👛', '🐷', '💰', '🪙', '🧧', '🏧'];
-    const sh = ui.sheet({
-      title: id ? 'Sửa nguồn tiền' : 'Thêm nguồn tiền',
-      content: `<div class="field"><label for="src-name">Tên nguồn</label><input id="src-name" class="input" maxlength="30" placeholder="VD: Thẻ Vietcombank" value="${esc(src.name)}"></div>
-        <div class="field-label">Biểu tượng</div><div class="set-emoji-row">${SRC_EMOJI.map((e) => `<button data-e="${e}" aria-pressed="${e === ic}">${e}</button>`).join('')}</div>
-        <div class="sheet__actions">
-          <button class="btn btn--primary btn--block" data-save>Lưu</button>
-          ${id && id !== s.defaultSourceId ? '<button class="btn btn--soft btn--block" data-default>Đặt làm mặc định</button>' : ''}
-          ${id ? '<button class="btn btn--danger btn--block" data-del>Xoá nguồn này</button>' : ''}
-        </div>`,
-    });
-    const b = sh.body;
-    b.querySelector('.set-emoji-row').addEventListener('click', (e) => {
-      const t = e.target.closest('[data-e]'); if (!t) return; ic = t.dataset.e;
-      b.querySelectorAll('[data-e]').forEach((x) => x.setAttribute('aria-pressed', String(x === t)));
-    });
-    b.querySelector('[data-save]').onclick = () => {
-      const name = b.querySelector('#src-name').value.trim();
-      if (!name) { ui.toast('Nhập tên nguồn tiền nhé', { type: 'err' }); return; }
-      if (id) Object.assign(list.find((x) => x.id === id), { name, icon: ic });
-      else list.push({ id: rid('src'), name, icon: ic });
-      store.saveSettings({ sources: list, defaultSourceId: s.defaultSourceId && list.some((x) => x.id === s.defaultSourceId) ? s.defaultSourceId : list[0].id });
-      ui.toast('Đã lưu nguồn tiền', { type: 'ok' }); sh.close();
-    };
-    b.querySelector('[data-default]')?.addEventListener('click', () => { store.saveSettings({ defaultSourceId: id }); ui.toast('Đã đặt làm nguồn mặc định', { type: 'ok' }); sh.close(); });
-    b.querySelector('[data-del]')?.addEventListener('click', async () => {
-      if (list.length <= 1) { ui.toast('Cần giữ ít nhất 1 nguồn tiền', { type: 'err' }); return; }
-      sh.close();
-      const ok = await ui.confirm({ title: `Xoá "${src.name}"?`, message: 'Các khoản đã ghi từ nguồn này vẫn được giữ.', okText: 'Xoá', danger: true });
-      if (!ok) return;
-      const rest = list.filter((x) => x.id !== id);
-      store.saveSettings({ sources: rest, defaultSourceId: s.defaultSourceId === id ? rest[0].id : s.defaultSourceId });
-      ui.toast('Đã xoá nguồn tiền');
-    });
+  function exportIcs() {
+    const recs = D.recurrings({ active: true });
+    if (!recs.length) { ui.toast('Chưa có khoản định kỳ nào để nhắc', { action: 'Thêm', onAction: () => navigate('recurring?new=1') }); return; }
+    try { download('jingle-nhac-han.ics', D.icsFor('all'), 'text/calendar;charset=utf-8'); ui.toast('Đã tải file lịch. Mở file để thêm vào Lịch điện thoại', { type: 'ok', duration: 4500 }); }
+    catch (e) { console.error(e); ui.toast('Chưa tạo được file lịch', { type: 'err' }); }
   }
 
   function categoriesSheet(kind = 'chi') {
@@ -354,6 +298,7 @@ export function render(root, ctx) {
       a.download = `jingle-${store.todayStr()}.json`;
       document.body.append(a); a.click(); a.remove();
       setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+      try { store.saveMeta?.({ lastBackupAt: new Date().toISOString() }); } catch { /* bỏ qua */ }
       ui.toast('Đã tải file sao lưu', { type: 'ok' });
     } catch (e) { console.error(e); ui.toast('Chưa sao lưu được', { type: 'err' }); }
   }
@@ -383,21 +328,24 @@ export function render(root, ctx) {
   // ------------------------------------------------ sự kiện
   root.addEventListener('click', (e) => {
     const swi = e.target.closest('[data-switch]');
-    if (swi) { const k = swi.dataset.switch; const r = { ...store.settings().reports }; r[k] = !r[k]; store.saveSettings({ reports: r }); return; }
-    const rv = e.target.closest('[data-review]');
-    if (rv) {
-      const m = Number(rv.dataset.review); const r = { ...store.settings().reports }; const list = r.reviews || [];
-      r.reviews = list.includes(m) ? list.filter((x) => x !== m) : [...list, m].sort((a, b) => a - b);
-      store.saveSettings({ reports: r }); return;
-    }
+    if (swi) { const k = swi.dataset.switch; store.saveSettings({ [k]: !store.settings()[k] }); return; }
+    const th = e.target.closest('[data-theme-v]');
+    if (th) { store.saveSettings({ theme: th.dataset.themeV }); return; }
     const t = e.target.closest('[data-act]'); if (!t) return;
+    const s = store.settings();
     switch (t.dataset.act) {
-      case 'profile': profileSheet(); break;
-      case 'goal': goalSheet(); break;
+      case 'go': navigate(t.dataset.to); break;
       case 'formulas': navigate('formulas'); break;
       case 'categories': categoriesSheet(); break;
-      case 'source': sourceSheet(t.dataset.id); break;
-      case 'add-source': sourceSheet(null); break;
+      case 'capture-mode': pickSheet({ title: 'Chế độ ghi', options: CAPTURE_MODES.map((m) => ({ id: m.id, name: m.name, desc: m.desc })), value: s.captureMode || 'can-bang', onPick: (v) => store.saveSettings({ captureMode: v }) }); break;
+      case 'ask-planned': pickSheet({ title: 'Hỏi “dự định hay ngẫu hứng”', intro: 'Với khoản mua vì thích từ mức này trở lên, Jingle hỏi 1 câu 1 chạm.', options: [100000, 200000, 500000, 1000000].map((v) => ({ id: v, name: `Từ ${moneyShort(v)}` })).concat([{ id: 0, name: 'Không hỏi' }]), value: s.askPlannedFrom ?? 200000, onPick: (v) => store.saveSettings({ askPlannedFrom: v || 1e15 }) }); break;
+      case 'impulse': pickSheet({ title: 'Mức chi ngẫu hứng mong muốn', intro: 'Báo cáo nhắc khi khoản ngẫu hứng vượt mức này.', options: [5, 10, 15, 20].map((v) => ({ id: v / 100, name: `${v}% chi tiêu` })), value: s.impulseTarget ?? 0.1, onPick: (v) => store.saveSettings({ impulseTarget: v }) }); break;
+      case 'days-before': pickSheet({ title: 'Báo trước hạn', options: [0, 1, 2, 3, 5, 7].map((v) => ({ id: v, name: v ? `${v} ngày trước` : 'Đúng ngày đến hạn' })), value: s.reminders?.daysBefore ?? 2, onPick: (v) => setRem({ daysBefore: v }) }); break;
+      case 'backup-every': pickSheet({ title: 'Nhắc sao lưu', intro: 'Dữ liệu chỉ nằm trên máy này. Sao lưu định kỳ để không mất khi đổi máy.', options: [7, 14, 30, 60].map((v) => ({ id: v, name: `Mỗi ${v} ngày` })).concat([{ id: 0, name: 'Không nhắc' }]), value: s.reminders?.backupEveryDays ?? 30, onPick: (v) => setRem({ backupEveryDays: v }) }); break;
+      case 'reports': reportsSheet(); break;
+      case 'ics': exportIcs(); break;
+      case 'storage': break;
+      case 'exit-demo': try { store.exitDemo(); ui.toast('Đã thoát dữ liệu mẫu'); navigate(store.settings().onboarded ? 'home' : 'onboarding'); } catch (err) { console.warn(err); } break;
       case 'lock': lockSheet(); break;
       case 'export': exportData(); break;
       case 'import': root.querySelector('[data-file]').click(); break;

@@ -9,6 +9,14 @@ const ROUTES = {
   settings: () => import('./views/settings.js'),
   formulas: () => import('./views/formulas.js'),
   onboarding: () => import('./views/onboarding.js'),
+  // Gói B — bản 2
+  profile: () => import('./views/profile.js'),
+  members: () => import('./views/members.js'),
+  accounts: () => import('./views/accounts.js'),
+  recurring: () => import('./views/recurring.js'),
+  goals: () => import('./views/goal-list.js'),
+  budgets: () => import('./views/budgets.js'),
+  data: () => import('./views/data.js'),        // màn của Gói C
 };
 const TABS = [
   { id: 'home', label: 'Trang chủ', icon: 'home' },
@@ -18,6 +26,44 @@ const TABS = [
   { id: 'settings', label: 'Cài đặt', icon: 'settings' },
 ];
 const NO_TABBAR = new Set(['onboarding']);
+
+// Chế độ sáng/tối: settings.theme = 'auto'|'light'|'dark' → <html data-theme>. tokens.css đọc thuộc tính này.
+function applyTheme() {
+  const t = store.settings().theme;
+  const theme = t === 'light' || t === 'dark' ? t : 'auto';
+  const root = document.documentElement;
+  if (theme !== 'auto') bridgeTheme();
+  if (root.dataset.theme !== theme) root.dataset.theme = theme;
+  const dark = theme === 'dark' || (theme === 'auto' && window.matchMedia?.('(prefers-color-scheme: dark)').matches);
+  root.style.colorScheme = theme === 'auto' ? '' : theme;
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.content = getComputedStyle(root).getPropertyValue('--bg').trim() || (dark ? '#101614' : '#FAFAF7');
+}
+// Cầu nối tạm: nếu tokens.css chưa có khối :root[data-theme=…] thì dựng từ khối @media (prefers-color-scheme: dark) sẵn có,
+// để lựa chọn "Sáng"/"Tối" ép được giao diện. Khi tokens.css đã có data-theme thì cầu nối tự bỏ qua.
+let themeBridged = false;
+function bridgeTheme() {
+  if (themeBridged) return;
+  let light = '', dark = '', native = false;
+  for (const sh of document.styleSheets) {
+    let rules; try { rules = sh.cssRules; } catch { continue; }
+    for (const r of rules) {
+      if (r.selectorText && r.selectorText.includes('data-theme')) native = true;
+      if (r.selectorText === ':root' && !light) light = r.style.cssText;
+      if (r.media && /prefers-color-scheme:\s*dark/.test(r.media.mediaText)) {
+        for (const x of r.cssRules) { if (x.selectorText?.includes('data-theme')) native = true; if (x.selectorText === ':root') dark += x.style.cssText; }
+      }
+    }
+  }
+  if (native || !dark || !light) { themeBridged = native; return; }
+  const el = document.createElement('style'); el.id = 'theme-bridge';
+  el.textContent = `:root[data-theme="dark"]{${dark};color-scheme:dark}:root[data-theme="light"]{${light};color-scheme:light}`;
+  document.head.append(el); themeBridged = true;
+}
+applyTheme();
+store.subscribe(applyTheme);
+window.addEventListener('load', () => { bridgeTheme(); applyTheme(); });
+window.matchMedia?.('(prefers-color-scheme: dark)').addEventListener?.('change', applyTheme);
 
 const viewEl = document.getElementById('view');
 const tabbar = document.getElementById('tabbar');
