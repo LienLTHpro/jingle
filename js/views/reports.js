@@ -1,81 +1,106 @@
-// Báo cáo: tổng quan theo kỳ, biểu đồ, nhận xét, gợi ý cắt giảm, so với chuẩn tham khảo.
-// Nhận params (tùy chọn): #/reports?period=month|week|day|3m|6m|9m|12m
+// Báo cáo bản 2 — một việc chính: "hiểu tiền đi đâu và nên làm gì".
+// Mặc định chỉ hiện: chọn kỳ · hero (số đã chi + câu kết luận) · 1 donut theo chiều · 3 gợi ý hàng đầu.
+// Phần còn lại thu gọn (<details>), biểu đồ trong đó chỉ vẽ khi mở.
+// Params: #/reports?period=month|week|day|3m|6m|9m|12m&dim=cat|member|necessity|place|goals|cashflow
 import { money, moneyShort, dateLabel, escapeHTML as esc } from '../format.js';
-import { periodRange, shiftAnchor, summarize, covers, insights, suggestCuts, benchmarks, review, bucketUsage, ymd, toDate } from '../analysis.js';
-import { donut, bars, trendLine, budgetBars } from '../charts.js';
+import {
+  periodRange, shiftAnchor, summarize, covers, insights, suggestCuts, benchmarks, review, bucketUsage, ymd, toDate, toData,
+  byMember, byNecessity, byPlace, coverage, cashflow, netWorth, emergencyMonths, goalProgress, whatIf, budgetStatus, NECESSITY_LABEL,
+} from '../analysis.js';
+import { donut, bars, trendLine, budgetBars, ring, stackBar, CAT_COLORS, OTHER_COLOR } from '../charts.js';
 
 const SEG = [['day', 'Ngày'], ['week', 'Tuần'], ['month', 'Tháng'], ['3m', '3T'], ['6m', '6T'], ['12m', '12T']];
-const state = { kind: 'month', offset: 0, donutBy: 'cat' };
+const DIMS = [['cat', 'Hạng mục'], ['member', 'Người'], ['necessity', 'Mức cần thiết'], ['place', 'Nơi chi']];
+const NEC_COLOR = { 'thiet-yeu': 'var(--b1)', 'nen-co': 'var(--b2)', 'mong-muon': 'var(--b4)', 'boc-dong': 'var(--b5)', unknown: OTHER_COLOR };
+const NEC_ICON = { 'thiet-yeu': '🟢', 'nen-co': '🔵', 'mong-muon': '🟡', 'boc-dong': '🔴', unknown: '❔' };
+const state = { kind: 'month', offset: 0, dim: 'cat', open: new Set() };
 const WD_SHORT = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'];
 const KIND_ICON = { warn: '!', good: '✓', tip: '💡' };
+const SHOW_INS = 3;
 
 const pctTxt = (r) => `${Math.round(r * 100)}%`;
+const fn = (o, k) => typeof o?.[k] === 'function';
 
 export function render(root, ctx) {
   const { store, ui } = ctx;
-  if (ctx.params?.period && ['day', 'week', 'month', '3m', '6m', '9m', '12m'].includes(ctx.params.period)) { state.kind = ctx.params.period; state.offset = 0; }
+  const P = ctx.params || {};
+  if (P.period && ['day', 'week', 'month', '3m', '6m', '9m', '12m'].includes(P.period)) { state.kind = P.period; state.offset = 0; }
+  if (P.dim && DIMS.some(([k]) => k === P.dim)) state.dim = P.dim;
+  if (P.dim === 'goals') state.open.add('assets');
+  if (P.dim === 'cashflow') { state.open.add('cashflow'); state.kind = 'month'; state.offset = 0; }
   root.classList.add('rp');
+  let mounted = {};
 
-  function draw() {
+  function period() {
     const realNow = new Date();
     const today = ymd(realNow);
     const anchor = state.offset ? shiftAnchor(state.kind, realNow, state.offset) : realNow;
     const R = periodRange(state.kind, anchor);
-    // Kỳ đã qua → "bây giờ" của phân tích là cuối kỳ đó
-    const now = R.to < today ? new Date(toDate(R.to).setHours(21)) : realNow;
-    const all = store.transactions();
+    const now = R.to < today ? new Date(toDate(R.to).setHours(21)) : realNow; // kỳ đã qua → "bây giờ" là cuối kỳ
+    return { R, now, today, realNow };
+  }
 
+  function draw() {
+    const { R, now, today } = period();
+    const D = toData(store);
+    const all = store.transactions();
+    mounted = {};
     if (!all.length) { root.innerHTML = headHTML(false) + emptyAllHTML(); return; }
 
-    const cur = summarize(all, R, { today });
-    const prev = summarize(all, { from: R.prevFrom, to: R.prevTo }, { today });
-    const isLong = !!R.months && R.months > 1;
-    const canNext = state.offset < 0;
+    const cur = summarize(all, R, { today, eff: D.eff });
+    const prev = summarize(all, { from: R.prevFrom, to: R.prevTo }, { today, eff: D.eff });
+    if (!covers(all, R.prevFrom)) { prev.expense = 0; prev.income = 0; }
+    const isCurrent = today >= R.from && today <= R.to;
 
-    const prevOk = covers(all, R.prevFrom); // không so với kỳ trước khi kỳ đó chưa ghi đầy đủ
-    if (!prevOk) { prev.expense = 0; prev.income = 0; }
-    let html = headHTML(true);
-    html += `<div class="rp-nav">
-      <button class="icon-btn" data-step="-1" aria-label="Kỳ trước">${ui.icon('back', 20)}</button>
-      <div class="rp-nav__label"><strong>${esc(R.label)}</strong>${state.offset === 0 ? '<span>Kỳ hiện tại</span>' : `<button class="rp-nav__today" data-today>Về kỳ hiện tại</button>`}</div>
-      <button class="icon-btn" data-step="1" aria-label="Kỳ sau" ${canNext ? '' : 'disabled'}>${ui.icon('chevron', 20)}</button>
-    </div>`;
-    html += summaryHTML(cur, prev, R);
-
+    let html = headHTML(true) + navHTML(R);
     if (!cur.count) {
+      html += heroHTML(cur, prev, R, null);
       html += `<div class="card rp-empty-period"><div class="empty"><div class="empty__art" aria-hidden="true">🗓️</div>
         <h3>Kỳ này chưa có khoản nào</h3><p>Chuyển sang kỳ khác hoặc ghi thêm khoản mới nhé.</p>
-        <button class="btn btn--soft btn--sm" data-capture>🎤 Ghi một khoản</button></div></div>`;
+        <button class="btn btn--soft btn--sm" data-capture>Ghi một khoản</button></div></div>`;
       root.innerHTML = html; return;
     }
 
-    if (isLong) html += reviewHTML(review({ store, now, period: state.kind }));
-    if (state.kind !== 'day') html += `<div class="rp-chart-slot" data-slot="time"></div>`;
-    html += `<div class="rp-chart-slot" data-slot="donut"></div>`;
-    if (state.kind === 'month') html += `<div class="rp-chart-slot" data-slot="budget"></div>`;
-    if (state.kind === 'day' || state.kind === 'week') html += topHTML(cur, store);
-
-    // ---- Phần 1: dựa trên dữ liệu của bạn
     const insPeriod = state.kind === 'day' ? 'week' : state.kind;
-    const ins = insights({ store, now, period: insPeriod });
-    const cuts = suggestCuts({ store, now });
-    html += `<h2 class="rp-part"><span class="rp-part__num">1</span>Dựa trên dữ liệu của bạn</h2>`;
-    html += `<p class="section-title">Nhận xét của Jingle${state.kind === 'day' ? ' · tuần này' : ''}</p>`;
-    html += `<div class="rp-insights">${ins.map(insightHTML).join('')}</div>`;
-    if (cuts.length) {
-      const total = cuts.reduce((s, c) => s + c.saving, 0);
-      html += `<p class="section-title">Nên giảm khoản nào · ${esc(periodRange('month', now).label)}</p>
-        <div class="card card--flush rp-cuts">
-          <div class="rp-cuts__head">Làm theo cả ${cuts.length} gợi ý, bạn có thể để dành thêm tới <b class="num">${esc(moneyShort(total))}/tháng</b>.</div>
-          <ol class="list">${cuts.map(cutHTML).join('')}</ol>
-        </div>`;
+    const ins = insights({ store: D, now, period: insPeriod });
+    html += heroHTML(cur, prev, R, ins[0]);
+
+    // 1 biểu đồ hiện sẵn: donut theo chiều
+    html += `<section class="section rp-where" aria-labelledby="rp-where-h">
+      <div class="section__head"><h2 class="section-title" id="rp-where-h">Chi tiêu đi đâu</h2></div>
+      <div class="chips chips--scroll rp-dims" role="group" aria-label="Xem theo">${dimsAvailable(D).map(([k, l]) => `<button class="chip" data-dim="${k}" aria-pressed="${state.dim === k}">${l}</button>`).join('')}</div>
+      <div class="card rp-chart" data-slot="donut"></div>
+    </section>`;
+
+    // 3 gợi ý hàng đầu + phần còn lại thu gọn
+    const top = ins.slice(0, SHOW_INS), rest = ins.slice(SHOW_INS);
+    html += `<section class="section" aria-labelledby="rp-ins-h">
+      <div class="section__head"><h2 class="section-title" id="rp-ins-h">Nhận xét của Jingle${state.kind === 'day' ? ' · tuần này' : ''}</h2></div>
+      <div class="rp-insights">${top.map(insightHTML).join('')}</div>
+      ${rest.length ? `<details class="collapse rp-more-ins"><summary>Xem thêm ${rest.length} gợi ý</summary><div class="rp-insights">${rest.map(insightHTML).join('')}</div></details>` : ''}
+    </section>`;
+
+    // Thu gọn
+    html += `<div class="section rp-folds">`;
+    if (state.kind === 'month' && isCurrent) {
+      const cf = cashflow({ store: D, now });
+      if (cf.ok) html += foldHTML('cashflow', '30 ngày tới', cf.low.balance < 0 ? `<span class="badge badge--over">Có thể hụt</span>` : `<span class="rp-fold__meta num">thấp nhất ~${esc(moneyShort(cf.low.balance))}</span>`);
+    }
+    if (hasWealth(D)) html += foldHTML('assets', 'Tài sản & mục tiêu', '');
+    html += foldHTML('detail', 'Phân tích đầy đủ', `<span class="rp-fold__meta">dựa trên dữ liệu của bạn</span>`);
+    html += foldHTML('bench', 'So với chuẩn tham khảo', `<span class="rp-fold__meta">không phải tư vấn tài chính</span>`);
+    html += `</div>`;
+
+    // Chân trang: độ chi tiết dữ liệu
+    const cov = coverage({ store: D, from: R.from, to: R.to });
+    if (cov.count >= 5 && (cov.necessity > 0 || cov.forWho > 0)) {
+      html += `<a class="rp-coverage" href="#/history?review=1&missing=${cov.useWho && cov.forWho < cov.necessity ? 'forWho' : 'necessity'}">
+        <span>Độ chi tiết dữ liệu</span><b class="num">${pctTxt(cov.overall)}</b>${ctx.ui.icon('chevron', 16)}</a>`;
     }
 
-    // ---- Phần 2: so với chuẩn tham khảo
-    html += benchHTML(benchmarks({ store, now }));
-
     root.innerHTML = html;
-    mountCharts(cur, R, now, today);
+    mountDonut(D, cur, R);
+    for (const k of state.open) { const d = root.querySelector(`details[data-fold="${k}"]`); if (d) { d.open = true; mountFold(k); } }
   }
 
   // ------------------------------------------------------------ Khối HTML
@@ -87,41 +112,245 @@ export function render(root, ctx) {
       <div class="segmented rp-seg" role="group" aria-label="Chọn kỳ báo cáo">${segs}
         <button data-more aria-pressed="${more}" aria-label="Kỳ khác">${more ? '9T' : '···'}</button></div>`;
   }
-
+  function navHTML(R) {
+    return `<div class="rp-nav">
+      <button class="icon-btn" data-step="-1" aria-label="Kỳ trước">${ui.icon('back', 20)}</button>
+      <div class="rp-nav__label"><strong>${esc(R.label)}</strong>${state.offset === 0 ? '<span>Kỳ hiện tại</span>' : `<button class="rp-nav__today" data-today>Về kỳ hiện tại</button>`}</div>
+      <button class="icon-btn" data-step="1" aria-label="Kỳ sau" ${state.offset < 0 ? '' : 'disabled'}>${ui.icon('chevron', 20)}</button>
+    </div>`;
+  }
   function emptyAllHTML() {
     return `<div class="empty rp-empty">
       <div class="rp-empty__art" aria-hidden="true"><span>📊</span></div>
       <h3>Chưa có gì để báo cáo</h3>
-      <p>Ghi vài khoản chi tiêu, Jingle sẽ vẽ biểu đồ, chỉ ra bạn tiêu nhiều ở đâu và nên bớt khoản nào.</p>
+      <p>Ghi vài khoản chi tiêu, Jingle sẽ chỉ ra bạn tiêu nhiều ở đâu và nên bớt khoản nào.</p>
       <button class="btn btn--primary" data-capture>${ui.icon('mic', 20)} Ghi khoản đầu tiên</button>
       <p class="hint">Ví dụ: “Ăn trưa 45k”, “Nhận lương 20 triệu”.</p>
     </div>`;
   }
-
-  function delta(curV, prevV, upIsGood, label) {
+  function delta(curV, prevV, label) {
     if (!prevV) return '';
     const p = Math.round(((curV - prevV) / prevV) * 100);
-    if (p === 0) return `<span class="rp-delta">= ${esc(label)}</span>`;
-    const up = p > 0, good = up === upIsGood;
-    return `<span class="rp-delta ${good ? 'is-good' : 'is-bad'}"><span aria-hidden="true">${up ? '▲' : '▼'}</span> ${Math.abs(p)}% <span class="rp-delta__vs">so với ${esc(label)}</span></span>`;
+    if (p === 0) return `<span class="badge badge--neutral rp-delta">Bằng ${esc(label)}</span>`;
+    const up = p > 0;
+    return `<span class="badge ${up ? 'badge--over' : 'badge--ok'} rp-delta"><span aria-hidden="true">${up ? '▲' : '▼'}</span> ${Math.abs(p)}% so với ${esc(label)}</span>`;
   }
-
-  function summaryHTML(cur, prev, R) {
+  /** Câu kết luận 1–2 dòng: số chi + tỉ lệ giữ lại + điều nên chú ý nhất (insight priority cao nhất). */
+  function conclusion(cur, R, topIns) {
+    const lbl = { day: 'Hôm nay', week: 'Tuần này', month: 'Tháng này' }[R.kind] || `${R.months} tháng qua`;
+    const head = state.offset === 0 ? lbl : R.label;
+    let s = `${head} chi ${moneyShort(cur.expense)}`;
+    if (cur.savingRate != null && cur.savingRate >= 0) s += `, giữ lại ${pctTxt(cur.savingRate)}`;
+    s += '.';
+    if (topIns && topIns.id !== 'too-little' && topIns.priority >= 40) s += ` Nên chú ý nhất: ${/^Hũ /.test(topIns.title) ? 'h' + topIns.title.slice(1) : topIns.title}.`;
+    return s;
+  }
+  function heroHTML(cur, prev, R, topIns) {
     const left = cur.income - cur.expense;
-    const rate = cur.savingRate;
     return `<section class="card card--hero rp-hero" aria-label="Tổng quan kỳ">
       <div class="rp-hero__label">Đã chi</div>
       <div class="rp-hero__value num">${esc(money(cur.expense))}</div>
-      ${delta(cur.expense, prev.expense, false, R.prevLabel)}
-      <div class="rp-hero__grid">
-        <div><span>Đã thu</span><strong class="num">${esc(moneyShort(cur.income))}</strong></div>
-        ${cur.income > 0 ? `<div><span>${left >= 0 ? 'Còn lại' : 'Chi vượt thu'}</span><strong class="num">${esc(moneyShort(Math.abs(left)))}</strong></div>`
-          : `<div><span>Số khoản</span><strong class="num">${cur.count}</strong></div>`}
-        <div><span>Tỉ lệ tiết kiệm</span><strong class="num">${rate == null ? '—' : pctTxt(rate)}</strong></div>
+      ${delta(cur.expense, prev.expense, R.prevLabel)}
+      <div class="kpi-row rp-hero__kpis">
+        <div class="kpi"><span class="kpi__label">Đã thu</span><span class="kpi__value num">${esc(moneyShort(cur.income))}</span></div>
+        ${cur.income > 0 ? `<div class="kpi"><span class="kpi__label">${left >= 0 ? 'Còn lại' : 'Chi vượt thu'}</span><span class="kpi__value num">${esc(moneyShort(Math.abs(left)))}</span></div>`
+          : `<div class="kpi"><span class="kpi__label">Số khoản</span><span class="kpi__value num">${cur.count}</span></div>`}
+        <div class="kpi"><span class="kpi__label">Tỉ lệ tiết kiệm</span><span class="kpi__value num">${cur.savingRate == null ? '—' : pctTxt(cur.savingRate)}</span></div>
       </div>
-      ${cur.saved ? `<div class="rp-hero__note">Trong đó đã chuyển tiết kiệm ${esc(moneyShort(cur.saved))}${cur.avgPerDay ? ` · tiêu trung bình ${esc(moneyShort(cur.avgPerDay))}/ngày` : ''}</div>`
-        : cur.avgPerDay && R.kind !== 'day' ? `<div class="rp-hero__note">Tiêu trung bình ${esc(moneyShort(cur.avgPerDay))}/ngày</div>` : ''}
+      ${cur.count ? `<p class="rp-hero__lead">${esc(conclusion(cur, R, topIns))}</p>` : ''}
     </section>`;
+  }
+  function insightHTML(i) {
+    const act = i.action ? `<a class="rp-ins__act" href="${esc(i.action.href)}">${esc(i.action.label)} ›</a>` : '';
+    const ask = i.ask ? `<div class="chips rp-ins__ask" role="group" aria-label="${esc(i.title)}">${i.ask.options.map(([v, l]) => `<button class="chip" data-usage="${esc(v)}" data-rid="${esc(i.ask.recurringId)}">${esc(l)}</button>`).join('')}</div>` : '';
+    return `<article class="rp-ins rp-ins--${i.kind}">
+      <span class="rp-ins__icon" aria-hidden="true">${esc(i.icon || KIND_ICON[i.kind])}</span>
+      <div class="rp-ins__main"><h3 class="rp-ins__title">${esc(i.title)}</h3>${i.body ? `<p class="rp-ins__body">${esc(i.body)}</p>` : ''}${ask}${act}</div>
+      <span class="sr-only">${i.kind === 'warn' ? 'Cảnh báo' : i.kind === 'good' ? 'Tốt' : 'Gợi ý'}</span>
+    </article>`;
+  }
+  function foldHTML(key, title, meta) {
+    return `<details class="card rp-fold" data-fold="${key}"><summary class="rp-fold__sum"><span class="rp-fold__title">${esc(title)}</span>${meta}</summary><div class="rp-fold__body" data-body="${key}"></div></details>`;
+  }
+  function hasWealth(D) {
+    return D.goals.some((g) => (g.status || 'active') === 'active') || D.assets.length || D.debts.length
+      || D.accounts.some((a) => (Number(a.openingBalance) || 0) !== 0 || a.emergency);
+  }
+  function dimsAvailable(D) {
+    const members = D.members.filter((m) => !m.archived);
+    return DIMS.filter(([k]) => k !== 'member' || members.length >= 2);
+  }
+
+  // ------------------------------------------------------------ Donut theo chiều
+  function mountDonut(D, cur, R) {
+    const slot = root.querySelector('[data-slot="donut"]');
+    if (!slot) return;
+    if (!dimsAvailable(D).some(([k]) => k === state.dim)) state.dim = 'cat';
+    const ym = R.months === 1 ? R.from.slice(0, 7) : null;
+    const rangeQ = ym ? `month=${ym}` : `from=${R.from}&to=${R.to}`;
+    let data = [], total = cur.consume, centerTitle = 'Chi tiêu', cov = 1, missing = null, note = '';
+    if (state.dim === 'cat') {
+      data = cur.byCategory.map((c) => ({ key: `cat=${encodeURIComponent(c.id)}`, label: store.category(c.id)?.name || 'Chi khác', icon: store.category(c.id)?.icon || '📦', value: c.amount }));
+      total = cur.expense; centerTitle = 'Tổng chi';
+    } else if (state.dim === 'member') {
+      const rows = byMember({ store: D, from: R.from, to: R.to });
+      let ci = 0;
+      data = rows.map((r) => ({ key: r.id === 'unknown' ? 'missing=forWho' : `member=${encodeURIComponent(r.id)}`, label: r.name, icon: r.icon, value: r.amount,
+        color: r.id === 'unknown' ? OTHER_COLOR : r.color ? `var(--${r.color})` : CAT_COLORS[ci++ % CAT_COLORS.length] }));
+      cov = coverage({ store: D, from: R.from, to: R.to }).forWho; missing = 'forWho';
+    } else if (state.dim === 'necessity') {
+      const n = byNecessity({ store: D, from: R.from, to: R.to });
+      data = [...['thiet-yeu', 'nen-co', 'mong-muon', 'boc-dong'], 'unknown'].map((k) => ({ key: k === 'unknown' ? 'missing=necessity' : `necessity=${k}`, label: NECESSITY_LABEL[k], icon: NEC_ICON[k], value: n[k], color: NEC_COLOR[k] }));
+      cov = n.coverage; missing = 'necessity';
+      const imp = n['mong-muon'] + n['boc-dong'];
+      if (total && imp) note = `Mong muốn và bốc đồng: ${moneyShort(imp)} (${pctTxt(imp / total)} chi tiêu).`;
+    } else if (state.dim === 'place') {
+      const rows = byPlace({ store: D, from: R.from, to: R.to, limit: 50 });
+      data = rows.map((r) => ({ key: `place=${encodeURIComponent(r.place)}`, label: `${r.place} · ${r.count} lần`, icon: '🏪', value: r.amount }));
+      const placed = rows.reduce((s, r) => s + r.amount, 0);
+      if (total - placed > 0) data.push({ label: 'Chưa ghi nơi chi', icon: '❔', value: total - placed, color: OTHER_COLOR });
+      cov = coverage({ store: D, from: R.from, to: R.to }).place;
+    }
+    slot.append(donut(data, { centerTitle, centerValue: moneyShort(total), legendMax: 6, legendShow: 5,
+      onOpen: (d) => ctx.navigate(`history?${d.key}&${rangeQ}&type=chi`) }));
+    if (note) slot.append(h(`<p class="rp-chart-note">${esc(note)}</p>`));
+    if (state.dim !== 'cat' && cov < 0.3) {
+      slot.append(h(`<div class="rp-gap"><span>Mới ${pctTxt(cov)} khoản chi có thông tin này. Gắn thêm để xem chính xác.</span>
+        ${missing ? `<a class="btn btn--soft btn--sm" href="#/history?review=1&missing=${missing}">Gắn thêm</a>` : ''}</div>`));
+    }
+  }
+
+  // ------------------------------------------------------------ Nội dung thu gọn (vẽ khi mở)
+  function mountFold(key) {
+    if (mounted[key]) return;
+    const body = root.querySelector(`[data-body="${key}"]`); if (!body) return;
+    mounted[key] = true;
+    const { R, now, today } = period();
+    const D = toData(store);
+    if (key === 'cashflow') foldCashflow(body, D, now);
+    else if (key === 'assets') foldAssets(body, D, now);
+    else if (key === 'detail') foldDetail(body, D, R, now, today);
+    else if (key === 'bench') foldBench(body, D, now);
+  }
+
+  function foldCashflow(body, D, now) {
+    const cf = cashflow({ store: D, now });
+    const s = cf.series;
+    body.append(trendLine([{ name: 'Số dư', color: 'var(--primary-ink)', values: s.map((x) => x.balance) }], {
+      labels: s.map((x) => `${Number(x.date.slice(8))}/${Number(x.date.slice(5, 7))}`), titles: s.map((x) => dateLabel(x.date, now)), height: 170,
+      ariaLabel: `Số dư dự kiến 30 ngày tới, thấp nhất ${moneyShort(cf.low.balance)} ngày ${cf.low.date}` }));
+    body.append(h(`<p class="rp-chart-note">Bắt đầu từ ${esc(moneyShort(cf.start))} trong các ví tiêu được. Đã trừ chi linh hoạt trung bình ${esc(moneyShort(cf.dailyFlex))}/ngày${cf.flexDays < 60 ? ` (tính trên ${cf.flexDays} ngày có dữ liệu)` : ''}.</p>`));
+    const ev = cf.events.slice(0, 5);
+    if (ev.length) body.append(h(`<ul class="list rp-events">${ev.map((e) => `<li class="row"><span class="row__main"><span class="row__title">${esc(e.label)}</span><span class="row__sub">${esc(dateLabel(e.date, now))}</span></span>
+      <span class="row__end num ${e.amount > 0 ? 'amt-thu' : ''}">${e.amount > 0 ? '+' : '−'}${esc(moneyShort(Math.abs(e.amount)))}</span></li>`).join('')}</ul>`));
+    if (cf.events.length > 5) body.append(h(`<a class="section__link rp-fold__link" href="#/recurring">Xem tất cả ${cf.events.length} khoản ›</a>`));
+  }
+
+  function foldAssets(body, D, now) {
+    const nw = netWorth({ store: D });
+    const prevYm = ymd(new Date(now.getFullYear(), now.getMonth() - 1, 1)).slice(0, 7);
+    const snap = D.snapshots?.[prevYm];
+    const diff = snap && Number.isFinite(Number(snap.netWorth)) ? nw.net - Number(snap.netWorth) : null;
+    body.append(h(`<div class="kpi-row rp-wealth">
+      <div class="kpi kpi--lg"><span class="kpi__label">Tài sản ròng</span><span class="kpi__value num">${esc(moneyShort(nw.net))}</span>
+        ${diff != null && diff !== 0 ? `<span class="tiny ${diff > 0 ? 'rp-up' : 'muted'}">${diff > 0 ? '▲' : '▼'} ${esc(moneyShort(Math.abs(diff)))} so với tháng trước</span>` : ''}</div>
+      <div class="kpi"><span class="kpi__label">Tài sản</span><span class="kpi__value num">${esc(moneyShort(nw.assets + (nw.receivables || 0)))}</span></div>
+      <div class="kpi"><span class="kpi__label">Nợ</span><span class="kpi__value num">${esc(moneyShort(nw.liabilities))}</span></div>
+    </div>`));
+    const em = emergencyMonths({ store: D, now });
+    if (em && em.marked) {
+      body.append(h(`<div class="rp-em"><div class="rp-em__head"><span>🛟 Quỹ dự phòng</span><b class="num">${String(Math.round(em.months * 10) / 10).replace('.', ',')} / ${em.target} tháng</b></div></div>`));
+      body.querySelector('.rp-em').append(stackBar([{ label: 'Đã có', value: Math.min(em.fund, em.monthlyEssential * em.target), color: 'var(--primary)' }],
+        { total: em.monthlyEssential * em.target, showLegend: false, ariaLabel: 'Quỹ dự phòng' }));
+      body.querySelector('.rp-em').append(h(`<p class="rp-chart-note">${esc(moneyShort(em.fund))} so với chi thiết yếu ~${esc(moneyShort(em.monthlyEssential))}/tháng${em.basis === 'estimate' ? ' (ước từ khoản định kỳ)' : ''}.</p>`));
+    }
+    const gp = goalProgress({ store: D, now });
+    if (gp.length) {
+      const ul = h(`<ul class="list rp-goals"></ul>`);
+      for (const p of gp) {
+        const g = p.goal;
+        const status = p.saved >= g.targetAmount ? 'Đã đủ' : p.needMonthly == null ? '' : p.onTrack ? `Cần ${moneyShort(p.needMonthly)}/tháng · đúng nhịp ✓`
+          : `Cần ${moneyShort(p.needMonthly)}/tháng · ${p.avgMonthly > 0 && Number.isFinite(p.delayMonths) && p.delayMonths >= 1 ? `chậm ${p.delayMonths} tháng` : 'cần tăng nhịp'}`;
+        const li = h(`<li class="row rp-goal"><span class="rp-goal__ring"></span><span class="row__main"><span class="row__title">${esc((g.icon ? g.icon + ' ' : '') + g.title)}</span>
+          <span class="row__sub">${esc(moneyShort(p.saved))} / ${esc(moneyShort(g.targetAmount))}${status ? ' · ' + esc(status) : ''}</span></span></li>`);
+        li.querySelector('.rp-goal__ring').append(ring(p.pct, { size: 40, stroke: 4, ariaLabel: `${g.title} ${pctTxt(p.pct)}` }));
+        ul.append(li);
+      }
+      body.append(ul);
+      // what-if: lấy gợi ý cắt linh hoạt lớn nhất
+      const c = suggestCuts({ store: D, now }).find((x) => x.flexible);
+      const p0 = gp.find((x) => x.saved < x.goal.targetAmount);
+      if (c && p0) {
+        const w = whatIf({ store: D, now, cutMonthly: c.saving, goalId: p0.goal.id });
+        if (w && Number.isFinite(w.months1) && w.saved >= 1) body.append(h(`<div class="card card--tint rp-whatif"><b>Nếu ${esc(c.title.charAt(0).toLowerCase() + c.title.slice(1))}</b>
+          <span>Thêm ~${esc(moneyShort(c.saving))}/tháng cho ${esc(p0.goal.title)}, xong sớm ${w.saved === Infinity ? 'hơn hẳn' : w.saved + ' tháng'}.</span></div>`));
+      }
+      body.append(h(`<a class="section__link rp-fold__link" href="#/goals">Quản lý mục tiêu ›</a>`));
+    }
+  }
+
+  function foldDetail(body, D, R, now, today) {
+    const cur = summarize(store.transactions(), R, { today, eff: D.eff });
+    const isLong = R.months > 1;
+    if (isLong) body.append(h(reviewHTML(review({ store: D, now, period: state.kind }))));
+    // Theo thời gian
+    if (state.kind !== 'day') {
+      const t = h(`<div class="rp-sub"><h3 class="rp-card-title"></h3></div>`);
+      if (isLong) {
+        t.firstElementChild.textContent = 'Chi và thu theo tháng';
+        const ms = cur.byMonth;
+        t.append(trendLine([
+          { name: 'Chi', color: 'var(--expense)', values: ms.map((m) => m.expense) },
+          { name: 'Thu', color: 'var(--income)', values: ms.map((m) => m.income) },
+        ], { labels: ms.map((m) => 'T' + Number(m.ym.slice(5))), titles: ms.map((m) => `Tháng ${Number(m.ym.slice(5))}/${m.ym.slice(0, 4)}`) }));
+      } else {
+        t.firstElementChild.textContent = R.kind === 'week' ? 'Chi theo ngày trong tuần' : 'Chi theo ngày';
+        const f = store.activeFormula?.();
+        const income = Number(store.settings().monthlyIncome) || 0;
+        const spendLimit = (f?.buckets || []).filter((b) => !(b.categoryIds || []).includes('tiet-kiem')).reduce((s, b) => s + (fn(store, 'budgetFor') ? store.budgetFor(b, income) : 0), 0);
+        const dim = toDate(R.to).getDate();
+        const perDay = R.kind === 'month' ? spendLimit / dim : spendLimit / 30;
+        const series = cur.byDay.map((d) => ({ label: R.kind === 'week' ? WD_SHORT[toDate(d.date).getDay()] : String(Number(d.date.slice(8))), title: dateLabel(d.date), value: d.expense, highlight: d.date === today }));
+        t.append(bars(series, { limit: Math.round(perDay), limitLabel: 'Mức/ngày', ariaLabel: t.firstElementChild.textContent }));
+        if (perDay > 0) t.append(h(`<p class="rp-chart-note">Nét đứt: mức chi trung bình mỗi ngày theo hạn mức của bạn (chưa tính tiết kiệm).</p>`));
+      }
+      body.append(t);
+    }
+    // Hạn mức theo hũ + hạn mức theo mục
+    if (state.kind === 'month') {
+      const f = store.activeFormula?.();
+      if (f) {
+        const usage = bucketUsage(D, R, 1);
+        const t = h(`<div class="rp-sub"><div class="rp-chart__head"><h3 class="rp-card-title">Hạn mức theo hũ</h3><span class="rp-card-sub">${esc(f.name)}</span></div></div>`);
+        t.append(budgetBars(usage.map((u) => ({ label: u.bucket.name, icon: u.bucket.icon, color: `var(--${u.bucket.color || 'b1'})`, spent: u.spent, limit: u.limit, saving: (u.bucket.categoryIds || []).includes('tiet-kiem') }))));
+        if (!usage.some((u) => u.limit)) t.append(h(`<p class="rp-chart-note">Nhập thu nhập tháng để Jingle tính hạn mức từng hũ. <a class="rp-link" href="#/settings">Mở Cài đặt</a></p>`));
+        body.append(t);
+      }
+      const bs = budgetStatus({ store: D, now: toDate(R.from) });
+      if (bs.length) {
+        const t = h(`<div class="rp-sub"><div class="rp-chart__head"><h3 class="rp-card-title">Hạn mức theo mục</h3><a class="section__link" href="#/budgets">Sửa ›</a></div></div>`);
+        t.append(budgetBars(bs.map((b, i) => ({ label: b.name, icon: '', color: CAT_COLORS[i % CAT_COLORS.length], spent: b.spent, limit: b.limit }))));
+        body.append(t);
+      }
+    }
+    // Khoản lớn nhất (ngày/tuần)
+    if ((state.kind === 'day' || state.kind === 'week') && cur.topExpenses.length) {
+      body.append(h(`<div class="rp-sub"><h3 class="rp-card-title">Khoản chi lớn nhất</h3><ul class="list rp-top">${cur.topExpenses.slice(0, 3).map((t) => {
+        const c = store.category(t.categoryId) || { name: 'Chi khác', icon: '📦' };
+        return `<li class="row"><span class="row__icon" aria-hidden="true">${esc(c.icon)}</span>
+          <span class="row__main"><span class="row__title">${esc(t.note || c.name)}</span><span class="row__sub">${esc(c.name)} · ${esc(dateLabel(t.date))}</span></span>
+          <span class="row__end amt-chi num">−${esc(money(D.eff(t)))}</span></li>`;
+      }).join('')}</ul></div>`));
+    }
+    // Nên giảm khoản nào (top 3)
+    const cuts = suggestCuts({ store: D, now }).slice(0, 3);
+    if (cuts.length) {
+      const total = cuts.reduce((s, c) => s + c.saving, 0);
+      body.append(h(`<div class="rp-sub"><h3 class="rp-card-title">Nên giảm khoản nào · ${esc(periodRange('month', now).label)}</h3>
+        <p class="rp-cuts__head">Làm theo ${cuts.length} gợi ý, bạn có thể để dành thêm khoảng <b class="num">${esc(moneyShort(total))}/tháng</b>.</p>
+        <ol class="list rp-cuts">${cuts.map(cutHTML).join('')}</ol></div>`));
+    }
+    if (!body.children.length) body.append(h(`<p class="rp-muted">Kỳ này chưa đủ dữ liệu để phân tích thêm.</p>`));
   }
 
   function reviewHTML(r) {
@@ -129,161 +358,63 @@ export function render(root, ctx) {
       : r.trend.dir === 'up' ? `Chi tiêu đang <b>tăng ${r.trend.pct}%</b> (nửa sau so với nửa đầu kỳ).`
         : r.trend.dir === 'down' ? `Chi tiêu đang <b>giảm ${-r.trend.pct}%</b> (nửa sau so với nửa đầu kỳ). Tốt lắm!`
           : 'Chi tiêu khá <b>ổn định</b> qua các tháng.';
-    return `<section class="card rp-review">
-      <div class="rp-review__head"><span class="rp-review__badge">Tổng kết</span><span class="rp-review__sub">${r.months} tháng có dữ liệu</span></div>
-      <div class="rp-review__grid">
-        <div><span>Tổng chi</span><strong class="num">${esc(moneyShort(r.totalExpense))}</strong></div>
-        <div><span>Tổng thu</span><strong class="num">${esc(moneyShort(r.totalIncome))}</strong></div>
-        <div><span>Chi TB/tháng</span><strong class="num">${esc(moneyShort(r.avgExpense))}</strong></div>
-        <div><span>Thu TB/tháng</span><strong class="num">${esc(moneyShort(r.avgIncome))}</strong></div>
+    return `<div class="rp-sub rp-review">
+      <div class="rp-review__head"><span class="badge badge--accent">Tổng kết</span><span class="rp-review__sub">${r.months} tháng có dữ liệu</span></div>
+      <div class="kpi-row rp-review__grid">
+        <div class="kpi"><span class="kpi__label">Chi TB/tháng</span><span class="kpi__value num">${esc(moneyShort(r.avgExpense))}</span></div>
+        <div class="kpi"><span class="kpi__label">Thu TB/tháng</span><span class="kpi__value num">${esc(moneyShort(r.avgIncome))}</span></div>
       </div>
       <ul class="rp-review__list">
         ${r.topMonth ? `<li><span aria-hidden="true">🔝</span><span>Tháng chi nhiều nhất: <b>${esc(r.topMonth.label)}</b> · ${esc(moneyShort(r.topMonth.amount))}</span></li>` : ''}
         ${r.topCategory ? `<li><span aria-hidden="true">${esc(r.topCategory.icon)}</span><span>Hạng mục lớn nhất: <b>${esc(r.topCategory.name)}</b> · ${esc(moneyShort(r.topCategory.amount))} (${pctTxt(r.topCategory.share)})</span></li>` : ''}
         <li><span aria-hidden="true">📈</span><span>${trend}</span></li>
-      </ul>
-    </section>`;
+      </ul></div>`;
   }
-
-  function topHTML(cur, store) {
-    if (!cur.topExpenses.length) return '';
-    return `<p class="section-title">Khoản chi lớn nhất</p><ul class="list card card--flush rp-top">${cur.topExpenses.map((t) => {
-      const c = store.category(t.categoryId) || { name: 'Chi khác', icon: '📦' };
-      return `<li class="row"><span class="row__icon" aria-hidden="true">${esc(c.icon)}</span>
-        <span class="row__main"><span class="row__title">${esc(t.note || c.name)}</span><span class="row__sub">${esc(c.name)} · ${esc(dateLabel(t.date))}</span></span>
-        <span class="row__end amt-chi num">−${esc(money(t.amount))}</span></li>`;
-    }).join('')}</ul>`;
-  }
-
-  function insightHTML(i) {
-    return `<article class="rp-ins rp-ins--${i.kind}">
-      <span class="rp-ins__icon" aria-hidden="true">${esc(i.icon || KIND_ICON[i.kind])}</span>
-      <div class="rp-ins__main"><h3 class="rp-ins__title">${esc(i.title)}</h3><p class="rp-ins__body">${esc(i.body)}</p></div>
-      <span class="sr-only">${i.kind === 'warn' ? 'Cảnh báo' : i.kind === 'good' ? 'Tốt' : 'Mẹo'}</span>
-    </article>`;
-  }
-
   function cutHTML(c, idx) {
     return `<li class="row rp-cut">
       <span class="rp-cut__rank num" aria-hidden="true">${idx + 1}</span>
-      <span class="row__main">
-        <span class="rp-cut__title">${esc(c.icon)} ${esc(c.title)}</span>
-        <span class="rp-cut__body">${esc(c.body)}</span>
-        <span class="rp-cut__action">→ ${esc(c.action)}</span>
-      </span>
-      <span class="rp-cut__save"><span>tiết kiệm</span><b class="num">~${esc(moneyShort(c.saving))}</b></span>
+      <span class="row__main"><span class="rp-cut__title">${esc(c.icon)} ${esc(c.title)}</span>
+        <span class="rp-cut__body">${esc(c.body)}</span><span class="rp-cut__action">→ ${esc(c.action)}</span></span>
+      <span class="rp-cut__save"><span>để dành</span><b class="num">~${esc(moneyShort(c.saving))}</b></span>
     </li>`;
   }
 
-  function benchHTML(b) {
-    let html = `<h2 class="rp-part"><span class="rp-part__num">2</span>So với chuẩn chung</h2>
-      <p class="rp-disclaimer"><span aria-hidden="true">ℹ️</span> ${esc(b.note)} Căn cứ: ${esc(b.basis)}.</p>`;
-    if (b.empty) return html + `<div class="card"><p class="rp-muted">${esc(b.basis)} chưa đủ dữ liệu (cần từ 5 khoản) để so với chuẩn.</p></div>`;
-    const seg = (v, color, name) => v > 0.001 ? `<span class="rp-split__seg" style="flex:${v};background:${color}" title="${esc(name)} ${pctTxt(v)}"></span>` : '';
+  function foldBench(body, D, now) {
+    const b = benchmarks({ store: D, now });
+    body.append(h(`<p class="rp-disclaimer"><span aria-hidden="true">ℹ️</span> ${esc(b.note)} Căn cứ: ${esc(b.basis)}.</p>`));
+    if (b.empty) { body.append(h(`<p class="rp-muted">${esc(b.basis)} chưa đủ dữ liệu (cần từ 5 khoản) để so với chuẩn.</p>`)); return; }
     const s = b.split;
-    const youTotal = s.needs + s.wants + s.savings;
-    html += `<section class="card rp-bench">
-      <h3 class="rp-card-title">Quy tắc 50/30/20</h3>
-      <p class="rp-muted">${b.hasIncome ? 'Tính trên thu nhập của kỳ.' : 'Chưa ghi khoản thu nên tính trên tổng chi.'}</p>
-      <div class="rp-split">
-        <div class="rp-split__row"><span class="rp-split__who">Bạn</span><div class="rp-split__bar">${seg(s.needs, 'var(--b1)', 'Thiết yếu')}${seg(s.wants, 'var(--b5)', 'Mong muốn')}${seg(s.savings, 'var(--b2)', 'Tiết kiệm')}${youTotal < 0.999 ? `<span class="rp-split__seg is-empty" style="flex:${1 - youTotal}"></span>` : ''}</div></div>
-        <div class="rp-split__row"><span class="rp-split__who">Chuẩn</span><div class="rp-split__bar">${seg(0.5, 'var(--b1)', 'Thiết yếu')}${seg(0.3, 'var(--b5)', 'Mong muốn')}${seg(0.2, 'var(--b2)', 'Tiết kiệm')}</div></div>
-      </div>
-      <div class="ch-keys rp-split__keys">
-        <span class="ch-key"><i style="background:var(--b1)"></i>Thiết yếu ${pctTxt(s.needs)} / 50%</span>
-        <span class="ch-key"><i style="background:var(--b5)"></i>Mong muốn ${pctTxt(s.wants)} / 30%</span>
-        <span class="ch-key"><i style="background:var(--b2)"></i>Tiết kiệm ${pctTxt(s.savings)} / 20%</span>
-      </div>
-    </section>
-    <ul class="list card card--flush rp-bench-list">${b.items.map((it) => {
+    const sub = h(`<div class="rp-sub"><h3 class="rp-card-title">Quy tắc 50/30/20</h3><p class="rp-muted">${b.hasIncome ? 'Tính trên thu nhập của kỳ' : 'Chưa ghi khoản thu nên tính trên tổng chi'}${b.splitBasis === 'necessity' ? ', theo mức cần thiết bạn đã gắn.' : ', theo hạng mục.'}</p>
+      <div class="rp-split"><div class="rp-split__row"><span class="rp-split__who">Bạn</span><div data-you></div></div>
+      <div class="rp-split__row"><span class="rp-split__who">Chuẩn</span><div data-std></div></div></div></div>`);
+    const parts = (n, w, v) => [{ label: 'Thiết yếu', value: n, color: 'var(--b1)' }, { label: 'Mong muốn', value: w, color: 'var(--b5)' }, { label: 'Tiết kiệm', value: v, color: 'var(--b2)' }];
+    sub.querySelector('[data-you]').append(stackBar(parts(s.needs, s.wants, s.savings), { total: Math.max(1, s.needs + s.wants + s.savings), showLegend: false, ariaLabel: 'Của bạn' }));
+    sub.querySelector('[data-std]').append(stackBar(parts(0.5, 0.3, 0.2), { total: 1, showLegend: false, ariaLabel: 'Chuẩn 50/30/20' }));
+    sub.append(h(`<div class="ch-keys rp-split__keys">
+      <span class="ch-key"><i style="background:var(--b1)"></i>Thiết yếu ${pctTxt(s.needs)} / 50%</span>
+      <span class="ch-key"><i style="background:var(--b5)"></i>Mong muốn ${pctTxt(s.wants)} / 30%</span>
+      <span class="ch-key"><i style="background:var(--b2)"></i>Tiết kiệm ${pctTxt(s.savings)} / 20%</span></div>`));
+    body.append(sub);
+    body.append(h(`<ul class="list rp-bench-list">${b.items.map((it) => {
       const badge = { ok: ['badge--ok', '✓ Đạt'], warn: ['badge--warn', '! Cần chú ý'], over: ['badge--over', '✕ Chưa đạt'], na: ['badge--neutral', 'Chưa đủ dữ liệu'] }[it.status];
       return `<li class="row rp-bench-item"><span class="row__icon" aria-hidden="true">${esc(it.icon)}</span>
         <span class="row__main"><span class="rp-bench-item__top"><b>${esc(it.title)}</b><span class="badge ${badge[0]}">${badge[1]}</span></span>
         <span class="rp-bench-item__body">${esc(it.body)}</span></span></li>`;
-    }).join('')}</ul>`;
-    return html;
+    }).join('')}</ul>`));
   }
 
-  // ------------------------------------------------------------ Biểu đồ
-  function mountCharts(cur, R, now, today) {
-    const slot = (k) => root.querySelector(`[data-slot="${k}"]`);
-    const f = store.activeFormula();
-    const income = Number(store.settings().monthlyIncome) || 0;
-    const spendLimit = (f?.buckets || []).filter((b) => !(b.categoryIds || []).includes('tiet-kiem')).reduce((s, b) => s + store.budgetFor(b, income), 0);
-
-    // Theo thời gian
-    const time = slot('time');
-    if (time) {
-      const card = cardEl('', '');
-      if (R.months > 1) {
-        card.querySelector('.rp-card-title').textContent = 'Chi và thu theo tháng';
-        const ms = cur.byMonth;
-        card.append(trendLine([
-          { name: 'Chi', color: 'var(--expense)', values: ms.map((m) => m.expense) },
-          { name: 'Thu', color: 'var(--income)', values: ms.map((m) => m.income) },
-        ], { labels: ms.map((m) => 'T' + Number(m.ym.slice(5))), titles: ms.map((m) => `Tháng ${Number(m.ym.slice(5))}/${m.ym.slice(0, 4)}`) }));
-      } else {
-        card.querySelector('.rp-card-title').textContent = R.kind === 'week' ? 'Chi theo ngày trong tuần' : 'Chi theo ngày';
-        const dim = toDate(R.to).getDate();
-        const perDay = R.kind === 'month' ? spendLimit / dim : spendLimit / 30;
-        const series = cur.byDay.map((d) => ({
-          label: R.kind === 'week' ? WD_SHORT[toDate(d.date).getDay()] : String(Number(d.date.slice(8))),
-          title: dateLabel(d.date), value: d.expense, highlight: d.date === today,
-        }));
-        card.append(bars(series, { limit: Math.round(perDay), limitLabel: 'Mức/ngày', ariaLabel: card.querySelector('.rp-card-title').textContent }));
-        if (perDay > 0) card.append(Object.assign(document.createElement('p'), { className: 'rp-chart-note', textContent: 'Nét đứt: mức chi trung bình mỗi ngày theo hạn mức của bạn (chưa tính tiết kiệm).' }));
-      }
-      time.replaceWith(card);
-    }
-
-    // Phân bổ
-    const dn = slot('donut');
-    if (dn) {
-      const card = cardEl('Chi tiêu đi đâu', `<div class="segmented rp-mini-seg" role="group" aria-label="Xem theo">
-        <button data-donut="cat" aria-pressed="${state.donutBy === 'cat'}">Hạng mục</button>
-        <button data-donut="bucket" aria-pressed="${state.donutBy === 'bucket'}">Hũ</button></div>`);
-      let data;
-      if (state.donutBy === 'bucket') {
-        const usage = bucketUsage(store, R, R.months || 1);
-        data = usage.map((u) => ({ label: u.bucket.name, icon: u.bucket.icon, value: u.spent, color: `var(--${u.bucket.color || 'b1'})` }));
-        const inB = usage.reduce((s, u) => s + u.spent, 0);
-        if (cur.expense - inB > 0) data.push({ label: 'Ngoài hũ', icon: '📦', value: cur.expense - inB, color: 'var(--ink-3)' });
-      } else {
-        data = cur.byCategory.map((c) => ({ label: store.category(c.id)?.name || 'Chi khác', icon: store.category(c.id)?.icon || '📦', value: c.amount }));
-      }
-      card.append(donut(data, { centerTitle: 'Tổng chi', centerValue: moneyShort(cur.expense) }));
-      dn.replaceWith(card);
-    }
-
-    // Hạn mức theo hũ
-    const bg = slot('budget');
-    if (bg && f) {
-      const usage = bucketUsage(store, R, 1);
-      const anyLimit = usage.some((u) => u.limit);
-      const card = cardEl('Hạn mức theo hũ', `<span class="rp-card-sub">${esc(f.name)}</span>`);
-      card.append(budgetBars(usage.map((u) => ({ label: u.bucket.name, icon: u.bucket.icon, color: `var(--${u.bucket.color || 'b1'})`, spent: u.spent, limit: u.limit }))));
-      if (!anyLimit) card.append(h(`<p class="rp-chart-note">Nhập thu nhập tháng trong Cài đặt để Jingle tính hạn mức từng hũ. <button class="rp-link" data-go="settings">Mở Cài đặt</button></p>`));
-      bg.replaceWith(card);
-    }
-  }
-
-  function cardEl(title, extra) {
-    return h(`<section class="card rp-chart"><div class="rp-chart__head"><h3 class="rp-card-title">${esc(title)}</h3>${extra || ''}</div></section>`);
-  }
   function h(html) { const t = document.createElement('template'); t.innerHTML = html.trim(); return t.content.firstElementChild; }
 
   // ------------------------------------------------------------ Chia sẻ
   async function share() {
-    const realNow = new Date();
-    const anchor = state.offset ? shiftAnchor(state.kind, realNow, state.offset) : realNow;
-    const R = periodRange(state.kind, anchor);
-    const now = R.to < ymd(realNow) ? new Date(toDate(R.to).setHours(21)) : realNow;
-    const s = summarize(store.transactions(), R, { today: ymd(realNow) });
+    const { R, now, today } = period();
+    const D = toData(store);
+    const s = summarize(store.transactions(), R, { today, eff: D.eff });
     const top = s.byCategory.slice(0, 3).map((c) => `${store.category(c.id)?.name || 'Chi khác'} ${moneyShort(c.amount)}`).join(', ');
-    const ins = insights({ store, now, period: state.kind === 'day' ? 'week' : state.kind }).slice(0, 3).map((i) => '• ' + i.title).join('\n');
+    const ins = insights({ store: D, now, period: state.kind === 'day' ? 'week' : state.kind }).slice(0, 3).map((i) => '• ' + i.title).join('\n');
     const text = `Báo cáo chi tiêu · ${R.label}\nĐã chi: ${money(s.expense)}\nĐã thu: ${money(s.income)}\n`
       + (s.savingRate != null ? `Tỉ lệ tiết kiệm: ${pctTxt(s.savingRate)}\n` : '')
-      + (top ? `Chi nhiều nhất: ${top}\n` : '') + (ins ? `\n${ins}\n` : '') + '\n— Ghi bằng Jingle';
+      + (top ? `Chi nhiều nhất: ${top}\n` : '') + (ins ? `\n${ins}\n` : '') + '\nGhi bằng Jingle';
     try {
       if (navigator.share) { await navigator.share({ title: 'Báo cáo Jingle', text }); return; }
       await navigator.clipboard.writeText(text);
@@ -294,6 +425,11 @@ export function render(root, ctx) {
   }
 
   // ------------------------------------------------------------ Sự kiện
+  root.addEventListener('toggle', (e) => {
+    const d = e.target.closest?.('details[data-fold]'); if (!d) return;
+    const k = d.dataset.fold;
+    if (d.open) { state.open.add(k); mountFold(k); } else state.open.delete(k);
+  }, true);
   root.addEventListener('click', (e) => {
     const b = e.target.closest('button'); if (!b || b.disabled) return;
     if (b.dataset.kind) { state.kind = b.dataset.kind; state.offset = 0; draw(); }
@@ -304,10 +440,16 @@ export function render(root, ctx) {
     }
     else if (b.dataset.step) { state.offset = Math.min(0, state.offset + Number(b.dataset.step)); draw(); }
     else if (b.hasAttribute('data-today')) { state.offset = 0; draw(); }
-    else if (b.dataset.donut) { state.donutBy = b.dataset.donut; draw(); }
+    else if (b.dataset.dim) { state.dim = b.dataset.dim; draw(); }
+    else if (b.dataset.usage) {
+      const r = fn(store, 'recurring') ? store.recurring(b.dataset.rid) : null;
+      if (r && fn(store, 'saveRecurring')) {
+        store.saveRecurring({ ...r, usage: b.dataset.usage, usageAskedAt: new Date().toISOString() });
+        ui.toast('Đã ghi nhận, cảm ơn bạn', { type: 'ok' });
+      }
+    }
     else if (b.hasAttribute('data-share')) share();
     else if (b.hasAttribute('data-capture')) ui.emit('capture:open', 'voice');
-    else if (b.dataset.go) ctx.navigate(b.dataset.go);
   });
 
   draw();

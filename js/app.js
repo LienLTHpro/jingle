@@ -89,6 +89,7 @@ function renderTabbar(active) {
 async function route() {
   const { name, params } = parseHash();
   if (!store.settings().onboarded && name !== 'onboarding' && !params.share) { navigate('onboarding'); return; }
+  document.querySelectorAll('.sheet, .sheet-backdrop').forEach((el) => el.remove());
   try { cleanup?.(); } catch { /* bỏ qua */ }
   cleanup = null;
   renderTabbar(name);

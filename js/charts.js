@@ -53,9 +53,11 @@ function barPath(x, y, w, hgt) {
 // ============================================================ Donut
 /**
  * donut(data, { centerTitle, centerValue, legendMax = 6, otherLabel = 'Khác' })
- * data: [{ label, value, color?, icon? }] — tự sắp giảm dần, gộp phần sau top 6 vào "Khác".
+ * data: [{ label, value, color?, icon?, key? }] — tự sắp giảm dần, gộp phần sau top `legendMax` vào "Khác".
+ * Chú giải hiện `legendShow` dòng, phần còn lại thu gọn trong <details class="collapse">.
+ * onOpen(d): khi có, chọn một lát sẽ hiện nút "Xem các khoản ›" gọi onOpen(d) (d.key là khóa của lát; "Khác" không có key).
  */
-export function donut(data, { centerTitle = '', centerValue = '', legendMax = 6, otherLabel = 'Khác', size = 200 } = {}) {
+export function donut(data, { centerTitle = '', centerValue = '', legendMax = 6, legendShow = 5, otherLabel = 'Khác', size = 200, onOpen = null, openLabel = 'Xem các khoản' } = {}) {
   const rows = data.filter((d) => d.value > 0).sort((a, b) => b.value - a.value);
   let items = rows.slice(0, legendMax).map((d, i) => ({ ...d, color: d.color || CAT_COLORS[i % CAT_COLORS.length] }));
   const rest = rows.slice(legendMax);
@@ -88,29 +90,42 @@ export function donut(data, { centerTitle = '', centerValue = '', legendMax = 6,
   wrap.append(fig);
 
   const legend = h(`<ul class="ch-legend"></ul>`);
-  items.forEach((d, i) => {
+  const rowEl = (d, i) => {
     const p = Math.round((d.value / total) * 100);
-    legend.append(h(`<li class="ch-legend__row" data-i="${i}"><span class="ch-sw" style="background:${d.color}"></span>
+    return h(`<li class="ch-legend__row" data-i="${i}"><span class="ch-sw" style="background:${d.color}"></span>
       <span class="ch-legend__label">${d.icon && d.icon !== '…' ? `<span aria-hidden="true">${esc(d.icon)}</span> ` : ''}${esc(d.label)}</span>
-      <span class="ch-legend__pct num">${p < 1 ? '<1' : p}%</span><span class="ch-legend__val num">${esc(moneyShort(d.value))}</span></li>`));
-  });
+      <span class="ch-legend__pct num">${p < 1 ? '<1' : p}%</span><span class="ch-legend__val num">${esc(moneyShort(d.value))}</span></li>`);
+  };
+  items.slice(0, legendShow).forEach((d, i) => legend.append(rowEl(d, i)));
   wrap.append(legend);
+  if (items.length > legendShow) {
+    const more = h(`<details class="collapse ch-legend__more"><summary>Xem thêm ${items.length - legendShow} nhóm</summary><ul class="ch-legend"></ul></details>`);
+    items.slice(legendShow).forEach((d, j) => more.querySelector('ul').append(rowEl(d, legendShow + j)));
+    wrap.append(more);
+  }
+  const openBtn = onOpen ? h(`<button type="button" class="ch-donut__open" hidden></button>`) : null;
+  if (openBtn) wrap.append(openBtn);
 
   // Chạm miếng hoặc dòng chú thích → làm nổi miếng đó, hiện tooltip
   const tip = tooltip(wrap);
   const select = (i) => {
     const d = items[i];
     svg.querySelectorAll('.ch-seg').forEach((s) => s.classList.toggle('is-dim', Number(s.dataset.i) !== i));
-    legend.querySelectorAll('.ch-legend__row').forEach((r) => r.classList.toggle('is-on', Number(r.dataset.i) === i));
+    wrap.querySelectorAll('.ch-legend__row').forEach((r) => r.classList.toggle('is-on', Number(r.dataset.i) === i));
+    if (openBtn) {
+      openBtn.hidden = !d.key;
+      openBtn.textContent = `${openLabel}: ${d.label} ›`;
+      openBtn.onclick = () => onOpen(d);
+    }
     const fr = fig.getBoundingClientRect(), wr = wrap.getBoundingClientRect();
     tip.show('d' + i, `<b>${esc(d.label)}</b><span>${esc(money(d.value))} · ${Math.round((d.value / total) * 100)}%</span>`, fr.left - wr.left + fr.width / 2, fr.top - wr.top + 14);
   };
   wrap.addEventListener('ch-hide', () => {
     svg.querySelectorAll('.ch-seg').forEach((s) => s.classList.remove('is-dim'));
-    legend.querySelectorAll('.is-on').forEach((r) => r.classList.remove('is-on'));
+    wrap.querySelectorAll('.ch-legend .is-on').forEach((r) => r.classList.remove('is-on'));
   });
   svg.addEventListener('click', (e) => { const s = e.target.closest('.ch-seg'); if (s) select(Number(s.dataset.i)); else tip.hide(); });
-  legend.addEventListener('click', (e) => { const r = e.target.closest('.ch-legend__row'); if (r) select(Number(r.dataset.i)); });
+  wrap.addEventListener('click', (e) => { const r = e.target.closest('.ch-legend__row'); if (r) select(Number(r.dataset.i)); });
   return wrap;
 }
 
@@ -145,7 +160,10 @@ export function bars(series, { height = 170, color = 'var(--expense)', limit = 0
       const op = hasHi && !s.highlight ? 0.5 : 1;
       g += `<path class="ch-bar${s.highlight ? ' is-hi' : ''}" data-i="${i}" d="${barPath(x, padT + plotH - hh, bw, hh)}" fill="${color}" fill-opacity="${op}" style="--i:${i}"/>`;
     }
-    if (i % every === 0 || s.highlight) {
+    // nhãn trục: cách đều; ngày nổi bật luôn có nhãn và các nhãn thường quá gần nó thì bỏ (tránh chồng chữ)
+    const hiIdx = series.findIndex((x) => x.highlight);
+    const nearHi = hiIdx >= 0 && !s.highlight && Math.abs(i - hiIdx) < Math.max(2, every);
+    if ((i % every === 0 && !nearHi) || s.highlight) {
       g += `<text x="${x + bw / 2}" y="${H - 6}" class="ch-axis${s.highlight ? ' is-hi' : ''}" text-anchor="middle">${esc(s.label)}</text>`;
     }
   });
@@ -192,6 +210,7 @@ export function bars(series, { height = 170, color = 'var(--expense)', limit = 0
 /**
  * trendLine(lines, { labels, titles?, height })
  * lines: [{ name: 'Chi', color: 'var(--expense)', values: number[] }] (cùng độ dài với labels)
+ * Có giá trị âm (ví dụ dòng tiền) → trục kéo xuống dưới 0, vùng dưới 0 tô màu cảnh báo nhạt.
  */
 export function trendLine(lines, { labels = [], titles = labels, height = 180, ariaLabel = 'Xu hướng chi và thu theo tháng' } = {}) {
   const wrap = h(`<div class="ch ch-trend"></div>`);
@@ -201,14 +220,23 @@ export function trendLine(lines, { labels = [], titles = labels, height = 180, a
   if (lines.length > 1) wrap.append(h(`<div class="ch-keys">${lines.map((l) => `<span class="ch-key"><i style="background:${l.color}"></i>${esc(l.name)}</span>`).join('')}</div>`));
   const padL = 38, padR = 40, padT = 14, padB = 22, H = height;
   const plotW = W - padL - padR, plotH = H - padT - padB;
-  const maxV = niceMax(Math.max(1, ...lines.flatMap((l) => l.values)));
+  const vals = lines.flatMap((l) => l.values);
+  const maxV = niceMax(Math.max(1, ...vals));
+  const lo = Math.min(0, ...vals);
+  const minV = lo < 0 ? -niceMax(-lo) : 0;          // có giá trị âm → trục kéo xuống dưới 0
   const x = (i) => padL + (n === 1 ? plotW / 2 : (i / (n - 1)) * plotW);
-  const y = (v) => padT + plotH - (v / maxV) * plotH;
+  const y = (v) => padT + plotH - ((v - minV) / (maxV - minV)) * plotH;
   let g = '';
-  [0, 0.5, 1].forEach((f) => {
-    const yy = y(maxV * f);
-    g += `<line x1="${padL}" x2="${W - padR}" y1="${yy}" y2="${yy}" class="ch-grid"/>`;
-    g += `<text x="${padL - 6}" y="${yy + 3.5}" class="ch-axis" text-anchor="end">${f === 0 ? '0' : esc(moneyShort(maxV * f))}</text>`;
+  if (minV < 0) {
+    // vùng dưới 0 tô màu cảnh báo nhạt (hụt tiền)
+    g += `<rect x="${padL}" y="${y(0)}" width="${plotW}" height="${padT + plotH - y(0)}" class="ch-neg"/>`;
+    g += `<text x="${W - padR - 4}" y="${padT + plotH - 4}" class="ch-neg-label" text-anchor="end">Dưới 0</text>`;
+  }
+  const ticks = minV < 0 ? [minV, 0, maxV] : [0, maxV / 2, maxV];
+  ticks.forEach((v) => {
+    const yy = y(v);
+    g += `<line x1="${padL}" x2="${W - padR}" y1="${yy}" y2="${yy}" class="ch-grid${v === 0 && minV < 0 ? ' ch-zero' : ''}"/>`;
+    g += `<text x="${padL - 6}" y="${yy + 3.5}" class="ch-axis" text-anchor="end">${v === 0 ? '0' : esc(moneyShort(v))}</text>`;
   });
   const every = Math.ceil(n / 7);
   labels.forEach((lb, i) => { if (i % every === 0 || i === n - 1) g += `<text x="${x(i)}" y="${H - 6}" class="ch-axis" text-anchor="middle">${esc(lb)}</text>`; });
@@ -216,7 +244,7 @@ export function trendLine(lines, { labels = [], titles = labels, height = 180, a
   const ends = [];
   lines.forEach((l, li) => {
     const pts = l.values.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`);
-    if (li === 0 && n > 1) g += `<path d="M${pts.join('L')}L${x(n - 1)},${padT + plotH}L${x(0)},${padT + plotH}Z" fill="${l.color}" fill-opacity=".08"/>`;
+    if (li === 0 && n > 1) g += `<path d="M${pts.join('L')}L${x(n - 1)},${y(Math.max(0, minV))}L${x(0)},${y(Math.max(0, minV))}Z" fill="${l.color}" fill-opacity=".08"/>`;
     if (n > 1) g += `<path class="ch-line" pathLength="1" d="M${pts.join('L')}" stroke="${l.color}"/>`;
     const last = l.values[n - 1];
     g += `<circle class="ch-dot" cx="${x(n - 1)}" cy="${y(last)}" r="4.5" fill="${l.color}"/>`;
@@ -254,16 +282,17 @@ export function trendLine(lines, { labels = [], titles = labels, height = 180, a
 
 // ============================================================ Thanh hạn mức theo hũ
 /**
- * budgetBars(rows) — rows: [{ label, icon, color: 'var(--b1)', spent, limit }]
+ * budgetBars(rows) — rows: [{ label, icon, color: 'var(--b1)', spent, limit, saving? }] (saving: hũ để dành, vượt = đạt)
  * Thanh ngang: đã dùng / hạn mức. Vượt → đỏ, kèm chữ "Vượt …" (không chỉ dựa vào màu).
  */
 export function budgetBars(rows) {
   const wrap = h(`<div class="ch ch-budget"></div>`);
   rows.forEach((r, i) => {
     const ratio = r.limit ? r.spent / r.limit : 0;
-    const over = r.limit && r.spent > r.limit;
-    const warn = !over && ratio >= 0.85;
+    const over = r.limit && r.spent > r.limit && !r.saving;   // hũ để dành: vượt là tốt
+    const warn = !over && !r.saving && ratio >= 0.85;
     const state = !r.limit ? `<span class="ch-budget__state">Chưa đặt hạn mức</span>`
+      : r.saving && r.spent >= r.limit ? `<span class="ch-budget__state is-ok">Đạt${r.spent > r.limit ? ', dư ' + esc(moneyShort(r.spent - r.limit)) : ''}</span>`
       : over ? `<span class="ch-budget__state is-over">Vượt ${esc(moneyShort(r.spent - r.limit))}</span>`
         : `<span class="ch-budget__state${warn ? ' is-warn' : ''}">Còn ${esc(moneyShort(r.limit - r.spent))}</span>`;
     wrap.append(h(`<div class="ch-budget__row" style="--i:${i}">
@@ -275,5 +304,45 @@ export function budgetBars(rows) {
       <div class="ch-budget__foot">${state}<span class="ch-budget__pct num">${r.limit ? Math.round(ratio * 100) + '%' : ''}</span></div>
     </div>`));
   });
+  return wrap;
+}
+
+// ============================================================ Vòng tiến độ
+/**
+ * ring(pct, { size = 56, label = '', stroke = 6, color = 'var(--primary)', ariaLabel })
+ * pct: 0..1 (vượt 1 thì vẽ đầy). Dùng cho tiến độ mục tiêu và % hoàn thiện hồ sơ (Gói B import).
+ */
+export function ring(pct, { size = 56, label, stroke = 6, color = 'var(--primary)', ariaLabel } = {}) {
+  const p = Math.max(0, Math.min(1, Number(pct) || 0));
+  const sw = (stroke * 100) / size;           // nét theo đơn vị viewBox
+  const r = 50 - sw / 2 - 1;
+  const txt = label != null ? label : `${Math.round((Number(pct) || 0) * 100)}%`;
+  return h(`<div class="ch-ring" style="width:${size}px;height:${size}px" role="img" aria-label="${esc(ariaLabel || 'Tiến độ ' + txt)}">
+    <svg viewBox="0 0 100 100" width="${size}" height="${size}" aria-hidden="true">
+      <circle cx="50" cy="50" r="${r}" fill="none" class="ch-ring__track" stroke-width="${sw}"/>
+      ${p > 0 ? `<circle cx="50" cy="50" r="${r}" fill="none" stroke="${color}" stroke-width="${sw}" stroke-linecap="round"
+        pathLength="100" stroke-dasharray="${(p * 100).toFixed(2)} 100" transform="rotate(-90 50 50)" class="ch-ring__bar${reduced() ? '' : ' ch-ring__bar--anim'}"/>` : ''}
+    </svg><span class="ch-ring__label num" style="font-size:${Math.max(10, Math.round(size * 0.24))}px">${esc(txt)}</span></div>`);
+}
+
+// ============================================================ Thanh ngang chia phần
+/**
+ * stackBar(parts, { ariaLabel, showLegend = true, total })
+ * parts: [{ label, value, color, key? }] — thanh 10px chia theo tỉ lệ, khe 2px giữa các phần, chú giải kèm % (không chỉ dựa vào màu).
+ * total: mẫu số (mặc định Σ value); phần còn trống vẽ màu rãnh.
+ */
+export function stackBar(parts, { ariaLabel = 'Tỉ lệ', showLegend = true, total } = {}) {
+  const items = parts.filter((p) => p.value > 0);
+  const tot = total || items.reduce((s, p) => s + p.value, 0);
+  const wrap = h(`<div class="ch ch-stack"></div>`);
+  if (!tot) return wrap;
+  const used = items.reduce((s, p) => s + p.value, 0);
+  const bar = h(`<div class="ch-stack__bar" role="img" aria-label="${esc(ariaLabel + ': ' + items.map((p) => `${p.label} ${Math.round((p.value / tot) * 100)}%`).join(', '))}"></div>`);
+  items.forEach((p) => bar.append(h(`<span class="ch-stack__seg" style="flex:${p.value};background:${p.color}"></span>`)));
+  if (used < tot) bar.append(h(`<span class="ch-stack__seg is-empty" style="flex:${tot - used}"></span>`));
+  wrap.append(bar);
+  if (showLegend) {
+    wrap.append(h(`<div class="ch-keys ch-stack__keys">${items.map((p) => `<span class="ch-key"><i style="background:${p.color}"></i>${esc(p.label)} <b class="num">${Math.round((p.value / tot) * 100)}%</b></span>`).join('')}</div>`));
+  }
   return wrap;
 }
