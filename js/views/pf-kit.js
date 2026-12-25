@@ -6,10 +6,12 @@
 import * as PRESETS from '../data/presets.js';
 import { escapeHTML, money, moneyShort } from '../format.js';
 import { icon } from '../ui.js';
-import { bindMoneyInput, fmtMoneyInput } from './formulas.js';
+import { bindMoneyInput, fmtMoneyInput, parseMoney } from './formulas.js';
 
 export const esc = escapeHTML;
 export { money, moneyShort, icon, bindMoneyInput, fmtMoneyInput };
+/** Ô tiền → số VND, hiểu "45tr", "3tr5", "2 củ", "500k" (dùng parseAmount của parser). NT-14. */
+export const parseMoneyInput = parseMoney;
 
 const pad = (n) => String(n).padStart(2, '0');
 export const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -48,6 +50,38 @@ export const ACCOUNT_KINDS = [
 export const MEMBER_EMOJI = ['🙂', '👩', '👨', '👧', '👦', '🧒', '👶', '👵', '👴', '🧓', '💑', '🐶', '🐱', '👤'];
 export const FREQS = [{ id: 'week', name: 'Hằng tuần', per: 52 / 12 }, { id: 'month', name: 'Hằng tháng', per: 1 }, { id: 'quarter', name: 'Hằng quý', per: 1 / 3 }, { id: 'year', name: 'Hằng năm', per: 1 / 12 }];
 export const monthlyOf = (r) => (Number(r.amount) || 0) * (FREQS.find((f) => f.id === r.freq)?.per ?? 1) / (Number(r.interval) || 1);
+/** Chu kỳ khoản cố định ở khởi tạo (H2): kỳ học = {freq:'month', interval:6}. */
+export const FIXED_FREQS = [
+  { id: 'month', name: 'Hằng tháng', rec: { freq: 'month', interval: 1 } },
+  { id: 'ky', name: 'Mỗi kỳ (6 tháng)', rec: { freq: 'month', interval: 6 } },
+  { id: 'quarter', name: 'Hằng quý', rec: { freq: 'quarter', interval: 1 } },
+  { id: 'year', name: 'Hằng năm', rec: { freq: 'year', interval: 1 } },
+];
+/** Recurring → id chu kỳ ở khởi tạo. */
+export const fixedFreqOf = (r) => (r?.freq === 'year' ? 'year' : r?.freq === 'quarter' ? 'quarter' : r?.freq === 'month' && Number(r.interval) === 6 ? 'ky' : 'month');
+/**
+ * Trường lịch của Recurring theo chu kỳ, ngày và tháng đóng (1–12), tính từ hôm nay.
+ * Kỳ 6 tháng: store neo theo tháng của startDate, nên startDate = lần đóng gần nhất từ hôm nay trở đi
+ * (tháng cùng nhịp 6 tháng với tháng đóng). Quý, năm: neo theo `month`, startDate = hôm nay.
+ */
+export function fixedSchedule(freqId, day, month, now = new Date()) {
+  const f = FIXED_FREQS.find((x) => x.id === freqId) || FIXED_FREQS[0];
+  const d = Math.min(31, Math.max(1, Number(day) || 1));
+  const today = ymd(now);
+  const out = { ...f.rec, day: d, month: null, startDate: today };
+  if (f.id === 'month') return out;
+  const m = Math.min(12, Math.max(1, Number(month) || now.getMonth() + 1));
+  if (f.id === 'quarter' || f.id === 'year') { out.month = m; return out; }
+  for (let k = 0; k < 13; k++) {
+    const y = now.getFullYear(), mi = now.getMonth() + k;
+    const dt = new Date(y, mi, 1);
+    if (((dt.getMonth() + 1 - m) % 6 + 6) % 6 !== 0) continue;
+    const last = new Date(dt.getFullYear(), dt.getMonth() + 1, 0).getDate();
+    const s = ymd(new Date(dt.getFullYear(), dt.getMonth(), Math.min(d, last)));
+    if (s >= today) { out.startDate = s; out.month = m; return out; }
+  }
+  return out;
+}
 const WD = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'];
 export function freqLabel(r) {
   const d = Number(r.day) || 1;
@@ -55,6 +89,9 @@ export function freqLabel(r) {
   const dd = d >= 31 ? 'cuối tháng' : `ngày ${d}`;
   if (r.freq === 'year') return `Hằng năm · ${d >= 31 ? 'cuối' : d}/${r.month || 1}`;
   if (r.freq === 'quarter') return `Hằng quý · ${dd}`;
+  const iv = Math.max(1, Number(r.interval) || 1);
+  if (iv === 6) return `Mỗi kỳ (6 tháng) · ${dd}`;
+  if (iv > 1) return `Mỗi ${iv} tháng · ${dd}`;
   return `Hằng tháng · ${dd}`;
 }
 
@@ -354,7 +391,7 @@ export function switchHTML(key, on, label) {
   return `<button type="button" class="switch" role="switch" aria-checked="${!!on}" data-switch="${key}" aria-label="${esc(label)}"><span></span></button>`;
 }
 export function moneyIn(root, sel) {
-  const el = root.querySelector(sel); const st = { v: Number(String(el?.value || '').replace(/\D/g, '')) || 0 };
+  const el = root.querySelector(sel); const st = { v: parseMoney(el?.value || '') };
   if (el) bindMoneyInput(el, (n) => { st.v = n; });
   return () => st.v;
 }

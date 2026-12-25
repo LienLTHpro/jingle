@@ -1,6 +1,6 @@
 // Hạn mức (#/budgets) — trần chi tiêu theo hạng mục, thành viên, thẻ. Dùng song song với hũ (công thức chia theo %).
 import { suggestBudgets } from '../goals.js';
-import { data, esc, money, moneyShort, icon, pageHead, moneyField, chipGroup, bindChips, moneyIn, budgetName, ymd, NECESSITY } from './pf-kit.js';
+import { data, esc, money, moneyShort, icon, pageHead, moneyField, chipGroup, bindChips, moneyIn, budgetName, ymd, NECESSITY, parseMoneyInput, bindMoneyInput } from './pf-kit.js';
 
 const SCOPES = [{ id: 'category', name: 'Hạng mục' }, { id: 'member', name: 'Thành viên' }, { id: 'tag', name: 'Thẻ / chuyến đi' }, { id: 'necessity', name: 'Mức cần thiết' }, { id: 'total', name: 'Tổng' }];
 
@@ -113,6 +113,7 @@ export function render(root, ctx) {
         }).join('')}</div>
         <div class="sheet__actions"><button class="btn btn--primary btn--block" data-save>Lưu các hạn mức đã chọn</button></div>`,
     });
+    sh.body.querySelectorAll('[data-amt]').forEach((i) => bindMoneyInput(i, () => {}));
     sh.body.addEventListener('click', (e) => {
       const t = e.target.closest('[data-tick]');
       if (t) { const x = picks[Number(t.dataset.tick)]; x.on = !x.on; t.setAttribute('aria-checked', String(x.on)); return; }
@@ -120,7 +121,7 @@ export function render(root, ctx) {
       let n = 0;
       picks.forEach((x, i) => {
         if (!x.on) return;
-        const amt = Number(String(sh.body.querySelector(`[data-amt="${i}"]`).value).replace(/\D/g, '')) || 0; if (!amt) return;
+        const amt = parseMoneyInput(sh.body.querySelector(`[data-amt="${i}"]`).value); if (!amt) return;
         const ex = existing[x.refId];
         D.saveBudget(ex ? { ...ex, amount: amt } : { scope: 'category', refId: x.refId, amount: amt, period: 'month', rollover: false }); n++;
       });

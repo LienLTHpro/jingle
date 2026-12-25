@@ -3,6 +3,7 @@
 import { escapeHTML, money, moneyShort } from '../format.js';
 import { icon } from '../ui.js';
 import { GOAL_TYPES, BUCKET_COLORS } from '../data/presets.js';
+import { parseAmount } from '../parser.js';
 
 const esc = escapeHTML;
 const rid = (p = 'b') => p + '-' + Math.random().toString(36).slice(2, 8) + Date.now().toString(36).slice(-3);
@@ -36,22 +37,63 @@ export function formulaLegendHTML(f) {
 }
 const safeColor = (c) => (BUCKET_COLORS.includes(c) ? c : 'b1');
 
-/** Chuỗi số → số nguyên (bỏ mọi ký tự không phải chữ số). */
-export function parseMoney(s) { const d = String(s ?? '').replace(/\D/g, ''); return d ? Number(d) : 0; }
+/** Chuỗi có chữ chỉ đơn vị tiền kiểu Việt (tr, triệu, k, nghìn, ngàn, củ, tỷ, lít, xị…). */
+const HAS_WORD = /[a-zA-ZÀ-ỹđĐ]/;
+/**
+ * Chuỗi ô tiền → số nguyên VND (NT-14). Có chữ ("45tr", "3tr5", "2 củ", "500k") thì dùng parseAmount của parser;
+ * chỉ có số ("45.000.000", "45000") thì giữ nguyên các chữ số. Không hiểu → 0.
+ */
+export function parseMoney(s) {
+  const str = String(s ?? '').trim();
+  if (!str) return 0;
+  if (HAS_WORD.test(str)) {
+    try { const v = parseAmount(str); return Number.isFinite(v) && v > 0 ? Math.round(v) : 0; } catch { return 0; }
+  }
+  const d = str.replace(/\D/g, '');
+  return d ? Number(d) : 0;
+}
 const nf = new Intl.NumberFormat('vi-VN');
 export function fmtMoneyInput(n) { return n ? nf.format(n) : ''; }
 
-/** Gắn định dạng tiền cho ô nhập: tự chèn dấu chấm khi gõ, gọi onChange(số). */
+/**
+ * Gắn định dạng tiền cho ô nhập: tự chèn dấu chấm khi gõ số, gọi onChange(số).
+ * Gõ kèm chữ ("45tr") thì giữ nguyên chữ người dùng gõ, hiện xem trước "= 45.000.000đ" ngay dưới ô,
+ * rời ô thì đổi thành số đã định dạng.
+ */
 export function bindMoneyInput(input, onChange) {
   input.setAttribute('inputmode', 'numeric');
   input.setAttribute('autocomplete', 'off');
+  let pv = null;
+  const preview = (txt, bad) => {
+    if (!pv) {
+      pv = document.createElement('p');
+      pv.className = 'money-preview';
+      pv.setAttribute('aria-live', 'polite');
+      const host = input.closest('.pf-money, .ob-money, .ob-q__box, .fx-value__box, .pf-ob-money') || input;
+      host.insertAdjacentElement('afterend', pv);
+    }
+    pv.textContent = txt; pv.hidden = !txt; pv.classList.toggle('is-bad', !!bad);
+  };
   input.addEventListener('input', () => {
-    const fromEnd = input.value.length - (input.selectionEnd ?? input.value.length);
-    const n = parseMoney(input.value);
+    const raw = input.value;
+    if (HAS_WORD.test(raw)) {
+      const n = parseMoney(raw);
+      preview(n ? `= ${nf.format(n)}đ` : 'Chưa hiểu số tiền, VD: 45tr, 3tr5, 500k', !n);
+      onChange?.(n);
+      return;
+    }
+    if (pv) preview('');
+    const fromEnd = raw.length - (input.selectionEnd ?? raw.length);
+    const n = parseMoney(raw);
     input.value = fmtMoneyInput(n);
     const pos = Math.max(0, input.value.length - fromEnd);
     try { input.setSelectionRange(pos, pos); } catch { /* bỏ qua */ }
     onChange?.(n);
+  });
+  input.addEventListener('blur', () => {
+    if (!HAS_WORD.test(input.value)) return;
+    const n = parseMoney(input.value);
+    if (n) { input.value = fmtMoneyInput(n); preview(''); }
   });
 }
 
@@ -159,6 +201,25 @@ export function copyOf(f, author = '') {
   return { ...c, builtin: false, name: `${f.name} (của tôi)`, author };
 }
 
+const fold = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').toLowerCase();
+const BUCKET_GUESS = [
+  [/huu/, '🌅', ['tiet-kiem'], 'nghi-huu'], [/du hoc/, '🎓', ['tiet-kiem'], 'du-hoc'], [/du phong|khan cap/, '🛟', ['tiet-kiem'], 'quy-du-phong'],
+  [/mua nha|quy nha|nha moi/, '🏡', ['tiet-kiem'], 'mua-nha'], [/mua xe|quy xe|\bxe\b/, '🚗', ['tiet-kiem'], 'mua-xe'],
+  [/tiet kiem|de danh|quy|tich luy|dau tu/, '🐷', ['tiet-kiem'], null], [/du lich|di choi/, '✈️', [], null],
+  [/an uong|an\b/, '🍜', ['an-uong'], null], [/hoc|giao duc|phat trien/, '📚', ['hoc-tap'], null], [/thiet yeu|nhu cau|sinh hoat/, '🏠', [], null],
+  [/huong thu|giai tri|vui choi/, '🎉', ['giai-tri'], null], [/cho di|tu thien|hieu hi/, '🤲', ['hieu-hi', 'tu-thien'], null],
+];
+/** Gợi ý icon, hạng mục và mục tiêu theo tên hũ mới (khi người dùng đồng ý "Đổi luôn"). */
+export function guessBucket(name, goals = []) {
+  const n = fold(name);
+  const hit = BUCKET_GUESS.find(([re]) => re.test(n));
+  if (!hit) return { icon: '💰', categoryIds: [], goalIds: [] };
+  const [, ic, cats, gtype] = hit;
+  const goalIds = gtype ? goals.filter((g) => g.type === gtype).map((g) => g.id).slice(0, 1) : [];
+  // hũ quỹ gắn mục tiêu cụ thể thì không cần giữ 'tiet-kiem' (để quỹ khác không bị dồn vào)
+  return { icon: ic, categoryIds: goalIds.length ? [] : [...cats], goalIds };
+}
+
 /**
  * Vẽ trình chỉnh sửa vào host.
  * opts: { title, onSaved(formula, {use}), onCancel(), overlay: bool }
@@ -168,12 +229,19 @@ export function mountEditor(host, ctx, initial, opts = {}) {
   const income = Number(store.settings().monthlyIncome) || 0;
   const chiCats = store.categories('chi');
   const d = clone(initial);
-  d.buckets = (d.buckets || []).map((b) => ({ ...b, id: b.id || rid(), categoryIds: [...(b.categoryIds || [])] }));
+  d.buckets = (d.buckets || []).map((b) => ({ ...b, id: b.id || rid(), categoryIds: [...(b.categoryIds || [])], goalIds: [...(Array.isArray(b.goalIds) ? b.goalIds : [])] }));
+  const goals = (() => { try { return typeof store.goals === 'function' ? store.goals().filter((g) => g.status !== 'done') : []; } catch { return []; } })();
+  const origName = Object.fromEntries(d.buckets.map((b) => [b.id, b.name || '']));
   let emojiFor = null;
   let dirty = false;
 
   const amountMax = (b) => Math.max(Math.ceil(Math.max(income, Number(b.value) || 0, 20e6) / 1e6) * 1e6, 1e6);
   const owner = (catId) => d.buckets.find((b) => b.categoryIds.includes(catId));
+  const goalOwner = (gid) => d.buckets.find((b) => (b.goalIds || []).includes(gid));
+  const catName = (id) => chiCats.find((c) => c.id === id)?.name || id;
+  /** Hũ quỹ (H1.5): có goalIds, hoặc chứa 'tiet-kiem'. Cảnh báo khi hũ quỹ chứa hạng mục chi tiêu (NT-29). */
+  const isFund = (b) => (b.goalIds || []).length > 0 || b.categoryIds.includes('tiet-kiem') || /^(quy|tiet kiem|de danh|tich luy)\b/.test(fold(b.name).trim());
+  const spendCats = (b) => b.categoryIds.filter((c) => c !== 'tiet-kiem');
 
   function bucketHTML(b) {
     const c = safeColor(b.color);
@@ -193,6 +261,9 @@ export function mountEditor(host, ctx, initial, opts = {}) {
         <label class="fx-value__box"><input class="num" data-f="value" ${isAmt ? 'inputmode="numeric"' : 'inputmode="decimal"'} value="${isAmt ? fmtMoneyInput(val) : val}" aria-label="${isAmt ? 'Số tiền mỗi tháng' : 'Phần trăm'}"><span>${isAmt ? 'đ' : '%'}</span></label>
       </div>
       <p class="hint fx-value__hint" data-hint>${valueHint(b)}</p>
+      ${goals.length ? `<div class="field-label fx-cats-label">Hũ quỹ cho mục tiêu <span class="hint">· tiền để dành gắn mục tiêu này vào hũ này</span></div>
+      <div class="chips fx-goals">${goals.map((g) => { const o = goalOwner(g.id); const mine = o && o.id === b.id; return `<button class="chip fx-cat${!mine && o ? ' is-taken' : ''}" data-act="goal-link" data-gid="${esc(g.id)}" aria-pressed="${!!mine}"${!mine && o ? ` title="Đang ở hũ ${esc(o.name)}"` : ''}>${esc(g.icon || '🎯')} ${esc(g.title)}</button>`; }).join('')}</div>` : ''}
+      ${isFund(b) && spendCats(b).length ? `<p class="fx-warn" role="note">⚠️ Hũ để dành này đang chứa hạng mục chi tiêu (${esc(spendCats(b).slice(0, 3).map(catName).join(', '))}${spendCats(b).length > 3 ? '…' : ''}). Chi tiêu các mục đó sẽ bị trừ vào quỹ. Nên chuyển chúng sang hũ khác.</p>` : ''}
       <div class="field-label fx-cats-label">Hạng mục trong hũ <span class="hint">· chọn ở hũ này sẽ bỏ ở hũ khác</span></div>
       <div class="chips">${chiCats.map((cat) => {
         const o = owner(cat.id);
@@ -230,7 +301,7 @@ export function mountEditor(host, ctx, initial, opts = {}) {
         <h1>${esc(opts.title || (d.id ? 'Sửa công thức' : 'Công thức mới'))}</h1>
       </header>
       <div class="card fx-meta">
-        <div class="field"><label for="fx-name">Tên công thức</label><input id="fx-name" class="input" data-f="fname" maxlength="60" placeholder="VD: Công thức nhà Li" value="${esc(d.name)}"></div>
+        <div class="field"><label for="fx-name">Tên công thức</label><input id="fx-name" class="input" data-f="fname" maxlength="60" placeholder="VD: Công thức nhà mình" value="${esc(d.name)}"></div>
         <div class="field"><label for="fx-desc">Mô tả ngắn</label><textarea id="fx-desc" class="textarea fx-desc" data-f="fdesc" maxlength="300" placeholder="Công thức này hợp với ai, ưu tiên điều gì…">${esc(d.description || '')}</textarea></div>
         <div class="field-label">Hợp với mục tiêu</div>
         <div class="chips chips--scroll fx-goal-chips">${GOAL_TYPES.map((g) => `<button class="chip" data-act="goal" data-g="${g.id}" aria-pressed="${d.goalType === g.id}">${g.icon} ${esc(g.name)}</button>`).join('')}</div>
@@ -309,6 +380,12 @@ export function mountEditor(host, ctx, initial, opts = {}) {
         else b.value = income ? Math.round((Number(b.value) || 0) / income * 100) : 0;
         b.mode = m; break;
       }
+      case 'goal-link': {
+        const gid = t.dataset.gid;
+        if ((b.goalIds || []).includes(gid)) b.goalIds = b.goalIds.filter((x) => x !== gid);
+        else { d.buckets.forEach((x) => { x.goalIds = (x.goalIds || []).filter((g) => g !== gid); }); b.goalIds = [...(b.goalIds || []), gid]; }
+        break;
+      }
       case 'cat': {
         const id = t.dataset.cat;
         if (b.categoryIds.includes(id)) b.categoryIds = b.categoryIds.filter((x) => x !== id);
@@ -333,7 +410,7 @@ export function mountEditor(host, ctx, initial, opts = {}) {
       box.value = b.mode === 'amount' ? fmtMoneyInput(b.value) : b.value;
     } else if (f === 'value') {
       if (b.mode === 'amount') {
-        const n = parseMoney(t.value); b.value = n; t.value = fmtMoneyInput(n);
+        const n = parseMoney(t.value); b.value = n; if (!/[a-zà-ỹđ]/i.test(t.value)) t.value = fmtMoneyInput(n);
         const r = card.querySelector('[data-f="range"]'); if (n > Number(r.max)) r.max = String(amountMax(b)); r.value = n;
       } else {
         let v = parseFloat(String(t.value).replace(',', '.'));
@@ -345,7 +422,24 @@ export function mountEditor(host, ctx, initial, opts = {}) {
     card.querySelector('[data-hint]').innerHTML = valueHint(b);
     refreshTotal();
   });
-  host.addEventListener('change', (e) => {
+  host.addEventListener('change', async (e) => {
+    const t0 = e.target;
+    // NT-29: đổi tên hũ thì hỏi có đổi luôn icon và hạng mục không (tránh "Quỹ nghỉ hưu" vẫn chứa "Học tập")
+    if (t0.dataset.f === 'name') {
+      const b = bucketById(t0.closest('[data-b]')?.dataset.b); if (!b) return;
+      const before = origName[b.id] || '';
+      const now = (b.name || '').trim();
+      if (!before || !now || before.trim() === now) { origName[b.id] = now; return; }
+      origName[b.id] = now;
+      if (!b.categoryIds.length && (!b.icon || b.icon === '💰')) return;
+      const ok = await ui.confirm({ title: 'Đổi luôn icon và hạng mục?', message: `Hũ "${before}" đổi tên thành "${now}". Đổi icon theo tên mới và bỏ các hạng mục cũ (${b.categoryIds.map(catName).slice(0, 4).join(', ') || 'không có'}) để chọn lại?`, okText: 'Đổi luôn', cancelText: 'Giữ nguyên' });
+      if (!ok) return;
+      const g = guessBucket(now, goals);
+      b.icon = g.icon; b.categoryIds = g.categoryIds;
+      if (g.goalIds.length) { d.buckets.forEach((x) => { x.goalIds = (x.goalIds || []).filter((id) => !g.goalIds.includes(id)); }); b.goalIds = g.goalIds; }
+      dirty = true; draw();
+      return;
+    }
     // ô % : chuẩn hóa lại hiển thị sau khi gõ xong (VD "120" → "100")
     const t = e.target; if (t.dataset.f !== 'value') return;
     const b = bucketById(t.closest('[data-b]')?.dataset.b);
