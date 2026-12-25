@@ -89,3 +89,108 @@ export const GOAL_TYPES = [
 ];
 
 export const BUCKET_COLORS = ['b1', 'b2', 'b3', 'b4', 'b5', 'b6', 'b7', 'b8'];
+
+// ======================================================================
+// Bản 2 — hằng số dùng chung (Gói A sở hữu; Gói B, C chỉ import). Xem docs/PRODUCT_V2.md mục 6.4.
+// ======================================================================
+
+export const RELATIONS = [
+  { id: 'ban-than', name: 'Bản thân', icon: '🙂', words: ['mình', 'tôi', 'tớ', 'tui', 'bản thân'] },
+  { id: 'vo-chong', name: 'Vợ/chồng', icon: '💑', words: ['vợ', 'chồng', 'ông xã', 'bà xã', 'anh nhà', 'nhà mình'] },
+  { id: 'con', name: 'Con', icon: '🧒', words: ['con', 'bé', 'cu', 'con gái', 'con trai'] },
+  { id: 'bo-me', name: 'Bố mẹ', icon: '👵', words: ['bố', 'mẹ', 'ba', 'má', 'bố mẹ', 'ba mẹ', 'bố mẹ chồng', 'bố mẹ vợ', 'ông bà nội', 'ông bà ngoại'] },
+  { id: 'ong-ba', name: 'Ông bà', icon: '🧓', words: ['ông', 'bà', 'ông bà'] },
+  { id: 'anh-chi-em', name: 'Anh chị em', icon: '🧑‍🤝‍🧑', words: ['anh', 'chị', 'em', 'anh trai', 'chị gái', 'em gái', 'em trai'] },
+  { id: 'khac', name: 'Khác', icon: '👤', words: [] },
+];
+
+export const NECESSITY = [
+  { id: 'thiet-yeu', name: 'Thiết yếu', icon: '🟢', hint: 'Không chi thì ảnh hưởng cuộc sống' },
+  { id: 'nen-co', name: 'Nên có', icon: '🔵', hint: 'Có ích, cắt được khi cần' },
+  { id: 'mong-muon', name: 'Mong muốn', icon: '🟡', hint: 'Cho vui, cho thích' },
+  { id: 'boc-dong', name: 'Bốc đồng', icon: '🔴', hint: 'Không định mua mà vẫn mua' },
+];
+
+export const MOODS = [
+  { id: 'vui', name: 'Vui', icon: '😊' },
+  { id: 'binh-thuong', name: 'Bình thường', icon: '😐' },
+  { id: 'met', name: 'Mệt, căng thẳng', icon: '😮‍💨' },
+  { id: 'buon', name: 'Buồn, chán', icon: '😔' },
+  { id: 'tu-thuong', name: 'Tự thưởng', icon: '🎁' },
+  { id: 'khuyen-mai', name: 'Khuyến mãi', icon: '🏷️' },
+];
+
+/** necessity, fixed, forWho mặc định theo hạng mục. forWho: 'ca-nha'|'me'|'child'|'khac'|null ('child' = con duy nhất nếu chỉ có 1 con). */
+export const CATEGORY_DEFAULTS = {
+  'an-uong': { necessity: 'nen-co', fixed: false, forWho: 'me' },
+  'di-cho': { necessity: 'thiet-yeu', fixed: false, forWho: 'ca-nha' },
+  'nha-cua': { necessity: 'thiet-yeu', fixed: true, forWho: 'ca-nha' },
+  'hoa-don': { necessity: 'thiet-yeu', fixed: true, forWho: 'ca-nha' },
+  'di-lai': { necessity: 'thiet-yeu', fixed: false, forWho: 'me' },
+  'con-cai': { necessity: 'thiet-yeu', fixed: false, forWho: 'child' },
+  'bao-hiem': { necessity: 'thiet-yeu', fixed: true, forWho: null },
+  'suc-khoe': { necessity: 'thiet-yeu', fixed: false, forWho: 'me' },
+  'hoc-tap': { necessity: 'nen-co', fixed: false, forWho: 'me' },
+  'mua-sam': { necessity: 'mong-muon', fixed: false, forWho: 'me' },
+  'giai-tri': { necessity: 'mong-muon', fixed: false, forWho: 'me' },
+  'hieu-hi': { necessity: 'nen-co', fixed: false, forWho: 'khac' },
+  'tu-thien': { necessity: 'nen-co', fixed: false, forWho: 'khac' },
+  'tiet-kiem': { necessity: null, fixed: false, forWho: null },
+  'tra-no': { necessity: 'thiet-yeu', fixed: true, forWho: null },
+  'khac-chi': { necessity: null, fixed: false, forWho: null },
+};
+
+/** Ghi đè mức cần thiết theo từ khóa trong ghi chú (so bỏ dấu). */
+export const NECESSITY_KEYWORDS = {
+  'mong-muon': ['trà sữa', 'cà phê', 'cafe', 'nhậu', 'bia', 'lẩu', 'nướng', 'ăn vặt', 'đồ chơi', 'netflix', 'spotify', 'game'],
+  'thiet-yeu': ['cơm trưa', 'ăn sáng', 'thuốc', 'học phí', 'sữa', 'bỉm', 'xăng', 'gạo'],
+  'nen-co': ['grab', 'taxi', 'gym', 'yoga', 'khóa học', 'sách'],
+};
+
+export const FIXED_CATS = ['nha-cua', 'hoa-don', 'bao-hiem', 'tra-no'];
+export const ASK_WHO_CATS = ['mua-sam', 'suc-khoe', 'hoc-tap', 'giai-tri', 'con-cai'];
+export const LIKELY_RECURRING_CATS = ['hoa-don', 'bao-hiem', 'nha-cua', 'tra-no'];
+/** Hạng mục "mơ hồ" — hỏi mức cần thiết khi chưa có luật học. */
+export const VAGUE_NECESSITY_CATS = ['an-uong', 'mua-sam', 'khac-chi'];
+
+export const KNOWN_PLACES = ['Winmart', 'WinMart+', 'Bách Hóa Xanh', 'Co.op Mart', 'Aeon', 'Lotte Mart', 'Big C', 'GO!', 'Circle K',
+  'Highlands', 'Phúc Long', 'Starbucks', 'The Coffee House', 'Katinat', 'Shopee', 'Lazada', 'Tiki', 'TikTok Shop',
+  'Grab', 'Be', 'Xanh SM', 'Long Châu', 'Pharmacity', 'An Khang', 'Điện Máy Xanh', 'Thế Giới Di Động', 'FPT Shop',
+  'Vinmec', 'Netflix', 'Spotify', 'YouTube', 'Google One', 'iCloud', 'CGV', 'Lotte Cinema', 'MoMo', 'ZaloPay'];
+
+export const SUBSCRIPTION_HINTS = ['netflix', 'spotify', 'youtube premium', 'google one', 'icloud', 'apple music', 'chatgpt', 'claude', 'fpt play', 'vieon', 'k+'];
+
+/** Chip ở bước khởi tạo 6. */
+export const COMMON_FIXED = [
+  { id: 'tien-nha', name: 'Tiền nhà', icon: '🏠', categoryId: 'nha-cua', kind: 'bill', defaultDay: 5 },
+  { id: 'dien', name: 'Điện', icon: '💡', categoryId: 'hoa-don', kind: 'bill', defaultDay: 15, amountVaries: true },
+  { id: 'nuoc', name: 'Nước', icon: '🚰', categoryId: 'hoa-don', kind: 'bill', defaultDay: 15, amountVaries: true },
+  { id: 'internet', name: 'Internet', icon: '🌐', categoryId: 'hoa-don', kind: 'bill', defaultDay: 10 },
+  { id: 'dien-thoai', name: 'Điện thoại', icon: '📱', categoryId: 'hoa-don', kind: 'bill', defaultDay: 10 },
+  { id: 'hoc-phi', name: 'Học phí', icon: '🎒', categoryId: 'con-cai', kind: 'bill', defaultDay: 10 },
+  { id: 'bao-hiem', name: 'Bảo hiểm', icon: '🛡️', categoryId: 'bao-hiem', kind: 'insurance', defaultDay: 1 },
+  { id: 'tra-gop', name: 'Trả góp', icon: '💳', categoryId: 'tra-no', kind: 'debt', defaultDay: 25 },
+  { id: 'gui-xe', name: 'Gửi xe', icon: '🅿️', categoryId: 'di-lai', kind: 'bill', defaultDay: 1 },
+];
+
+/** Đơn giá giả định tham khảo cho suggestBudgets — người dùng sửa được. */
+export const HABIT_PRICES = { meal: 60000, coffee: 35000, motorbikeMonth: 300000, eventGift: 500000 };
+
+/** Loại ví (Account.kind). spendable mặc định = true trừ tiết kiệm / đầu tư. */
+export const ACCOUNT_KINDS = [
+  { id: 'tien-mat', name: 'Tiền mặt', icon: '💵' },
+  { id: 'ngan-hang', name: 'Ngân hàng', icon: '🏦' },
+  { id: 'vi-dien-tu', name: 'Ví điện tử', icon: '📱' },
+  { id: 'the-tin-dung', name: 'Thẻ tín dụng', icon: '💳' },
+  { id: 'tiet-kiem', name: 'Sổ tiết kiệm', icon: '🐷' },
+  { id: 'dau-tu', name: 'Đầu tư', icon: '📈' },
+  { id: 'khac', name: 'Khác', icon: '👛' },
+];
+
+/** Chu kỳ lặp lại (Recurring.freq) — nhãn hiển thị. */
+export const FREQS = [
+  { id: 'week', name: 'Hằng tuần' },
+  { id: 'month', name: 'Hằng tháng' },
+  { id: 'quarter', name: 'Hằng quý' },
+  { id: 'year', name: 'Hằng năm' },
+];
