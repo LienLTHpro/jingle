@@ -103,7 +103,7 @@ test('đủ cột, UTF-8 BOM, tiếng Việt giữ nguyên, phần của tôi = 
   const ctx = { categories: [{ id: 'an-uong', name: 'Ăn uống' }, { id: 'luong', name: 'Lương' }], accounts: [{ id: 'tm', name: 'Tiền mặt' }], sources: [{ id: 'nh', name: 'Ngân hàng' }], members: [{ id: 'me', name: 'Mình' }] };
   const rows = exportRows(txs, ctx);
   assert.deepEqual(rows[0], EXPORT_HEADERS);
-  assert.equal(rows[0].length, 14);
+  assert.equal(rows[0].length, 16); // đợt 2.1 (đổi có chủ đích): + 'Chia đều (tháng)', 'Mục tiêu'
   assert.deepEqual(rows[1].slice(0, 6), ['01/12/2026', '', 'Thu', 25000000, '', 'Lương']);
   assert.deepEqual(rows[2].slice(3, 13), [600000, 300000, 'Ăn uống', 'Lẩu, chia đôi', 'Tiền mặt', 'Mình', 'Mong muốn', 'Không', 'Manwah', 'ban-be']);
   const csv = exportTransactionsCSV(txs, ctx);
@@ -111,6 +111,34 @@ test('đủ cột, UTF-8 BOM, tiếng Việt giữ nguyên, phần của tôi = 
   assert.ok(csv.includes('"Lẩu, chia đôi"'));
   assert.equal(Buffer.from(csv, 'utf8').subarray(0, 3).toString('hex'), 'efbbbf');
   assert.equal(exportFileName(new Date(2026, 11, 5)), 'jingle-20261205.csv');
+});
+
+test('đợt 2.1: xuất "Để dành" (cả dữ liệu cũ chi + tiet-kiem), mục tiêu, cột chia đều', () => {
+  const txs = [
+    { id: 'd', type: 'de-danh', amount: 10e6, categoryId: 'tiet-kiem', goalId: 'g1', note: 'Chuyển vào quỹ du học', date: '2026-12-05', accountId: 'tm', toAccountId: 'so' },
+    { id: 'o', type: 'chi', amount: 2e6, categoryId: 'tiet-kiem', note: 'Gửi tiết kiệm', date: '2026-12-06', accountId: 'tm' },
+    { id: 'h', type: 'chi', amount: 48e6, categoryId: 'hoc-tap', note: 'Học phí kỳ', date: '2026-12-07', spreadMonths: 6 },
+    { id: 'b', type: 'chi', amount: 24e6, categoryId: 'bao-hiem', note: 'Bảo hiểm năm', date: '2026-12-08', recurringId: 'bh' },
+    { id: 's', type: 'thu', amount: 100000, categoryId: 'khac-thu', settlesTxId: 'x', date: '2026-12-09' },
+  ];
+  const ctx = { categories: [{ id: 'tiet-kiem', name: 'Tiết kiệm, đầu tư' }], accounts: [{ id: 'tm', name: 'Tiền mặt' }, { id: 'so', name: 'Sổ tiết kiệm' }],
+    goals: [{ id: 'g1', title: 'Du học Mỹ' }], recurrings: [{ id: 'bh', name: 'Bảo hiểm', freq: 'year' }] };
+  const rows = exportRows(txs, ctx);
+  const H = Object.fromEntries(EXPORT_HEADERS.map((h, i) => [h, i]));
+  assert.equal(rows[1][H['Loại']], 'Để dành'); assert.equal(rows[1][H['Mục tiêu']], 'Du học Mỹ'); assert.equal(rows[1][H['Ví']], 'Tiền mặt → Sổ tiết kiệm');
+  assert.equal(rows[1][H['Phần của tôi']], '');
+  assert.equal(rows[2][H['Loại']], 'Để dành');
+  assert.equal(rows[3][H['Chia đều (tháng)']], 6);
+  assert.equal(rows[4][H['Chia đều (tháng)']], 12);
+  assert.equal(rows[5][H['Loại']], 'Thu (nhận lại tiền chia)');
+  assert.ok(!exportTransactionsCSV(txs, ctx).includes('Người ngoài'));
+});
+test('đợt 2.1: nhập sao kê chỉ ra chi/thu (không tạo để dành), dữ liệu hỏng không làm vỡ xuất', () => {
+  const r = parseCSV('Ngày,Diễn giải,Ghi nợ,Ghi có\n01/12/2026,Gui tiet kiem online,5.000.000,\n02/12/2026,Luong,,20.000.000\n');
+  const rows = buildImportRows(r, guessColumns(r[0], r.slice(1)));
+  assert.deepEqual(rows.map((x) => x.type), ['chi', 'thu']);
+  assert.doesNotThrow(() => exportRows([null, { id: 1 }, { id: 2, type: 'chi', amount: 1, date: '2026-12-01' }], {}));
+  assert.equal(exportRows([{ id: 2, type: 'chi', amount: 1, date: '2026-12-01', forWho: 'khac' }], {})[1][8], 'Người khác');
 });
 
 console.log(`\n${pass} đạt, ${fail} lỗi`);

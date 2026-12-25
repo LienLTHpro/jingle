@@ -3,6 +3,8 @@
 //   • exportTransactionsCSV: file mở bằng Excel thấy đúng dấu tiếng Việt (UTF-8 có BOM, CRLF).
 //   • Sao kê ngân hàng: tìm dòng tiêu đề, đoán cột (tiếng Việt + tiếng Anh), đọc số tiền và ngày kiểu VN, mã chống trùng importRef.
 
+import * as PRESETS from './data/presets.js';
+
 export const BOM = '\uFEFF';
 const fold = (s) => String(s ?? '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/\s+/g, ' ').trim();
 
@@ -55,31 +57,41 @@ export function toCSV(rows, { bom = true } = {}) {
 }
 
 // ---------------------------------------------------------------- Xuất giao dịch
-export const EXPORT_HEADERS = ['Ngày', 'Giờ', 'Loại', 'Số tiền', 'Phần của tôi', 'Hạng mục', 'Ghi chú', 'Ví', 'Chi cho', 'Mức cần thiết', 'Cố định', 'Nơi chi', 'Thẻ', 'Định kỳ'];
-const TYPE_LABEL = { chi: 'Chi', thu: 'Thu', chuyen: 'Chuyển ví', 'dieu-chinh': 'Điều chỉnh' };
+// Đợt 2.1: thêm cột "Chia đều (tháng)" (H2) và "Mục tiêu" (để dành có gắn mục tiêu, H1) ở cuối để không lệch cột cũ.
+export const EXPORT_HEADERS = ['Ngày', 'Giờ', 'Loại', 'Số tiền', 'Phần của tôi', 'Hạng mục', 'Ghi chú', 'Ví', 'Chi cho', 'Mức cần thiết', 'Cố định', 'Nơi chi', 'Thẻ', 'Định kỳ', 'Chia đều (tháng)', 'Mục tiêu'];
+const TYPE_LABEL = { chi: 'Chi', thu: 'Thu', 'de-danh': 'Để dành', chuyen: 'Chuyển ví', 'dieu-chinh': 'Điều chỉnh' };
 const NEC_LABEL = { 'thiet-yeu': 'Thiết yếu', 'nen-co': 'Nên có', 'mong-muon': 'Mong muốn', 'boc-dong': 'Bốc đồng' };
-const WHO_LABEL = { 'ca-nha': 'Cả nhà', khac: 'Người ngoài' };
+const WHO_LABEL = { 'ca-nha': 'Cả nhà', khac: 'Người khác' };
+const isSavingTx = typeof PRESETS.isSaving === 'function' ? PRESETS.isSaving : (t) => !!t && (t.type === 'de-danh' || (t.type === 'chi' && t.categoryId === 'tiet-kiem'));
+const spreadOf = typeof PRESETS.spreadMonthsOf === 'function' ? PRESETS.spreadMonthsOf : (t) => {
+  const n = Number(t?.spreadMonths); return Number.isInteger(n) && n >= 2 && n <= 24 ? n : 1;
+};
+/** Nhãn loại khi xuất: để dành (cả dữ liệu cũ chi + tiet-kiem), tiền chia được trả lại. */
+const typeLabel = (t) => (isSavingTx(t) ? TYPE_LABEL['de-danh'] : t.type === 'thu' && t.settlesTxId ? 'Thu (nhận lại tiền chia)' : TYPE_LABEL[t.type] || t.type);
 
 /**
  * exportRows(txs, { categories, accounts, sources, members, recurrings }) → string[][] (có dòng tiêu đề)
  * Ngày dạng DD/MM/YYYY (Excel VN hiểu là ngày). "Phần của tôi" = effectiveAmount.
  */
-export function exportRows(txs, { categories = [], accounts = [], sources = [], members = [], recurrings = [] } = {}) {
-  const by = (a) => new Map(a.map((x) => [x.id, x]));
-  const C = by(categories), A = by([...sources, ...accounts]), M = by(members), Rc = by(recurrings);
+export function exportRows(txs, { categories = [], accounts = [], sources = [], members = [], recurrings = [], goals = [] } = {}) {
+  const by = (a) => new Map((a || []).filter(Boolean).map((x) => [x.id, x]));
+  const C = by(categories), A = by([...(sources || []), ...(accounts || [])]), M = by(members), Rc = by(recurrings), Gl = by(goals);
+  const recs = (recurrings || []).filter(Boolean);
   const rows = [EXPORT_HEADERS];
-  const sorted = [...txs].sort((a, b) => (a.date + (a.time || '')).localeCompare(b.date + (b.time || '')));
+  const sorted = [...(txs || [])].filter((t) => t && typeof t.date === 'string').sort((a, b) => (a.date + (a.time || '')).localeCompare(b.date + (b.time || '')));
   for (const t of sorted) {
     const [y, m, d] = String(t.date).split('-');
     const acc = A.get(t.accountId || t.sourceId)?.name || '';
     const to = t.toAccountId ? A.get(t.toAccountId)?.name || '' : '';
     const mine = t.split && Number.isFinite(Number(t.split.mine)) ? Number(t.split.mine) : Number(t.amount) || 0;
     rows.push([
-      `${d}/${m}/${y}`, t.time || '', TYPE_LABEL[t.type] || t.type, Number(t.amount) || 0, t.type === 'chi' ? mine : '',
+      `${d}/${m}/${y}`, t.time || '', typeLabel(t), Number(t.amount) || 0, t.type === 'chi' && !isSavingTx(t) ? mine : '',
       C.get(t.categoryId)?.name || '', t.note || '', to ? `${acc} → ${to}` : acc,
       t.forWho ? (WHO_LABEL[t.forWho] || M.get(t.forWho)?.name || '') : '', NEC_LABEL[t.necessity] || '',
       t.fixed === true ? 'Có' : t.fixed === false ? 'Không' : '', t.place || '', (t.tags || []).join(' '),
       t.recurringId ? (Rc.get(t.recurringId)?.name || 'Có') : '',
+      t.type === 'chi' && spreadOf(t, recs) > 1 ? spreadOf(t, recs) : '',
+      t.goalId ? (Gl.get(t.goalId)?.title || Gl.get(t.goalId)?.name || '') : '',
     ]);
   }
   return rows;

@@ -138,7 +138,8 @@ export function render(root, ctx) {
       const text = cleanBankDesc(r.desc) || r.desc;
       let e = null;
       try { e = parser ? parser.parseEntry(text, { now, categories: cats, members, places }) : null; } catch { e = null; }
-      const kindOk = (id) => cats.find((c) => c.id === id)?.kind === r.type;
+      // Nhập sao kê chỉ tạo chi/thu (đợt 2.1): không gán 'tiet-kiem', vì store sẽ đổi chi + tiet-kiem thành 'de-danh'
+      const kindOk = (id) => id !== 'tiet-kiem' && cats.find((c) => c.id === id)?.kind === r.type;
       let categoryId = e && e.categoryId && kindOk(e.categoryId) && e.categoryId !== 'khac-chi' && e.categoryId !== 'khac-thu' ? e.categoryId : null;
       const place = e?.place || null;
       const draft = { type: r.type, amount: r.amount, note: text, place, categoryId };
@@ -173,7 +174,7 @@ export function render(root, ctx) {
     const picked = S.items.filter((x) => !x.dup && x.on);
     if (!picked.length) return;
     const list = picked.map((x) => ({
-      type: x.type, amount: x.amount, categoryId: x.categoryId, note: x.note, raw: x.desc, date: x.date, time: x.time || null,
+      type: x.type === 'thu' ? 'thu' : 'chi', amount: x.amount, categoryId: x.categoryId, note: x.note, raw: x.desc, date: x.date, time: x.time || null,
       accountId: S.accountId, sourceId: S.accountId, input: 'import', importRef: x.importRef,
       ...(x.place ? { place: x.place } : {}), ...(x.forWho ? { forWho: x.forWho } : {}),
     }));
@@ -192,7 +193,7 @@ export function render(root, ctx) {
 
   function pickCategory(i) {
     const x = S.items[i]; if (!x) return;
-    const cats = store.categories(x.type);
+    const cats = store.categories(x.type).filter((c) => c.id !== 'tiet-kiem');
     const s = ui.sheet({ title: 'Chọn hạng mục', content: `<div class="chips">${cats.map((c) => `<button class="chip" data-c="${esc(c.id)}" aria-pressed="${c.id === x.categoryId}">${esc(c.icon)} ${esc(c.name)}</button>`).join('')}</div>` });
     s.body.addEventListener('click', (e) => {
       const b = e.target.closest('[data-c]'); if (!b) return;
@@ -219,6 +220,7 @@ export function render(root, ctx) {
       const csv = exportTransactionsCSV(txs, {
         categories: store.categories(), accounts: fn(store, 'accounts') ? store.accounts({ includeArchived: true }) : [], sources: store.settings().sources || [],
         members: fn(store, 'members') ? store.members({ includeArchived: true }) : [], recurrings: fn(store, 'recurrings') ? store.recurrings() : [],
+        goals: fn(store, 'goals') ? store.goals() : [],
       });
       download(csv, exportFileName(now));
       ui.toast(`Đã xuất ${txs.length} khoản`, { type: 'ok' });
