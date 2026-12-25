@@ -631,5 +631,16 @@ check('H1.5/NT-29: bucketOfTx theo goalIds, không thì hũ chứa tiet-kiem', (
   assert.ok(!store.isSavingBucket({ categoryIds: ['tiet-kiem', 'tra-no'] }));
 });
 
+check('NT-03: dữ liệu cũ được gộp từ khóa mới (cf, highland…), bỏ "mỹ phẩm" khỏi mua-sam', () => {
+  const old = P.DEFAULT_CATEGORIES.map((c) => ({ ...c, keywords: c.id === 'an-uong' ? ['ăn'] : c.id === 'mua-sam' ? ['mua', 'mỹ phẩm'] : c.keywords }));
+  store.importJSON(MIN({ categories: old }));
+  assert.ok(store.category('an-uong').keywords.includes('cf')); assert.ok(store.category('an-uong').keywords.includes('ăn'));
+  assert.ok(!store.category('mua-sam').keywords.includes('mỹ phẩm'));
+});
+check('checkLimit dùng phần chia đều khi có spreadMonths', () => {
+  store.importJSON(MIN({ settings: { activeFormulaId: 'preset-50-30-20', onboarded: true, monthlyIncome: 30e6 } }));
+  const r = store.checkLimit({ type: 'chi', categoryId: 'con-cai', amount: 48e6, spreadMonths: 6, date: store.todayStr() });
+  assert.equal(r.spentAfter, 8e6);
+});
 console.log(`\nstore: ${pass} đạt, ${fail} lỗi`);
 if (fail) process.exit(1);

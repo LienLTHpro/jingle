@@ -204,6 +204,15 @@ function ensureShape(s) {
   else {
     const have = new Set(st.categories.map((c) => c.id));
     DEFAULT_CATEGORIES.forEach((c) => { if (!have.has(c.id)) st.categories.push(clone(c)); });
+    // từ khóa mới của hạng mục mặc định (NT-03): gộp vào bản đã lưu (idempotent)
+    for (const c of st.categories) {
+      const def = DEFAULT_CATEGORIES.find((x) => x.id === c.id);
+      if (!def) continue;
+      const kw = Array.isArray(c.keywords) ? c.keywords : [];
+      const add = def.keywords.filter((k) => !kw.includes(k));
+      if (add.length) c.keywords = [...kw, ...add];
+    }
+    if (!o(s.meta).catsV21) { const ms = st.categories.find((c) => c.id === 'mua-sam'); if (ms?.keywords) ms.keywords = ms.keywords.filter((k) => k !== 'mỹ phẩm'); }
   }
   if (!st.members.some((m) => m.id === 'me')) st.members.unshift(selfMember(st.settings.name));
   st.rules = st.rules && typeof st.rules === 'object' ? st.rules : {};
@@ -1334,7 +1343,8 @@ export function spendPlan(ym = todayStr().slice(0, 7), now = new Date()) {
 export function checkLimit(tx) {
   if (!tx || tx.type !== 'chi') return null;
   const ym = (tx.date || todayStr()).slice(0, 7);
-  const amt = effectiveAmount(tx);
+  const n = Number(tx.spreadMonths);
+  const amt = Number.isInteger(n) && n >= 2 ? effectiveAmount(tx) / n : effectiveAmount(tx);
   const limits = state.budgets.filter((b) => inBudget(b, { ...tx, tags: tx.tags || [] })).map((b) => {
     const limit = Number(b.amount) || 0;
     const spentAfter = budgetSpent(b, ym, tx.id) + amt;
