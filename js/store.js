@@ -144,7 +144,7 @@ export function checkLimit(tx) {
 }
 
 // ---------- Backup ----------
-export function exportJSON() { return JSON.stringify({ app: 'kheo-chi', exportedAt: new Date().toISOString(), ...state }, null, 2); }
+export function exportJSON() { return JSON.stringify({ app: 'jingle', exportedAt: new Date().toISOString(), ...state }, null, 2); }
 export function importJSON(str) {
   const s = JSON.parse(str);
   if (!s || !Array.isArray(s.transactions)) throw new Error('File sao lưu không hợp lệ');

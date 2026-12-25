@@ -1,4 +1,4 @@
-# Khéo Chi — kế hoạch & hợp đồng kỹ thuật (bản 1)
+# Jingle — kế hoạch & hợp đồng kỹ thuật (bản 1)
 
 App ghi chép chi tiêu bằng giọng nói cho người Việt. Mobile-first, chạy như app (PWA) từ GitHub Pages.
 Tất cả chữ hiển thị là **tiếng Việt có dấu**, giọng thân thiện, ngắn gọn.
@@ -7,7 +7,7 @@ Tất cả chữ hiển thị là **tiếng Việt có dấu**, giọng thân th
 - **Không có bước build.** HTML + CSS + JavaScript ES modules thuần, mở trực tiếp được. Không framework, không npm runtime.
   Thư viện ngoài (nếu cần, ví dụ tesseract.js) chỉ tải lười từ CDN khi dùng tới.
 - **Dữ liệu bản 1 lưu trên máy** qua `js/store.js` (localStorage). Mọi view chỉ đọc/ghi qua store, không tự đụng localStorage.
-- **Đường dẫn tương đối** (`./js/...`) vì app chạy dưới `https://<user>.github.io/kheo-chi/`.
+- **Đường dẫn tương đối** (`./js/...`) vì app chạy dưới `https://<user>.github.io/jingle/`.
 - Khổ thiết kế chuẩn: 390×844 (iPhone). Phải đẹp từ 360px tới 430px; trên máy tính hiển thị khung điện thoại giữa màn hình.
 - Vùng chạm tối thiểu 44px. Tôn trọng `env(safe-area-inset-*)`. Hỗ trợ `prefers-reduced-motion`.
 - Không dùng `alert/confirm/prompt` của trình duyệt — dùng `ui.toast`, `ui.sheet`, `ui.confirm` trong `js/ui.js`.

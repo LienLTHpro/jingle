@@ -1,4 +1,4 @@
-// Khóa app Khéo Chi: Face ID / vân tay (passkey WebAuthn trên máy) + mã PIN dự phòng.
+// Khóa app Jingle: Face ID / vân tay (passkey WebAuthn trên máy) + mã PIN dự phòng.
 //
 // LƯU Ý BẢO MẬT — đây là KHÓA CỤC BỘ:
 // Bản 1 không có máy chủ, nên không có bên thứ ba kiểm tra chữ ký passkey. Mục đích của khóa là ngăn người khác
@@ -12,7 +12,7 @@
 const AUTO_LOCK_MS = 5 * 60 * 1000;   // ẩn app quá 5 phút → khóa lại
 const MAX_TRIES = 5;                  // sai 5 lần → chờ
 const WAIT_MS = 30 * 1000;            // chờ 30 giây
-const GUARD_KEY = 'kheo-chi.lock-guard'; // đếm số lần sai (giữ qua tải lại trang để không lách được bằng F5)
+const GUARD_KEY = 'jingle.lock-guard'; // đếm số lần sai (giữ qua tải lại trang để không lách được bằng F5)
 
 // ---------- Tiện ích ----------
 const enc = new TextEncoder();
@@ -51,8 +51,8 @@ export async function passkeyAvailable() {
 async function createPasskey(displayName) {
   const cred = await navigator.credentials.create({
     publicKey: {
-      rp: { name: 'Khéo Chi' },                 // rp.id để mặc định = hostname hiện tại
-      user: { id: randomBytes(16), name: 'kheo-chi', displayName: displayName || 'Khéo Chi' },
+      rp: { name: 'Jingle' },                 // rp.id để mặc định = hostname hiện tại
+      user: { id: randomBytes(16), name: 'jingle', displayName: displayName || 'Jingle' },
       challenge: randomBytes(32),               // không có máy chủ → challenge chỉ cần ngẫu nhiên
       pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
       authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required', residentKey: 'preferred' },
@@ -322,7 +322,7 @@ export async function setupPasskey(ctx) {
     credentialId = await createPasskey(ctx.store.settings().name);
   } catch (e) {
     const msg = e?.name === 'NotAllowedError' ? 'Bạn đã hủy hoặc hết thời gian xác thực' :
-      e?.name === 'InvalidStateError' ? 'Máy đã có khóa Khéo Chi, thử lại nhé' : 'Chưa bật được Face ID';
+      e?.name === 'InvalidStateError' ? 'Máy đã có khóa Jingle, thử lại nhé' : 'Chưa bật được Face ID';
     ctx.ui.toast(msg, { type: 'err' });
     return false;
   }
@@ -373,13 +373,13 @@ export function unlockGate({ store, ui }) {
     root.className = 'kc-lock';
     root.setAttribute('role', 'dialog');
     root.setAttribute('aria-modal', 'true');
-    root.setAttribute('aria-label', 'Khéo Chi đang khóa');
+    root.setAttribute('aria-label', 'Jingle đang khóa');
     root.innerHTML = `
       <div class="kc-lock__inner">
         <img class="kc-lock__logo" src="./icons/icon.svg" alt="" width="76" height="76">
         <div>
           <h1 class="kc-lock__hello">${esc(greeting(name))}</h1>
-          <p class="kc-lock__sub" data-sub>${usePasskey ? 'Nhìn vào máy để mở Khéo Chi' : 'Nhập mã PIN để mở Khéo Chi'}</p>
+          <p class="kc-lock__sub" data-sub>${usePasskey ? 'Nhìn vào máy để mở Jingle' : 'Nhập mã PIN để mở Jingle'}</p>
         </div>
         ${usePasskey ? `<button type="button" class="btn kc-lock__face" data-face>${ICON_FACE}<span>Mở bằng Face ID</span></button>` : ''}
         <div data-pad-slot style="width:100%"></div>
@@ -438,7 +438,7 @@ export function unlockGate({ store, ui }) {
         },
       });
       slot.append(pad.el);
-      sub.textContent = 'Nhập mã PIN để mở Khéo Chi';
+      sub.textContent = 'Nhập mã PIN để mở Jingle';
       const g = readGuard();
       if (g.until > Date.now()) startWait(g.until);
     }
@@ -464,7 +464,7 @@ export function unlockGate({ store, ui }) {
       const panel = document.createElement('div');
       panel.className = 'kc-lock__panel';
       panel.innerHTML = `
-        <p><b>Mã PIN chỉ lưu trên máy này</b> nên Khéo Chi không thể khôi phục giúp bạn.</p>
+        <p><b>Mã PIN chỉ lưu trên máy này</b> nên Jingle không thể khôi phục giúp bạn.</p>
         <p>Nếu không nhớ được, bạn có thể xóa toàn bộ dữ liệu để bắt đầu lại. Các khoản đã ghi sẽ mất, trừ khi bạn có file sao lưu.</p>
         <div style="display:grid;gap:8px">
           <button type="button" class="btn btn--block" style="background:#fff;color:var(--danger)" data-wipe>Xóa dữ liệu và bắt đầu lại</button>

@@ -116,7 +116,7 @@ export function render(root, ctx) {
       <input type="file" accept="application/json,.json" hidden data-file>
 
       <div class="set-about">
-        <div class="set-about__logo">Khéo Chi</div>
+        <div class="set-about__logo">Jingle</div>
         <p>Nói là ghi — tiêu khéo mỗi ngày · Phiên bản ${VERSION}</p>
         <p>${icon('lock', 14)} Dữ liệu chỉ lưu trên máy của bạn</p>
       </div>`;
@@ -286,7 +286,7 @@ export function render(root, ctx) {
         <div class="field-label">Biểu tượng</div><div class="set-emoji-row set-emoji-row--wrap">${CAT_EMOJI.map((e) => `<button data-e="${e}" aria-pressed="${e === c.icon}">${e}</button>`).join('')}</div>
         <div class="field"><span class="field-label">Loại</span><div class="segmented" data-kind><button data-v="chi" aria-pressed="${c.kind === 'chi'}">Khoản chi</button><button data-v="thu" aria-pressed="${c.kind === 'thu'}">Khoản thu</button></div></div>
         <div class="field"><label for="cat-kw">Từ khóa nhận diện</label><textarea id="cat-kw" class="textarea" placeholder="VD: thức ăn chó, pate, thú y">${esc((c.keywords || []).join(', '))}</textarea>
-          <p class="hint">Cách nhau bằng dấu phẩy. Khi bạn nói có từ này, Khéo Chi tự xếp vào hạng mục.</p></div>
+          <p class="hint">Cách nhau bằng dấu phẩy. Khi bạn nói có từ này, Jingle tự xếp vào hạng mục.</p></div>
         ${isNew ? '<p class="hint set-cat-note">💡 Hạng mục chi mới cần được gán vào một hũ trong <b>Công thức</b> để tính hạn mức.</p>' : ''}
         <div class="sheet__actions"><button class="btn btn--primary btn--block" data-save>Lưu</button></div>`,
     });
@@ -326,7 +326,7 @@ export function render(root, ctx) {
       ${type === k ? `<span class="set-lock-on">${icon('check', 20)}</span>` : ''}</button>`;
     const sh = ui.sheet({
       title: 'Khóa ứng dụng',
-      content: `<p class="hint">Mỗi lần mở Khéo Chi sẽ cần xác thực, để người khác không xem được chi tiêu của bạn.</p>
+      content: `<p class="hint">Mỗi lần mở Jingle sẽ cần xác thực, để người khác không xem được chi tiêu của bạn.</p>
         <div class="card card--flush set-lock-list">
           ${opt('passkey', icon('face', 22), 'Face ID / vân tay', passkeyOK ? 'Nhanh nhất, dùng khóa của điện thoại' : 'Máy hoặc trình duyệt này chưa hỗ trợ', !passkeyOK)}
           ${opt('pin', icon('lock', 22), 'Mã PIN', 'Dãy số chỉ bạn biết')}
@@ -351,7 +351,7 @@ export function render(root, ctx) {
       const blob = new Blob([store.exportJSON()], { type: 'application/json' });
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
-      a.download = `khéo-chi-${store.todayStr()}.json`;
+      a.download = `jingle-${store.todayStr()}.json`;
       document.body.append(a); a.click(); a.remove();
       setTimeout(() => URL.revokeObjectURL(a.href), 4000);
       ui.toast('Đã tải file sao lưu', { type: 'ok' });

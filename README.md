@@ -1,12 +1,12 @@
-# Khéo Chi — nói là ghi
+# Jingle — nói là ghi
 
-<img src="icons/icon-512.png" alt="Biểu tượng Khéo Chi" width="96" align="right">
+<img src="icons/icon-512.png" alt="Biểu tượng Jingle" width="96" align="right">
 
-**Khéo Chi** là app ghi chép chi tiêu bằng giọng nói cho người Việt. Vừa chuyển khoản đóng BHYT cho con? Chỉ cần mở app,
+**Jingle** là app ghi chép chi tiêu bằng giọng nói cho người Việt. Vừa chuyển khoản đóng BHYT cho con? Chỉ cần mở app,
 bấm mic và nói *"ngày 26.11, 9:19 nộp tiền BHYT 700k"* — app tự hiểu đó là khoản **chi 700.000đ**, hạng mục **Bảo hiểm**,
 lúc **09:19 ngày 26/11**, rồi cho bạn biết khoản này còn **trong ngưỡng** hay đã **vượt ngưỡng** của tháng.
 
-Mở app: **https://lienlthpro.github.io/kheo-chi/**
+Mở app: **https://lienlthpro.github.io/jingle/**
 
 ## Tính năng chính
 
@@ -23,19 +23,19 @@ Mở app: **https://lienlthpro.github.io/kheo-chi/**
 
 ## Cài lên điện thoại
 
-Khéo Chi là ứng dụng web cài được (PWA) — không cần App Store hay CH Play, cài xong có biểu tượng riêng như app thường.
+Jingle là ứng dụng web cài được (PWA) — không cần App Store hay CH Play, cài xong có biểu tượng riêng như app thường.
 
 ### iPhone / iPad (Safari)
-1. Mở **Safari** và vào https://lienlthpro.github.io/kheo-chi/
+1. Mở **Safari** và vào https://lienlthpro.github.io/jingle/
 2. Chạm nút **Chia sẻ** (ô vuông có mũi tên lên) ở thanh dưới.
 3. Kéo xuống, chọn **Thêm vào MH chính** (Add to Home Screen) → **Thêm**.
-4. Mở Khéo Chi từ biểu tượng trên màn hình chính.
+4. Mở Jingle từ biểu tượng trên màn hình chính.
 
 > Cần mở bằng Safari (iOS 16.4 trở lên cho phép cài từ cả Chrome). Face ID cho web cần iOS 16+.
 > Lần đầu bấm mic, iPhone sẽ hỏi quyền dùng micro và nhận dạng giọng nói — bạn chọn **Cho phép**.
 
 ### Android (Chrome)
-1. Mở **Chrome** và vào https://lienlthpro.github.io/kheo-chi/
+1. Mở **Chrome** và vào https://lienlthpro.github.io/jingle/
 2. Chạm **⋮** (góc trên bên phải) → **Cài đặt ứng dụng** (hoặc **Thêm vào màn hình chính**).
 3. Chọn **Cài đặt**. Nhấn giữ biểu tượng app để thấy lối tắt **Ghi bằng giọng nói** và **Báo cáo**.
 
@@ -56,7 +56,7 @@ Khéo Chi là ứng dụng web cài được (PWA) — không cần App Store ha
 Không cần cài gì thêm, không có bước build:
 
 ```bash
-cd kheo-chi
+cd jingle
 python3 -m http.server 8000
 # mở http://localhost:8000
 ```

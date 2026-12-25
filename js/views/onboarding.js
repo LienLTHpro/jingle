@@ -56,7 +56,7 @@ export function goalResultHTML(type, result, income = 0) {
   const g = goalOf(type);
   if (!result) {
     return `<div class="card ob-result ob-result--simple"><div class="ob-result__art">${g?.icon || '⚖️'}</div>
-      <p>Không sao cả! Khéo Chi sẽ giúp bạn tiêu cân đối mỗi tháng và để dành đều đặn. Khi có mục tiêu lớn, bạn đặt ở <b>Cài đặt</b> nhé.</p></div>`;
+      <p>Không sao cả! Jingle sẽ giúp bạn tiêu cân đối mỗi tháng và để dành đều đặn. Khi có mục tiêu lớn, bạn đặt ở <b>Cài đặt</b> nhé.</p></div>`;
   }
   const s = summarizePlan(result, { monthlyIncome: income, fmt: money });
   const pct = s.savingPct != null ? Math.round(s.savingPct * 100) : null;
@@ -154,7 +154,7 @@ export function render(root, ctx) {
       label: 'Bắt đầu',
       html: `<div class="ob-welcome">
         <div class="ob-logo" aria-hidden="true"><span class="ob-logo__mic">🎙️</span><span class="ob-logo__coin">🪙</span></div>
-        <h1 class="ob-brand">Khéo Chi</h1>
+        <h1 class="ob-brand">Jingle</h1>
         <p class="ob-tagline">Nói là ghi — tiêu khéo mỗi ngày</p>
         <ul class="ob-perks">
           <li><span>🗣️</span>Nói “ăn phở 50k” là ghi xong</li>
@@ -166,7 +166,7 @@ export function render(root, ctx) {
     }),
 
     name: () => ({
-      html: `${head('👋', 'Mình gọi bạn là gì nhỉ?', 'Để Khéo Chi chào bạn mỗi ngày.')}
+      html: `${head('👋', 'Mình gọi bạn là gì nhỉ?', 'Để Jingle chào bạn mỗi ngày.')}
         <input class="input ob-big-input" data-name maxlength="30" placeholder="Tên hoặc biệt danh" value="${esc(st.name)}" autocomplete="nickname" enterkeyhint="next">`,
       bind: (el) => { const i = el.querySelector('[data-name]'); i.addEventListener('input', () => { st.name = i.value; }); },
       next: () => { st.name = st.name.trim(); store.saveSettings({ name: st.name }); },
@@ -216,7 +216,7 @@ export function render(root, ctx) {
     }),
 
     goal: () => ({
-      html: `${head('🎯', 'Mục tiêu tài chính lớn nhất của bạn?', 'Khéo Chi sẽ tính giúp mỗi tháng cần để dành bao nhiêu.')}
+      html: `${head('🎯', 'Mục tiêu tài chính lớn nhất của bạn?', 'Jingle sẽ tính giúp mỗi tháng cần để dành bao nhiêu.')}
         <div class="ob-goals">${GOAL_TYPES.map((g) => `<button class="ob-goal" data-goal-type="${g.id}" aria-pressed="${st.goalType === g.id}">
           <span class="ob-goal__icon">${g.icon}</span><span class="ob-goal__name">${esc(g.name)}</span><span class="ob-goal__hint">${esc(g.hint)}</span></button>`).join('')}</div>`,
       bind: (el) => el.querySelector('.ob-goals').addEventListener('click', (e) => {
@@ -328,7 +328,7 @@ export function render(root, ctx) {
         html: `<div class="ob-done">
           <div class="ob-done__art" aria-hidden="true">🎉</div>
           <h1 class="ob-title">Xong rồi${s.name ? `, ${esc(s.name)}` : ''}!</h1>
-          <p class="ob-sub">Từ giờ chỉ cần nhấn nút mic và nói, Khéo Chi ghi giúp bạn.</p>
+          <p class="ob-sub">Từ giờ chỉ cần nhấn nút mic và nói, Jingle ghi giúp bạn.</p>
           <div class="card ob-summary">
             <div><span>💼 Thu nhập</span><b class="money">${s.monthlyIncome ? esc(money(s.monthlyIncome)) : 'Chưa nhập'}</b></div>
             <div><span>${g ? g.icon : '🎯'} Mục tiêu</span><b>${g ? esc(g.name) : 'Chưa đặt'}${s.goal?.monthlySaving ? ` · ${esc(moneyShort(s.goal.monthlySaving))}/tháng` : ''}</b></div>

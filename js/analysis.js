@@ -197,7 +197,7 @@ function smallHabits(exp, H, { maxEach = 200000, minCount = 4 } = {}) {
 
 // ---------------------------------------------------------------- Nhận xét
 const ORDER = { warn: 0, good: 1, tip: 2 };
-const TOO_LITTLE = { kind: 'tip', icon: '📝', title: 'Ghi thêm vài ngày để mình phân tích chính xác hơn', body: 'Khi có từ 5 khoản trở lên, Khéo Chi sẽ chỉ ra bạn đang tiêu nhiều ở đâu và nên bớt khoản nào.' };
+const TOO_LITTLE = { kind: 'tip', icon: '📝', title: 'Ghi thêm vài ngày để mình phân tích chính xác hơn', body: 'Khi có từ 5 khoản trở lên, Jingle sẽ chỉ ra bạn đang tiêu nhiều ở đâu và nên bớt khoản nào.' };
 
 /**
  * insights({ store, now, period }) → [{kind:'warn'|'good'|'tip', icon, title, body, amount?}]
@@ -224,7 +224,7 @@ export function insights({ store, now = new Date(), period = 'month' } = {}) {
       if (u.spent > u.limit) out.push({ kind: 'warn', icon: '🚨', title: `Hũ ${nm} đã vượt hạn mức ${moneyShort(u.spent - u.limit)}`, body: `Đã chi ${moneyShort(u.spent)} / hạn mức ${moneyShort(u.limit)} trong ${R.label.toLowerCase()}.`, amount: u.spent - u.limit });
       else if (isCurrent && u.ratio >= 0.85 && daysInMonth(now.getFullYear(), now.getMonth()) > now.getDate()) out.push({ kind: 'warn', icon: '⚠️', title: `Hũ ${nm} sắp chạm ngưỡng`, body: `Đã dùng ${Math.round(u.ratio * 100)}% hạn mức, chỉ còn ${moneyShort(u.limit - u.spent)} cho ${daysInMonth(now.getFullYear(), now.getMonth()) - now.getDate()} ngày còn lại.`, amount: u.limit - u.spent });
     }
-    if (!H.buckets.some((b) => H.limitOf(b) > 0)) out.push({ kind: 'tip', icon: '🎯', title: 'Nhập thu nhập tháng để có hạn mức cho từng hũ', body: 'Vào Cài đặt → Thu nhập, Khéo Chi sẽ tự chia hạn mức theo công thức bạn chọn và báo khi sắp vượt.' });
+    if (!H.buckets.some((b) => H.limitOf(b) > 0)) out.push({ kind: 'tip', icon: '🎯', title: 'Nhập thu nhập tháng để có hạn mức cho từng hũ', body: 'Vào Cài đặt → Thu nhập, Jingle sẽ tự chia hạn mức theo công thức bạn chọn và báo khi sắp vượt.' });
   }
 
   // 2) Hạng mục tăng / giảm mạnh so với kỳ trước (chỉ khi kỳ trước được ghi đầy đủ)

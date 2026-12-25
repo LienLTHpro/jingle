@@ -29,7 +29,7 @@ export function render(root, ctx) {
     const recent = store.transactions().slice(0, 5);
 
     const heroMeta = !totalLimit
-      ? `<a class="home-hero__setup" href="#/settings">Nhập thu nhập tháng để Khéo Chi chia hũ giúp bạn ${ui.icon('chevron', 16)}</a>`
+      ? `<a class="home-hero__setup" href="#/settings">Nhập thu nhập tháng để Jingle chia hũ giúp bạn ${ui.icon('chevron', 16)}</a>`
       : remaining >= 0
         ? `<p class="home-hero__meta">Còn lại <b>${moneyShort(remaining)}</b> · ${daysLeft} ngày nữa hết tháng · có thể tiêu <b>~${moneyShort(remaining / daysLeft)}</b>/ngày</p>`
         : `<p class="home-hero__meta">Đã vượt hạn mức <b>${moneyShort(-remaining)}</b> · còn ${daysLeft} ngày, mình chậm lại chút nhé</p>`;
@@ -90,7 +90,7 @@ export function render(root, ctx) {
         <div class="empty">
           <div class="empty__art">🎙️</div>
           <h3>Chưa có khoản nào</h3>
-          <p>Thử nói: <b>“Ăn phở 45k”</b> — Khéo Chi tự hiểu và ghi giúp bạn.</p>
+          <p>Thử nói: <b>“Ăn phở 45k”</b> — Jingle tự hiểu và ghi giúp bạn.</p>
           <button class="btn btn--soft" data-cap="voice">${ui.icon('mic', 18)}<span>Thử ngay</span></button>
         </div>
       </div>`}

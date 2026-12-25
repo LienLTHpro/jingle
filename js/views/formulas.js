@@ -125,7 +125,7 @@ export function shareLink(f, author) { return `${location.origin}${location.path
 export async function shareFormula(ctx, f) {
   const author = ctx.store.settings().name || f.author || '';
   const url = shareLink(f, f.builtin ? f.author : author);
-  const text = `Công thức chi tiêu "${f.name}" trên Khéo Chi`;
+  const text = `Công thức chi tiêu "${f.name}" trên Jingle`;
   if (navigator.share) {
     try { await navigator.share({ title: f.name, text, url }); return; } catch (e) { if (e && e.name === 'AbortError') return; }
   }
@@ -448,7 +448,7 @@ function sharedView(root, ctx) {
   if (!f) {
     root.innerHTML = `<div class="empty"><div class="empty__art">🧩</div><h3>Link công thức bị hỏng</h3>
       <p>Có thể link bị cắt mất một đoạn khi gửi. Bạn nhờ người chia sẻ gửi lại nhé.</p>
-      <button class="btn btn--primary" data-go>${onboarded ? 'Về trang chủ' : 'Bắt đầu dùng Khéo Chi'}</button></div>`;
+      <button class="btn btn--primary" data-go>${onboarded ? 'Về trang chủ' : 'Bắt đầu dùng Jingle'}</button></div>`;
     root.querySelector('[data-go]').onclick = () => navigate(onboarded ? 'home' : 'onboarding');
     return null;
   }

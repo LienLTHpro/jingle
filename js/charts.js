@@ -1,4 +1,4 @@
-// Biểu đồ SVG tự vẽ cho Khéo Chi — không thư viện. Màu lấy từ token qua var(--…).
+// Biểu đồ SVG tự vẽ cho Jingle — không thư viện. Màu lấy từ token qua var(--…).
 // Mỗi hàm trả về một HTMLElement để gắn vào thẻ. Chạm vào cột/miếng/điểm → tooltip nhỏ.
 import { moneyShort, money, escapeHTML } from './format.js';
 

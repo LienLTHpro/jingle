@@ -101,7 +101,7 @@ export function render(root, ctx) {
       body.innerHTML = `<div class="empty hi-empty">
         <div class="empty__art" aria-hidden="true">${filteredOut ? '🔍' : '🌱'}</div>
         <h3>${filteredOut ? 'Không có khoản nào khớp' : 'Sổ còn trống trơn'}</h3>
-        <p>${filteredOut ? 'Thử đổi tháng, bỏ bớt bộ lọc hoặc từ khóa nhé.' : 'Nhấn mic và nói như: “Ăn trưa 45k”. Khéo Chi ghi giúp bạn.'}</p>
+        <p>${filteredOut ? 'Thử đổi tháng, bỏ bớt bộ lọc hoặc từ khóa nhé.' : 'Nhấn mic và nói như: “Ăn trưa 45k”. Jingle ghi giúp bạn.'}</p>
         ${filteredOut ? '<button class="btn btn--soft btn--sm" data-reset>Bỏ bộ lọc</button>' : '<button class="btn btn--primary" data-capture>🎤 Ghi khoản đầu tiên</button>'}
       </div>`;
       return;

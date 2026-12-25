@@ -60,7 +60,7 @@ export function render(root, ctx) {
     const ins = insights({ store, now, period: insPeriod });
     const cuts = suggestCuts({ store, now });
     html += `<h2 class="rp-part"><span class="rp-part__num">1</span>Dựa trên dữ liệu của bạn</h2>`;
-    html += `<p class="section-title">Nhận xét của Khéo Chi${state.kind === 'day' ? ' · tuần này' : ''}</p>`;
+    html += `<p class="section-title">Nhận xét của Jingle${state.kind === 'day' ? ' · tuần này' : ''}</p>`;
     html += `<div class="rp-insights">${ins.map(insightHTML).join('')}</div>`;
     if (cuts.length) {
       const total = cuts.reduce((s, c) => s + c.saving, 0);
@@ -92,7 +92,7 @@ export function render(root, ctx) {
     return `<div class="empty rp-empty">
       <div class="rp-empty__art" aria-hidden="true"><span>📊</span></div>
       <h3>Chưa có gì để báo cáo</h3>
-      <p>Ghi vài khoản chi tiêu, Khéo Chi sẽ vẽ biểu đồ, chỉ ra bạn tiêu nhiều ở đâu và nên bớt khoản nào.</p>
+      <p>Ghi vài khoản chi tiêu, Jingle sẽ vẽ biểu đồ, chỉ ra bạn tiêu nhiều ở đâu và nên bớt khoản nào.</p>
       <button class="btn btn--primary" data-capture>${ui.icon('mic', 20)} Ghi khoản đầu tiên</button>
       <p class="hint">Ví dụ: “Ăn trưa 45k”, “Nhận lương 20 triệu”.</p>
     </div>`;
@@ -262,7 +262,7 @@ export function render(root, ctx) {
       const anyLimit = usage.some((u) => u.limit);
       const card = cardEl('Hạn mức theo hũ', `<span class="rp-card-sub">${esc(f.name)}</span>`);
       card.append(budgetBars(usage.map((u) => ({ label: u.bucket.name, icon: u.bucket.icon, color: `var(--${u.bucket.color || 'b1'})`, spent: u.spent, limit: u.limit }))));
-      if (!anyLimit) card.append(h(`<p class="rp-chart-note">Nhập thu nhập tháng trong Cài đặt để Khéo Chi tính hạn mức từng hũ. <button class="rp-link" data-go="settings">Mở Cài đặt</button></p>`));
+      if (!anyLimit) card.append(h(`<p class="rp-chart-note">Nhập thu nhập tháng trong Cài đặt để Jingle tính hạn mức từng hũ. <button class="rp-link" data-go="settings">Mở Cài đặt</button></p>`));
       bg.replaceWith(card);
     }
   }
@@ -283,9 +283,9 @@ export function render(root, ctx) {
     const ins = insights({ store, now, period: state.kind === 'day' ? 'week' : state.kind }).slice(0, 3).map((i) => '• ' + i.title).join('\n');
     const text = `Báo cáo chi tiêu · ${R.label}\nĐã chi: ${money(s.expense)}\nĐã thu: ${money(s.income)}\n`
       + (s.savingRate != null ? `Tỉ lệ tiết kiệm: ${pctTxt(s.savingRate)}\n` : '')
-      + (top ? `Chi nhiều nhất: ${top}\n` : '') + (ins ? `\n${ins}\n` : '') + '\n— Ghi bằng Khéo Chi';
+      + (top ? `Chi nhiều nhất: ${top}\n` : '') + (ins ? `\n${ins}\n` : '') + '\n— Ghi bằng Jingle';
     try {
-      if (navigator.share) { await navigator.share({ title: 'Báo cáo Khéo Chi', text }); return; }
+      if (navigator.share) { await navigator.share({ title: 'Báo cáo Jingle', text }); return; }
       await navigator.clipboard.writeText(text);
       ui.toast('Đã chép báo cáo, dán vào Zalo hoặc tin nhắn nhé', { type: 'ok' });
     } catch (e) {
