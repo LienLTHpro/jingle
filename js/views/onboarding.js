@@ -3,22 +3,35 @@
 import { escapeHTML, money, moneyShort } from '../format.js';
 import { icon } from '../ui.js';
 import { GOAL_TYPES } from '../data/presets.js';
-import { GOAL_QUESTIONS, defaultInputs, planGoal, summarizePlan, suggestFormula, suggestBudgets, DISCLAIMER, withAssumptions, RISK_RETURN } from '../goals.js';
-import { bindMoneyInput, fmtMoneyInput, formulaBarHTML, formulaLegendHTML, openEditorOverlay } from './formulas.js';
-import { data as pfData, COMMON_FIXED, ymd } from './pf-kit.js';
+import { GOAL_QUESTIONS, defaultInputs, planGoal, summarizePlan, suggestFormula, suggestBudgets, DISCLAIMER, withAssumptions, RISK_RETURN, questionChips, adjustInputs } from '../goals.js';
+import { bindMoneyInput, fmtMoneyInput, parseMoney, formulaBarHTML, formulaLegendHTML, openEditorOverlay } from './formulas.js';
+import { data as pfData, COMMON_FIXED, ymd, FIXED_FREQS, fixedFreqOf, fixedSchedule } from './pf-kit.js';
 import { HABIT_QS } from './profile.js';
 import { aliasSuggest } from './members.js';
 
 const esc = escapeHTML;
+// Tải sẵn màn ghi nhận để nút mic ở màn "Xong" mở được ngay trong cùng lần chạm (NT-35)
+let capMod = null;
+import('./capture.js').then((m) => { capMod = m; }).catch(() => {});
 const goalOf = (id) => GOAL_TYPES.find((g) => g.id === id) || null;
 
 // ================================================================ UI mục tiêu dùng chung
 
-/** Các ô câu hỏi của 1 mục tiêu. */
-export function goalFieldsHTML(type, inputs = {}) {
+/** Các ô câu hỏi của 1 mục tiêu. ctx: { income } để tính chip gợi ý theo thu nhập. */
+export function goalFieldsHTML(type, inputs = {}, ctx = {}) {
+  const cx = { income: Number(ctx.income) || 0, inputs };
   return (GOAL_QUESTIONS[type] || []).map((q) => {
     const v = inputs[q.key] ?? '';
+    if (q.type === 'choice') {
+      return `<div class="ob-q" data-q="${q.key}">
+        <p class="ob-q__label" id="gq-${q.key}">${esc(q.label)}</p>
+        <div class="chips ob-q__chips" role="group" aria-labelledby="gq-${q.key}">${(q.options || []).map((o) => `<button type="button" class="chip" data-goal-choice="${q.key}" data-v="${esc(o.id)}" aria-pressed="${String(v) === o.id}">${o.icon ? `${o.icon} ` : ''}${esc(o.name)}</button>`).join('')}</div>
+        ${q.hint ? `<p class="hint">${esc(q.hint)}</p>` : ''}
+      </div>`;
+    }
     const isMoney = q.type === 'money';
+    const chips = questionChips(q, cx);
+    const lab = (c) => (q.chipLabel ? q.chipLabel(c, cx) : isMoney ? moneyShort(c) : `${c} ${q.unit || ''}`);
     return `<div class="ob-q" data-q="${q.key}">
       <label class="ob-q__label" for="gq-${q.key}">${esc(q.label)}</label>
       <div class="ob-q__box">
@@ -28,29 +41,87 @@ export function goalFieldsHTML(type, inputs = {}) {
         <span class="ob-q__unit">${isMoney ? 'đ' : esc(q.unit || '')}</span>
       </div>
       ${q.hint ? `<p class="hint">${esc(q.hint)}</p>` : ''}
-      ${q.chips ? `<div class="chips ob-q__chips">${q.chips.map((c) => `<button class="chip" data-goal-chip="${q.key}" data-v="${c}" aria-pressed="${Number(v) === c}">${isMoney ? moneyShort(c) : `${c} ${esc(q.unit || '')}`}</button>`).join('')}</div>` : ''}
+      ${chips.length ? `<div class="chips ob-q__chips">${chips.map((c) => `<button type="button" class="chip" data-goal-chip="${q.key}" data-v="${c}" aria-pressed="${Number(v) === c}">${esc(lab(c))}</button>`).join('')}</div>` : ''}
     </div>`;
   }).join('');
 }
 
-/** Gắn sự kiện cho các ô câu hỏi; cập nhật `inputs` tại chỗ rồi gọi onChange(). */
-export function bindGoalFields(container, inputs, onChange) {
-  container.querySelectorAll('[data-goal]').forEach((inp) => {
-    const k = inp.dataset.goal;
-    const sync = () => container.querySelectorAll(`[data-goal-chip="${k}"]`).forEach((c) => c.setAttribute('aria-pressed', String(Number(c.dataset.v) === inputs[k])));
-    if (inp.dataset.type === 'money') bindMoneyInput(inp, (n) => { inputs[k] = n; sync(); onChange?.(); });
-    else inp.addEventListener('input', () => { const n = parseFloat(String(inp.value).replace(',', '.')); inputs[k] = Number.isFinite(n) ? n : 0; sync(); onChange?.(); });
-  });
-  container.querySelectorAll('[data-goal-chip]').forEach((chip) => {
-    chip.addEventListener('click', () => {
-      const k = chip.dataset.goalChip; const v = Number(chip.dataset.v);
-      inputs[k] = v;
-      const inp = container.querySelector(`[data-goal="${k}"]`);
-      inp.value = inp.dataset.type === 'money' ? fmtMoneyInput(v) : String(v);
-      container.querySelectorAll(`[data-goal-chip="${k}"]`).forEach((c) => c.setAttribute('aria-pressed', String(c === chip)));
-      onChange?.();
+/**
+ * Gắn sự kiện cho các ô câu hỏi; cập nhật `inputs` tại chỗ rồi gọi onChange().
+ * opts: { type, income } — có type thì vẽ lại khi câu trả lời làm đổi chip (VD: xe máy ↔ ô tô).
+ */
+export function bindGoalFields(container, inputs, onChange, opts = {}) {
+  const host = container.matches?.('.ob-qs, .pf-goal-fields') ? container : container.querySelector('.ob-qs, .pf-goal-fields') || container;
+  const type = opts.type;
+  const qs = type ? GOAL_QUESTIONS[type] || [] : [];
+  const relabel = () => {
+    if (!type) return;
+    const cx = { income: Number(opts.income) || 0, inputs };
+    for (const q of qs) if (q.chipLabel) host.querySelectorAll(`[data-goal-chip="${q.key}"]`).forEach((c) => { c.textContent = q.chipLabel(Number(c.dataset.v), cx); });
+  };
+  const redraw = () => { host.innerHTML = goalFieldsHTML(type, inputs, opts); wire(); };
+  function wire() {
+    host.querySelectorAll('[data-goal]').forEach((inp) => {
+      const k = inp.dataset.goal;
+      const sync = () => host.querySelectorAll(`[data-goal-chip="${k}"]`).forEach((c) => c.setAttribute('aria-pressed', String(Number(c.dataset.v) === inputs[k])));
+      if (inp.dataset.type === 'money') bindMoneyInput(inp, (n) => { inputs[k] = n; sync(); relabel(); onChange?.(); });
+      else inp.addEventListener('input', () => { const n = parseFloat(String(inp.value).replace(',', '.')); inputs[k] = Number.isFinite(n) ? n : 0; sync(); relabel(); onChange?.(); });
     });
-  });
+    host.querySelectorAll('[data-goal-chip]').forEach((chip) => {
+      chip.addEventListener('click', () => {
+        const k = chip.dataset.goalChip; const v = Number(chip.dataset.v);
+        inputs[k] = v;
+        const inp = host.querySelector(`[data-goal="${k}"]`);
+        inp.value = inp.dataset.type === 'money' ? fmtMoneyInput(v) : String(v);
+        host.querySelectorAll(`[data-goal-chip="${k}"]`).forEach((c) => c.setAttribute('aria-pressed', String(c === chip)));
+        relabel(); onChange?.();
+      });
+    });
+    host.querySelectorAll('[data-goal-choice]').forEach((chip) => {
+      chip.addEventListener('click', () => {
+        const k = chip.dataset.goalChoice; const v = chip.dataset.v; const prev = inputs[k];
+        inputs[k] = v;
+        host.querySelectorAll(`[data-goal-choice="${k}"]`).forEach((c) => c.setAttribute('aria-pressed', String(c === chip)));
+        // đổi loại xe: giá đang là mặc định của loại cũ thì đổi sang mặc định của loại mới, rồi vẽ lại chip giá
+        if (k === 'vehicle' && type && prev !== v) {
+          const pq = qs.find((q) => q.key === 'price');
+          if (pq) {
+            const oldDef = pq.def({ inputs: { ...inputs, vehicle: prev } });
+            const looksOld = !inputs.price || inputs.price === oldDef || (v === 'xe-may' ? inputs.price > 300e6 : inputs.price < 150e6);
+            if (looksOld) inputs.price = pq.def({ inputs });
+          }
+          redraw();
+        }
+        onChange?.();
+      });
+    });
+  }
+  wire();
+}
+
+/** Cảnh báo khi khoản cần để dành > 50% thu nhập, hiện ngay (không giấu), kèm 2 nút điều chỉnh. */
+export function goalWarnHTML(type, result, income = 0) {
+  if (!result) return '';
+  const s = summarizePlan(result, { monthlyIncome: income, fmt: money });
+  if (!s.overHalf) return '';
+  const pct = Math.round(s.savingPct * 100);
+  return `<div class="goal-warn" role="alert">
+      <p class="goal-warn__msg"><b>Khoản này bằng khoảng ${pct}% thu nhập</b>, khá nặng. Lùi hạn hoặc giảm mục tiêu để nhẹ nhàng hơn nhé.</p>
+      <div class="goal-warn__acts"><button type="button" class="btn btn--soft btn--sm" data-goal-adjust="delay">Lùi hạn 1 năm</button><button type="button" class="btn btn--soft btn--sm" data-goal-adjust="reduce">Giảm mục tiêu</button></div>
+    </div>`;
+}
+
+/** Dòng phụ cho du học: năm 2 trở đi đóng dần. */
+export function goalLaterHTML(result) {
+  if (!result || result.type !== 'du-hoc' || !result.laterYearsMonthly) return '';
+  return `<p class="goal-later">Năm 2 trở đi đóng dần: khoảng <b class="money">${esc(moneyShort(result.laterYearsMonthly))}</b>/tháng trong lúc học, không cần gom trước.</p>`;
+}
+
+/** Áp nút "Lùi hạn 1 năm" / "Giảm mục tiêu": trả bộ inputs mới hoặc null nếu không phải nút đó. */
+export function goalAdjustFromClick(e, type, inputs) {
+  const b = e.target.closest?.('[data-goal-adjust]');
+  if (!b) return null;
+  return adjustInputs(type, inputs, b.dataset.goalAdjust);
 }
 
 /** Kết quả tính mục tiêu, dễ hiểu. */
@@ -72,7 +143,9 @@ export function goalResultHTML(type, result, income = 0) {
         <b class="money">${esc(money(s.monthly))}</b>
         ${pct != null ? `<em>≈ ${pct}% thu nhập</em>` : ''}
       </div>
+      ${goalLaterHTML(result)}
     </div>
+    ${goalWarnHTML(type, result, income)}
     <details class="collapse ob-how"><summary>Xem cách tính và các khoản</summary>${goalHowHTML(type, result, income)}</details>`;
 }
 
@@ -139,7 +212,7 @@ export function goalV2(type, inputs, assumptions, income, extra = {}) {
 const ALL_STEPS = ['welcome', 'name', 'household', 'income', 'accounts', 'fixed', 'habits', 'goal', 'goalQ', 'formula', 'done'];
 const HOUSE = [
   { id: 'mot-minh', name: 'Một mình', icon: '🙋' }, { id: 'vo-chong', name: 'Vợ/chồng', icon: '💑' },
-  { id: 'con', name: 'Con', icon: '🧒' }, { id: 'bo-me', name: 'Bố mẹ', icon: '👵' }, { id: 'khac', name: 'Khác', icon: '👥' },
+  { id: 'con', name: 'Con', icon: '🧒' }, { id: 'bo-me', name: 'Bố mẹ (kể cả không sống cùng)', icon: '👵' }, { id: 'khac', name: 'Khác', icon: '👥' },
 ];
 const WALLETS = [
   { id: 'tien-mat', name: 'Tiền mặt', icon: '💵' }, { id: 'ngan-hang', name: 'Ngân hàng', icon: '🏦' },
@@ -164,7 +237,6 @@ export function render(root, ctx) {
     kids: mems0.filter((m) => m.relation === 'con').map((m) => ({ id: m.id, name: m.name, year: m.birthYear || '' })),
     income: inc0 ? n0(inc0.amount) : n0(s0.monthlyIncome), payday: inc0?.day ?? 5, incomeId: inc0?.id || null,
     wallets: new Map(accs0.filter((a) => !a.archived).map((a) => [WALLETS.some((w) => w.id === a.kind) ? a.kind : a.id, { id: a.id, bal: n0(a.openingBalance) }])),
-    openWallet: null,
     fixed: new Map(), openFixed: null,
     habits: { ...(p0.habits || {}) },
     goalType: null, goalInputs: null, goalId: null,
@@ -174,7 +246,11 @@ export function render(root, ctx) {
   const fresh = !accs0.some((a) => n0(a.openingBalance)) && !store.transactions({ includeTransfers: true }).length;
   if (fresh || !st.wallets.size) { st.wallets.clear(); WALLETS.slice(0, 2).forEach((w) => { const a = accs0.find((x) => x.kind === w.id); st.wallets.set(w.id, { id: a?.id || null, bal: 0 }); }); }
   // khoản cố định đã tạo trước (quay lại khởi tạo) → giữ để không tạo trùng
-  D.recurrings().forEach((r) => { const c = COMMON_FIXED.find((x) => x.name === r.name); if (c) st.fixed.set(c.id, { amount: n0(r.amount), day: r.day, recId: r.id }); });
+  D.recurrings().forEach((r) => {
+    const c = COMMON_FIXED.find((x) => x.name === r.name);
+    const m = r.month || (r.startDate ? Number(r.startDate.slice(5, 7)) : null);
+    if (c) st.fixed.set(c.id, { amount: n0(r.amount), day: r.day, recId: r.id, freq: fixedFreqOf(r), month: m });
+  });
   const g1 = D.goals({ status: 'active' })[0];
   if (g1) { st.goalType = g1.type; st.goalInputs = { ...(g1.inputs || {}) }; st.goalId = g1.id; }
 
@@ -215,9 +291,9 @@ export function render(root, ctx) {
       label: 'Bắt đầu',
       alt: D.hasEnterDemo ? '<button class="btn btn--ghost btn--block" data-demo>Xem thử với dữ liệu mẫu</button>' : '',
       html: `<div class="ob-welcome">
-        <img class="ob-logo-img" src="./icons/icon.svg" alt="" width="96" height="96">
-        <h1 class="ob-brand">Jingle</h1>
-        <p class="ob-tagline">Nói là ghi. 2 phút để Jingle hiểu nhà mình.</p>
+        <div class="brand-splash__logo ob-splash-logo"><img src="./icons/icon.svg" alt="" width="120" height="120"></div>
+        <h1 class="brand-splash__title ob-splash-title">Jingle</h1>
+        <p class="brand-splash__tagline ob-splash-tag">Nói là ghi. 2 phút để Jingle hiểu nhà mình.</p>
         <ul class="ob-perks">
           <li><span>🗣️</span>Nói “ăn phở 50k” là ghi xong</li>
           <li><span>🔔</span>Nhắc trước hạn tiền nhà, học phí</li>
@@ -239,7 +315,7 @@ export function render(root, ctx) {
     }),
 
     household: () => ({
-      html: `${head('🏡', 'Bạn sống cùng ai?', 'Chọn bao nhiêu cũng được. Jingle dùng để biết chi cho ai.')}
+      html: `${head('🏡', 'Gia đình bạn có những ai?', 'Chọn bao nhiêu cũng được, gồm cả bố mẹ bạn hay hỗ trợ dù không sống cùng. Jingle dùng để biết chi cho ai.')}
         ${chipsHTML('house', HOUSE, st.house, true)}
         <div class="ob-sub-block" data-spouse ${st.house.has('vo-chong') ? '' : 'hidden'}>
           <label class="field-label" for="ob-spouse">Gọi vợ/chồng là</label>
@@ -272,9 +348,11 @@ export function render(root, ctx) {
         <p class="field-label ob-label">Nhận vào ngày</p>
         ${chipsHTML('payday', PAYDAYS.map((d) => ({ id: String(d), name: `Ngày ${d}` })), PAYDAYS.includes(st.payday) ? String(st.payday) : '')}
         <div class="ob-inline"><span class="muted small">Ngày khác:</span><input class="input ob-day" data-day inputmode="numeric" maxlength="2" placeholder="1–31" value="${PAYDAYS.includes(st.payday) || !st.payday ? '' : st.payday}" aria-label="Ngày nhận lương khác"></div>
-        <p class="hint ob-hint">Có nhiều nguồn? Thêm sau trong Hồ sơ.</p>`,
+        <p class="hint ob-hint">Có thêm thu nhập của vợ/chồng, lương hưu…? <a href="#/profile?section=incomes" data-more-income>Thêm sau trong Hồ sơ</a></p>`,
       bind: (el) => {
         bindMoneyInput(el.querySelector('[data-income]'), (n) => { st.income = n; });
+        // rời khởi tạo để thêm nguồn thu: lưu bước này và đánh dấu đã khởi tạo để không bị đưa về màn Chào
+        el.querySelector('[data-more-income]')?.addEventListener('click', () => { try { cur?.next?.(curEl); } catch (err) { console.warn(err); } store.saveSettings({ onboarded: true }); });
         onChips(el, 'payday', (v) => { st.payday = Number(v); el.querySelector('[data-day]').value = ''; });
         el.querySelector('[data-day]').addEventListener('input', (e) => {
           const d = parseInt(e.target.value, 10);
@@ -295,27 +373,24 @@ export function render(root, ctx) {
     }),
 
     accounts: () => ({
-      html: `${head('👛', 'Tiền của bạn đang ở đâu?', 'Chọn các ví bạn dùng. Chạm lần nữa để nhập số dư (không bắt buộc).')}
+      html: `${head('👛', 'Tiền của bạn đang ở đâu?', 'Chọn các ví bạn dùng. Ví chọn đầu tiên là ví mặc định khi ghi.')}
         <div class="ob-tiles" data-wallets>${WALLETS.map((w) => walletTile(w)).join('')}</div>
-        <div class="ob-sub-block" data-bal ${st.openWallet && st.wallets.has(st.openWallet) ? '' : 'hidden'}>${balBox()}</div>`,
+        <div class="ob-bals" data-bals>${balList()}</div>`,
       bind: (el) => {
         el.querySelector('[data-wallets]').addEventListener('click', (e) => {
           const b = e.target.closest('[data-w]'); if (!b) return;
           const id = b.dataset.w;
-          readBal(el);
-          if (!st.wallets.has(id)) { st.wallets.set(id, { id: null, bal: 0 }); st.openWallet = id; }
-          else if (st.openWallet === id) { st.wallets.delete(id); st.openWallet = null; }
-          else st.openWallet = id;
+          if (st.wallets.has(id)) st.wallets.delete(id); else st.wallets.set(id, { id: null, bal: 0 });
           el.querySelector('[data-wallets]').innerHTML = WALLETS.map((w) => walletTile(w)).join('');
-          const box = el.querySelector('[data-bal]'); box.hidden = !st.openWallet; box.innerHTML = balBox(); bindBal(el);
+          el.querySelector('[data-bals]').innerHTML = balList(); bindBal(el);
         });
         bindBal(el);
       },
-      next: (el) => { readBal(el); saveWallets(); },
+      next: () => { saveWallets(); },
     }),
 
     fixed: () => ({
-      html: `${head('🔁', 'Khoản cố định hằng tháng', 'Chọn khoản nhà mình có. Số tiền và ngày bỏ trống được, Jingle sẽ nhắc trước hạn.')}
+      html: `${head('🔁', 'Khoản cố định', 'Chọn khoản nhà mình có, kể cả khoản đóng theo kỳ, quý, năm. Số tiền và ngày bỏ trống được, Jingle sẽ nhắc trước hạn.')}
         <div class="chips ob-chips" data-fixed>${COMMON_FIXED.map((c) => `<button type="button" class="chip" data-f="${c.id}" aria-pressed="${st.fixed.has(c.id)}">${c.icon} ${esc(c.name)}</button>`).join('')}</div>
         <div class="ob-fixed-list" data-fixed-list>${fixedRows()}</div>`,
       bind: (el) => {
@@ -323,7 +398,7 @@ export function render(root, ctx) {
           const b = e.target.closest('[data-f]'); if (!b) return;
           readFixed(el);
           const c = COMMON_FIXED.find((x) => x.id === b.dataset.f);
-          if (st.fixed.has(c.id)) st.fixed.delete(c.id); else st.fixed.set(c.id, { amount: 0, day: c.defaultDay, recId: null });
+          if (st.fixed.has(c.id)) st.fixed.delete(c.id); else st.fixed.set(c.id, { amount: 0, day: c.defaultDay, recId: null, freq: 'month', month: null });
           b.setAttribute('aria-pressed', String(st.fixed.has(c.id)));
           el.querySelector('[data-fixed-list]').innerHTML = fixedRows(); bindFixed(el);
         });
@@ -349,18 +424,29 @@ export function render(root, ctx) {
         el.querySelectorAll('[data-goal-type]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
         updateProgress();
       }),
-      next: () => { if (st.goalType && !st.goalInputs) st.goalInputs = defaultInputs(st.goalType, { income: st.income }); },
+      next: () => { if (st.goalType && !st.goalInputs) st.goalInputs = defaultInputs(st.goalType, { income: st.income, area: D.profile()?.area }); },
     }),
 
     goalQ: () => {
       const g = goalOf(st.goalType);
-      if (!st.goalInputs) st.goalInputs = defaultInputs(st.goalType, { income: st.income });
+      if (!st.goalInputs) st.goalInputs = defaultInputs(st.goalType, { income: st.income, area: D.profile()?.area });
+      const gopt = { type: st.goalType, income: st.income };
       return {
         label: 'Lưu mục tiêu',
         html: `${head(g.icon, `Mục tiêu “${esc(g.name.toLowerCase())}”`, 'Số gần đúng là được, chỉnh lại sau trong Mục tiêu.')}
-          <div class="ob-qs">${goalFieldsHTML(st.goalType, st.goalInputs)}</div>
+          <div class="ob-qs">${goalFieldsHTML(st.goalType, st.goalInputs, gopt)}</div>
           <div data-goal-res></div>`,
-        bind: (el) => { const upd = () => { el.querySelector('[data-goal-res]').innerHTML = goalMini(); }; bindGoalFields(el, st.goalInputs, upd); upd(); },
+        bind: (el) => {
+          const upd = () => { el.querySelector('[data-goal-res]').innerHTML = goalMini(); };
+          bindGoalFields(el, st.goalInputs, upd, gopt); upd();
+          el.querySelector('[data-goal-res]').addEventListener('click', (e) => {
+            const next = goalAdjustFromClick(e, st.goalType, st.goalInputs); if (!next) return;
+            Object.assign(st.goalInputs, next);
+            el.querySelector('.ob-qs').innerHTML = goalFieldsHTML(st.goalType, st.goalInputs, gopt);
+            bindGoalFields(el, st.goalInputs, upd, gopt); upd();
+            ui.toast(e.target.closest('[data-goal-adjust]').dataset.goalAdjust === 'delay' ? 'Đã lùi hạn 1 năm' : 'Đã giảm mục tiêu khoảng 20%');
+          });
+        },
         next: () => saveGoal(),
       };
     },
@@ -385,6 +471,7 @@ export function render(root, ctx) {
               readBudgetRows(el); st.split = o.dataset.split;
               el.querySelectorAll('[data-split]').forEach((x) => x.setAttribute('aria-pressed', String(x === o)));
               el.querySelector('[data-split-detail]').innerHTML = splitDetail(presets);
+              el.querySelectorAll('[data-bamt]').forEach((i) => bindMoneyInput(i, () => {}));
               if (st.split === 'custom') openCustom();
               return;
             }
@@ -392,7 +479,7 @@ export function render(root, ctx) {
             if (pf) { st.presetId = pf.dataset.fid; el.querySelectorAll('[data-fid]').forEach((x) => x.setAttribute('aria-pressed', String(x === pf))); }
             if (e.target.closest('[data-open-custom]')) openCustom();
           });
-          el.addEventListener('input', (e) => { const i = e.target.closest('[data-bamt]'); if (i) { const v = Number(i.value.replace(/\D/g, '')) || 0; i.value = v ? new Intl.NumberFormat('vi-VN').format(v) : ''; } });
+          el.querySelectorAll('[data-bamt]').forEach((i) => bindMoneyInput(i, () => {}));
         },
         next: (el) => { readBudgetRows(el); saveSplit(); },
       };
@@ -407,7 +494,7 @@ export function render(root, ctx) {
           <button class="ob-mic" data-try-mic aria-label="Nói khoản chi đầu tiên">${icon('mic', 32)}</button>
           <p class="ob-try">Ví dụ: <b>“ăn phở 45k”</b> hoặc <b>“đi chợ Winmart 320k”</b></p>
         </div>`,
-      bind: (el) => el.querySelector('[data-try-mic]').addEventListener('click', () => { finish(); setTimeout(() => ui.emit('capture:voice'), 250); }),
+      bind: (el) => el.querySelector('[data-try-mic]').addEventListener('click', () => finishAndListen()),
       next: () => finish(),
     }),
   };
@@ -446,21 +533,24 @@ export function render(root, ctx) {
   }
 
   function walletTile(w) {
-    const on = st.wallets.has(w.id); const v = st.wallets.get(w.id);
-    return `<button class="ob-tile" data-w="${w.id}" aria-pressed="${on}"><span class="ob-tile__icon">${w.icon}</span><span class="ob-tile__name">${esc(w.name)}${on && v.bal ? `<small class="money">${esc(moneyShort(v.bal))}</small>` : ''}</span><span class="ob-tile__check">${icon('check', 16)}</span></button>`;
+    const on = st.wallets.has(w.id);
+    const first = on && [...st.wallets.keys()].find((k) => k !== 'tiet-kiem') === w.id;
+    return `<button class="ob-tile" data-w="${w.id}" aria-pressed="${on}"><span class="ob-tile__icon">${w.icon}</span><span class="ob-tile__name">${esc(w.name)}${first ? '<small>Ví mặc định</small>' : ''}</span><span class="ob-tile__check">${icon('check', 16)}</span></button>`;
   }
-  function balBox() {
-    const w = WALLETS.find((x) => x.id === st.openWallet); if (!w) return '';
-    const v = st.wallets.get(w.id);
-    return `<label class="field-label" for="ob-bal">${w.id === 'the-tin-dung' ? 'Đang nợ trên thẻ' : `Số dư ${esc(w.name.toLowerCase())} hiện tại`} <span class="muted">(không bắt buộc)</span></label>
-      <div class="pf-money"><input id="ob-bal" class="input num" inputmode="numeric" placeholder="0" value="${v?.bal ? fmtMoneyInput(v.bal) : ''}"><span>đ</span></div>`;
+  /** Mỗi ví đã chọn một ô số dư (không bắt buộc). */
+  function balList() {
+    const sel = WALLETS.filter((w) => st.wallets.has(w.id));
+    if (!sel.length) return '<p class="hint">Chưa chọn ví nào: Jingle ghi vào <b>Tiền mặt</b>.</p>';
+    return `<p class="field-label">Số dư hiện tại <span class="muted">(không bắt buộc)</span></p>
+      ${sel.map((w) => { const v = st.wallets.get(w.id); return `<div class="ob-bal"><label class="ob-bal__name" for="ob-bal-${w.id}">${w.icon} ${esc(w.id === 'the-tin-dung' ? 'Đang nợ thẻ' : w.name)}</label>
+        <span class="pf-money"><input id="ob-bal-${w.id}" class="input num" data-bal="${w.id}" inputmode="numeric" placeholder="0" value="${v?.bal ? fmtMoneyInput(v.bal) : ''}"><span>đ</span></span></div>`; }).join('')}`;
   }
-  function bindBal(el) { const i = el.querySelector('#ob-bal'); if (i) bindMoneyInput(i, (n) => { const v = st.wallets.get(st.openWallet); if (v) v.bal = n; }); }
-  function readBal() { /* giá trị đã cập nhật trực tiếp qua bindMoneyInput */ }
+  function bindBal(el) { el.querySelectorAll('[data-bal]').forEach((i) => bindMoneyInput(i, (n) => { const v = st.wallets.get(i.dataset.bal); if (v) v.bal = n; })); }
   function saveWallets() {
     const all = D.accounts({ includeArchived: true });
     const today = ymd(new Date());
-    let any = false; let first = null;
+    let any = false;
+    if (!st.wallets.size) st.wallets.set('tien-mat', { id: null, bal: 0 });
     for (const w of WALLETS) {
       const sel = st.wallets.get(w.id);
       const ex = all.find((a) => a.id === (sel?.id || w.id)) || all.find((a) => a.kind === w.id);
@@ -468,28 +558,48 @@ export function render(root, ctx) {
         const bal = w.id === 'the-tin-dung' ? -sel.bal : sel.bal;
         const patch = { ...(ex || { kind: w.id, icon: w.icon, name: w.id === 'ngan-hang' ? 'Tài khoản ngân hàng' : w.name }), archived: false };
         if (sel.bal) { patch.openingBalance = bal; patch.openingDate = today; any = true; }
-        const a = D.saveAccount(patch); sel.id = a?.id || patch.id; first = first || sel.id;
+        const a = D.saveAccount(patch); sel.id = a?.id || patch.id;
       } else if (ex && !ex.archived && !store.transactions({ accountId: ex.id, includeTransfers: true }).length) D.archiveAccount(ex.id);
     }
     if (any) D.saveProfile({ accountsConfirmed: true });
-    const cur = defAcc();
-    if (first && !D.accounts().some((a) => a.id === cur)) store.saveSettings({ defaultAccountId: first, defaultSourceId: first });
+    // NT-36: ví mặc định = ví người dùng chọn đầu tiên (bỏ qua sổ tiết kiệm); không chọn ví nào thì là Tiền mặt
+    const firstKey = [...st.wallets.keys()].find((k) => k !== 'tiet-kiem') || [...st.wallets.keys()][0];
+    const first = firstKey ? st.wallets.get(firstKey)?.id : null;
+    if (first) store.saveSettings({ defaultAccountId: first, defaultSourceId: first });
   }
 
   function fixedRows() {
     return COMMON_FIXED.filter((c) => st.fixed.has(c.id)).map((c) => {
       const v = st.fixed.get(c.id);
-      return `<div class="ob-fixed" data-fx="${c.id}"><span class="ob-fixed__name">${c.icon} ${esc(c.name)}</span>
-        <span class="pf-money ob-fixed__amt"><input class="input num" data-famt inputmode="numeric" placeholder="~ số tiền" value="${v.amount ? fmtMoneyInput(v.amount) : ''}" aria-label="Số tiền ${esc(c.name)}"><span>đ</span></span>
-        <input class="input ob-fixed__day" data-fday inputmode="numeric" maxlength="2" placeholder="ngày" value="${v.day || ''}" aria-label="Ngày đến hạn ${esc(c.name)}"></div>`;
+      const fq = v.freq || 'month';
+      return `<div class="ob-fixed" data-fx="${c.id}">
+        <div class="ob-fixed__top"><span class="ob-fixed__name">${c.icon} ${esc(c.name)}</span>
+          <span class="pf-money ob-fixed__amt"><input class="input num" data-famt inputmode="numeric" placeholder="~ số tiền" value="${v.amount ? fmtMoneyInput(v.amount) : ''}" aria-label="Số tiền ${esc(c.name)} mỗi lần đóng"><span>đ</span></span></div>
+        <div class="chips ob-fixed__freq" data-ffreq role="group" aria-label="Chu kỳ ${esc(c.name)}">${FIXED_FREQS.map((f) => `<button type="button" class="chip chip--sm" data-fq="${f.id}" aria-pressed="${fq === f.id}">${esc(f.name)}</button>`).join('')}</div>
+        <div class="ob-fixed__when">
+          <label class="ob-fixed__lbl">Ngày đóng<input class="input ob-fixed__day" data-fday inputmode="numeric" maxlength="2" placeholder="1–31" value="${v.day || ''}" aria-label="Ngày đóng ${esc(c.name)}"></label>
+          <label class="ob-fixed__lbl" data-fmonth-box ${fq === 'month' ? 'hidden' : ''}>Tháng đóng<input class="input ob-fixed__day" data-fmonth inputmode="numeric" maxlength="2" placeholder="1–12" value="${v.month || ''}" aria-label="Tháng đóng ${esc(c.name)}"></label>
+        </div>
+      </div>`;
     }).join('');
   }
-  function bindFixed(el) { el.querySelectorAll('[data-famt]').forEach((i) => bindMoneyInput(i, () => {})); }
+  function bindFixed(el) {
+    el.querySelectorAll('[data-famt]').forEach((i) => bindMoneyInput(i, () => {}));
+    el.querySelectorAll('[data-fx]').forEach((row) => row.querySelector('[data-ffreq]')?.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-fq]'); if (!b) return;
+      const v = st.fixed.get(row.dataset.fx); if (!v) return;
+      v.freq = b.dataset.fq;
+      row.querySelectorAll('[data-fq]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+      const mb = row.querySelector('[data-fmonth-box]'); mb.hidden = v.freq === 'month';
+      if (v.freq !== 'month' && !v.month) { v.month = new Date().getMonth() + 1; mb.querySelector('input').value = String(v.month); }
+    }));
+  }
   function readFixed(el) {
     el.querySelectorAll('[data-fx]').forEach((r) => {
       const v = st.fixed.get(r.dataset.fx); if (!v) return;
-      v.amount = Number(r.querySelector('[data-famt]').value.replace(/\D/g, '')) || 0;
+      v.amount = parseMoney(r.querySelector('[data-famt]').value);
       const d = parseInt(r.querySelector('[data-fday]').value, 10); v.day = d >= 1 && d <= 31 ? d : v.day;
+      const m = parseInt(r.querySelector('[data-fmonth]')?.value, 10); if (m >= 1 && m <= 12) v.month = m;
     });
   }
   function saveFixed() {
@@ -499,10 +609,12 @@ export function render(root, ctx) {
     for (const c of COMMON_FIXED) {
       const v = st.fixed.get(c.id); if (!v) continue;
       const prev = v.recId ? D.recurring(v.recId) : null;
+      const sch = fixedSchedule(v.freq || 'month', v.day || c.defaultDay, v.month);
+      const sameSchedule = prev && fixedFreqOf(prev) === (v.freq || 'month') && Number(prev.day) === sch.day && (sch.freq === 'month' && sch.interval === 1 ? true : Number(prev.month || 0) === Number(sch.month || 0));
       const r = D.saveRecurring({
         ...(prev || {}), type: 'chi', name: c.name, kind: c.kind, amount: v.amount, amountVaries: !!c.amountVaries || !v.amount, categoryId: c.categoryId,
         accountId: prev?.accountId || defAcc(), forWho: ['nha-cua', 'hoa-don'].includes(c.categoryId) ? 'ca-nha' : null, necessity: 'thiet-yeu',
-        freq: 'month', interval: 1, day: v.day || c.defaultDay, startDate: prev?.startDate || ymd(new Date()), endDate: null, remindDaysBefore: prev?.remindDaysBefore ?? rem,
+        freq: sch.freq, interval: sch.interval, day: sch.day, month: sch.month, startDate: sameSchedule && prev?.startDate ? prev.startDate : sch.startDate, endDate: null, remindDaysBefore: prev?.remindDaysBefore ?? rem,
         autoLog: prev?.autoLog || 'ask', lastLoggedDue: prev?.lastLoggedDue ?? null, skipped: prev?.skipped || [], usage: null, usageAskedAt: null, active: true,
       });
       v.recId = r?.id || v.recId;
@@ -514,12 +626,13 @@ export function render(root, ctx) {
     const b = buildGoal(st.goalType, st.goalInputs, riskAssume(), st.income);
     if (!b.result) return '';
     return `<div class="card card--hero ob-result"><p class="ob-result__label">Mỗi tháng cần để dành</p><p class="ob-result__big money">${esc(money(b.monthlySaving))}</p>
-      <p class="ob-result__exact">để có ${esc(moneyShort(b.targetAmount))}${b.targetDate ? ` vào ${esc(b.targetDate.slice(5))}/${esc(b.targetDate.slice(0, 4))}` : ''}</p></div>
+      <p class="ob-result__exact">để có ${esc(moneyShort(b.targetAmount))}${b.targetDate ? ` vào ${esc(b.targetDate.slice(5))}/${esc(b.targetDate.slice(0, 4))}` : ''}${b.result.type === 'du-hoc' ? ' (năm học đầu và dự phòng)' : ''}</p>${goalLaterHTML(b.result)}</div>
+      ${goalWarnHTML(st.goalType, b.result, st.income)}
       <details class="collapse ob-how"><summary>Xem cách tính</summary>${goalHowHTML(st.goalType, b.result, st.income)}</details>`;
   }
   function saveGoal() {
     if (!st.goalType || st.goalType === 'tu-do') return;
-    const g = goalV2(st.goalType, st.goalInputs || defaultInputs(st.goalType, { income: st.income }), riskAssume(), st.income, st.goalId ? { id: st.goalId } : { priority: 1 });
+    const g = goalV2(st.goalType, st.goalInputs || defaultInputs(st.goalType, { income: st.income, area: D.profile()?.area }), riskAssume(), st.income, st.goalId ? { id: st.goalId } : { priority: 1 });
     const saved = D.saveGoal(g); st.goalId = saved?.id || st.goalId;
     store.saveSettings({ goal: buildGoal(st.goalType, st.goalInputs, riskAssume(), st.income) });
   }
@@ -541,7 +654,7 @@ export function render(root, ctx) {
       <span class="ob-fcard__top"><b>${esc(f.name)}</b>${f.author ? `<small>${esc(f.author)}</small>` : ''}<span class="ob-fcard__check">${icon('check', 16)}</span></span>${formulaBarHTML(f, st.income)}</button>`).join('')}`;
   }
   function readBudgetRows(el) {
-    el?.querySelectorAll?.('[data-bamt]').forEach((i) => { const b = st.budgetRows[Number(i.dataset.bamt)]; if (b) b.amount = Number(i.value.replace(/\D/g, '')) || 0; });
+    el?.querySelectorAll?.('[data-bamt]').forEach((i) => { const b = st.budgetRows[Number(i.dataset.bamt)]; if (b) b.amount = parseMoney(i.value); });
   }
   function openCustom() {
     const goal = D.goals({ status: 'active' })[0];
@@ -592,6 +705,7 @@ export function render(root, ctx) {
     backBtn.style.visibility = idx === 0 ? 'hidden' : 'visible';
     laterBtn.hidden = key === 'welcome' || key === 'done';
     root.querySelector('.ob').dataset.step = key;
+    root.querySelector('.ob').classList.toggle('brand-splash', key === 'welcome'); // màn chào nền Rừng đêm (D, NT-16)
     updateProgress();
     if (cur.focus && direction !== 'none' && window.matchMedia('(hover: hover)').matches) setTimeout(() => el.querySelector(cur.focus)?.focus({ preventScroll: true }), 300);
     window.scrollTo(0, 0);
@@ -627,9 +741,26 @@ export function render(root, ctx) {
     ui.vibrate?.([10, 40, 10]);
     navigate('home');
   }
+  /**
+   * NT-35: mic ở màn Xong — 1 chạm là nghe. Đổi màn bằng replaceState + phát hashchange đồng bộ (router dọn sheet ngay lúc đó),
+   * rồi mở ghi nhận trong cùng lần chạm để trình duyệt cho phép bật mic. Không có capture sẵn thì quay về cách cũ.
+   */
+  function finishAndListen() {
+    const s = store.settings();
+    const patch = { onboarded: true };
+    if (!store.formula(s.activeFormulaId)) patch.activeFormulaId = 'preset-50-30-20';
+    store.saveSettings(patch);
+    if (!capMod?.openCapture) { navigate('home'); setTimeout(() => ui.emit('capture:voice'), 250); return; }
+    try {
+      history.replaceState(history.state, '', '#/home');
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+    } catch { navigate('home'); }
+    capMod.openCapture({ store, ui, navigate, params: {} }, 'voice');
+  }
   async function demo() {
     try {
-      const res = await fetch('./tests/fixtures/state-v2.json');
+      let res = await fetch('./data/demo.json').catch(() => null);
+      if (!res?.ok) res = await fetch('./tests/fixtures/state-v2.json'); // dự phòng khi bản dựng chưa có data/demo.json
       if (!res.ok) throw new Error(res.status);
       store.enterDemo(await res.json());
       ui.toast('Đang xem dữ liệu mẫu. Thoát trong Cài đặt khi muốn bắt đầu thật', { duration: 5000 });

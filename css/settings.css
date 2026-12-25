@@ -13,7 +13,7 @@
     radial-gradient(90% 50% at 0% 100%, var(--accent-50) 0%, transparent 65%),
     var(--bg);
 }
-.ob[data-step="welcome"] { background: radial-gradient(130% 70% at 50% 0%, var(--primary-50) 0%, transparent 70%), radial-gradient(80% 40% at 50% 100%, var(--accent-50) 0%, transparent 70%), var(--bg); }
+.ob[data-step="welcome"]:not(.brand-splash) { background: radial-gradient(130% 70% at 50% 0%, var(--primary-50) 0%, transparent 70%), radial-gradient(80% 40% at 50% 100%, var(--accent-50) 0%, transparent 70%), var(--bg); }
 
 .ob-top {
   position: sticky; top: 0; z-index: 5; display: grid; grid-template-columns: 44px 1fr auto; align-items: center; gap: var(--sp-3);
@@ -579,3 +579,74 @@ html.fx-lock, html.fx-lock body { overflow: hidden; }
 .ob-fixed__amt { gap: 4px; }
 .ob-fixed__amt .input { padding: 6px 8px; }
 @media (max-width: 374px) { .ob-fixed { grid-template-columns: minmax(56px, 1fr) 138px 48px; gap: 6px; } }
+
+/* =====================================================================
+   ĐỢT SỬA 2.1 (Gói B)
+   ===================================================================== */
+/* NT-33: chân khởi tạo không che nút ở màn thấp; nội dung có chừa chỗ cho chân */
+.ob-foot { padding-bottom: max(16px, calc(var(--safe-bottom) + var(--sp-3)), env(safe-area-inset-bottom)); }
+.ob-step { padding-bottom: calc(var(--sp-6) + 24px); }
+@media (max-height: 700px) {
+  .ob-head { margin: var(--sp-2) 0 var(--sp-5); }
+  .ob-emoji { width: 48px; height: 48px; font-size: 26px; margin-bottom: var(--sp-3); }
+  .ob-title { font-size: var(--fs-xl); }
+  .ob-habit { margin-bottom: var(--sp-3); }
+  .ob-foot { padding-top: var(--sp-2); }
+}
+
+/* NT-14: xem trước ô tiền "45tr" → "= 45.000.000đ" */
+.money-preview { margin: 4px 2px 0; font-size: var(--fs-sm); font-weight: var(--fw-medium); color: var(--primary-ink); font-variant-numeric: tabular-nums; }
+.money-preview.is-bad { color: var(--warn-ink); font-weight: var(--fw-regular, 400); }
+.money-preview[hidden] { display: none; }
+
+/* NT-15: cảnh báo mục tiêu > 50% thu nhập (hiện ngay, không thu gọn) */
+.goal-warn { margin: var(--sp-3) 0; padding: var(--sp-3) var(--sp-4); border-radius: var(--r-md); background: var(--warn-50); color: var(--ink); border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent); }
+.goal-warn__msg { margin: 0 0 var(--sp-2); font-size: var(--fs-sm); line-height: 1.45; }
+.goal-warn__msg b { color: var(--warn-ink); }
+.goal-warn__acts { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.goal-later { margin: var(--sp-2) 0 0; font-size: var(--fs-sm); line-height: 1.45; opacity: .92; }
+.pf-ge__res .goal-later { color: var(--ink-2); }
+.pf-goal { flex-wrap: wrap; }
+.pf-goal__heavy { font-size: var(--fs-xs); color: var(--warn-ink); line-height: 1.4; }
+.pf-goal__acts { order: 3; flex-basis: 100%; padding-left: 60px; }
+
+/* NT-06: khoản cố định có chu kỳ, ngày đóng, tháng đóng */
+.ob-fixed { grid-template-columns: 1fr; gap: var(--sp-2); padding: var(--sp-3); }
+.ob-fixed__top { display: grid; grid-template-columns: minmax(0, 1fr) 140px; gap: var(--sp-2); align-items: center; }
+.ob-fixed__freq { gap: 6px; }
+.ob-fixed__freq .chip { min-height: 36px; padding: 0 10px; font-size: var(--fs-xs); }
+.ob-fixed__when { display: flex; flex-wrap: wrap; gap: var(--sp-3); }
+.ob-fixed__lbl { display: inline-flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-xs); color: var(--ink-2); font-weight: var(--fw-medium); }
+.ob-fixed__lbl[hidden] { display: none; }
+.ob-fixed__lbl .input { width: 64px; }
+
+/* NT-36: mỗi ví đã chọn một ô số dư */
+.ob-bals { display: grid; gap: var(--sp-2); margin-top: var(--sp-5); }
+.ob-bal { display: grid; grid-template-columns: minmax(0, 1fr) 160px; gap: var(--sp-2); align-items: center; background: var(--surface); border-radius: var(--r-md); padding: var(--sp-2) var(--sp-3); }
+.ob-bal__name { font-size: var(--fs-sm); font-weight: var(--fw-medium); }
+.ob-bal .input { min-height: 40px; padding: 6px 10px; }
+
+/* NT-29: cảnh báo hũ để dành chứa hạng mục chi tiêu */
+.fx-warn { margin: var(--sp-2) 0 0; padding: var(--sp-2) var(--sp-3); border-radius: var(--r-sm, 10px); background: var(--warn-50); color: var(--ink); font-size: var(--fs-xs); line-height: 1.45; }
+
+/* NT-08: xem trước khôi phục */
+.set-restore p { margin: 0 0 var(--sp-3); line-height: 1.5; }
+.set-restore__file { display: flex; align-items: center; gap: var(--sp-2); word-break: break-all; }
+.set-restore__q { font-weight: var(--fw-semibold); }
+.set-restore__warn { margin: 0 0 var(--sp-3); padding-left: 1.2em; color: var(--warn-ink); font-size: var(--fs-sm); }
+
+/* NT-11: chênh lệch khi khớp số dư */
+.pf-diff { margin: 0; color: var(--ink-2); min-height: 1.4em; }
+/* NT-33 (gốc rễ): #app có overflow-x:hidden nên position:sticky của .ob-top/.ob-foot không bám màn hình,
+   nút "Tiếp tục" bị đẩy xuống dưới mép màn thấp. Trong khởi tạo dùng clip (không tạo khung cuộn). Lead: nên đổi luôn ở base.css. */
+#app:has(.ob-root) { overflow-x: clip; }
+@media (min-width: 560px) { #app:has(.ob-root) { overflow: clip; } }
+.ob-top { background: linear-gradient(to bottom, var(--bg) 75%, transparent); }
+/* Màn chào 2.1: .ob nhận .brand-splash (nền Rừng đêm, token đặt lại ở tokens.css) */
+.ob.brand-splash { min-height: inherit; overflow: visible; background: var(--brand-deep-grad); }
+.ob.brand-splash .ob-top, .ob.brand-splash .ob-foot { background: none; }
+.ob-splash-logo { margin-bottom: var(--sp-5); animation: ob-pop var(--dur-3) var(--ease-spring) both; }
+.ob-splash-title { font-size: 34px; line-height: 1.1; }
+.ob-splash-tag { margin: var(--sp-2) 0 var(--sp-8); }
+.ob.brand-splash .ob-perks li span { background: rgba(255, 255, 255, .10); box-shadow: none; }
+.ob.brand-splash .ob-private { color: var(--on-brand-2); }

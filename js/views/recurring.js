@@ -1,7 +1,7 @@
 // Khoản định kỳ (#/recurring) — tiền nhà, điện nước, học phí, đăng ký, thu nhập… kèm nhắc hạn và file lịch .ics.
 import {
   data, esc, money, moneyShort, icon, pageHead, moneyField, textField, chipGroup, bindChips, switchHTML, moneyIn,
-  FREQS, freqLabel, monthlyOf, dm, ymd, download, COMMON_FIXED, NECESSITY,
+  FREQS, freqLabel, monthlyOf, fixedSchedule, dm, ymd, download, COMMON_FIXED, NECESSITY,
 } from './pf-kit.js';
 
 const KINDS = [
@@ -14,6 +14,9 @@ const AUTOLOG = [
   { id: 'off', name: 'Chỉ để dự báo', desc: 'Không ghi, chỉ tính dòng tiền' },
 ];
 const USAGE = [{ id: 'thuong-xuyen', name: 'Thường xuyên' }, { id: 'thinh-thoang', name: 'Thỉnh thoảng' }, { id: 'it-dung', name: 'Gần như không' }];
+/** Chip chu kỳ: thêm "Mỗi kỳ (6 tháng)" = {freq:'month', interval:6} (H2). */
+const FREQ_UI = [FREQS[0], FREQS[1], { id: 'ky', name: 'Mỗi kỳ (6 tháng)' }, FREQS[2], FREQS[3]];
+const freqId = (r) => (r.freq === 'month' && Number(r.interval) === 6 ? 'ky' : r.freq);
 const WEEKDAYS = [{ id: '1', name: 'T2' }, { id: '2', name: 'T3' }, { id: '3', name: 'T4' }, { id: '4', name: 'T5' }, { id: '5', name: 'T6' }, { id: '6', name: 'T7' }, { id: '0', name: 'CN' }];
 const kindIcon = (r) => COMMON_FIXED.find((c) => c.name === r.name)?.icon || KINDS.find((k) => k.id === r.kind)?.icon || '🔁';
 
@@ -92,9 +95,9 @@ export function render(root, ctx) {
         ${textField('r-name', 'Tên', r.name, { placeholder: 'VD: Học phí bé Na, Netflix' })}
         ${moneyField('r-amt', r.amountVaries ? 'Số tiền ước tính' : 'Số tiền mỗi kỳ', r.amount)}
         <div class="row pf-switch-row"><span class="row__main"><span class="row__title">Số tiền thay đổi mỗi kỳ</span><span class="row__sub">Điện, nước: Jingle hỏi số tiền khi ghi</span></span>${switchHTML('amountVaries', r.amountVaries, 'Số tiền thay đổi mỗi kỳ')}</div>
-        ${chipGroup('freq', FREQS, r.freq, { label: 'Chu kỳ' })}
+        ${chipGroup('freq', FREQ_UI, freqId(r), { label: 'Chu kỳ' })}
         ${r.freq === 'week' ? chipGroup('wday', WEEKDAYS, String(r.day % 7), { label: 'Vào thứ' })
-          : `<div class="pf-2col">${textField('r-day', 'Ngày trong tháng (1–31)', r.day, { inputmode: 'numeric', max: 2 })}${r.freq === 'year' || r.freq === 'quarter' ? textField('r-month', r.freq === 'year' ? 'Tháng' : 'Tháng bắt đầu', r.month || 1, { inputmode: 'numeric', max: 2 }) : '<span></span>'}</div><p class="hint pf-hint-tight">31 nghĩa là ngày cuối tháng.</p>`}
+          : `<div class="pf-2col">${textField('r-day', 'Ngày đóng (1–31)', r.day, { inputmode: 'numeric', max: 2 })}${r.freq === 'year' || r.freq === 'quarter' || freqId(r) === 'ky' ? textField('r-month', r.freq === 'year' ? 'Tháng đóng' : freqId(r) === 'ky' ? 'Tháng đóng kỳ' : 'Tháng bắt đầu', r.month || (r.startDate ? Number(r.startDate.slice(5, 7)) : 1), { inputmode: 'numeric', max: 2 }) : '<span></span>'}</div><p class="hint pf-hint-tight">31 nghĩa là ngày cuối tháng.${freqId(r) === 'ky' ? ' Khoản kỳ được chia đều 6 tháng khi tính hũ và tiêu được mỗi ngày.' : ''}</p>`}
         <details class="collapse pf-more"${isNew ? '' : ' open'}><summary>Thêm chi tiết</summary>
           ${chipGroup('kind', KINDS.filter((k) => (r.type === 'thu') === (k.id === 'income') || k.id === 'other'), r.kind, { label: 'Loại' })}
           ${chipGroup('cat', catList.map((c) => ({ id: c.id, name: c.name, icon: c.icon })), r.categoryId, { label: 'Hạng mục' })}
@@ -113,7 +116,11 @@ export function render(root, ctx) {
           <button type="button" class="btn btn--ghost btn--block" data-toggle>${r.active === false ? 'Bật lại' : 'Tạm tắt'}</button>
           <button type="button" class="btn btn--danger btn--block" data-del>Xoá khoản này</button>` : ''}</div>`;
       getAmt = moneyIn(f, '#r-amt');
-      bindChips(f, 'freq', (v) => { readText(); r.freq = v; if (v === 'week') r.day = new Date().getDay(); else if (r.day < 1) r.day = 1; drawForm(); });
+      bindChips(f, 'freq', (v) => {
+        readText();
+        if (v === 'ky') { r.freq = 'month'; r.interval = 6; if (!r.month) r.month = new Date().getMonth() + 1; } else { r.freq = v; r.interval = 1; }
+        if (v === 'week') r.day = new Date().getDay(); else if (r.day < 1) r.day = 1; drawForm();
+      });
       bindChips(f, 'wday', (v) => { r.day = Number(v); });
       bindChips(f, 'kind', (v) => { readText(); r.kind = v; drawForm(); });
       bindChips(f, 'cat', (v) => { r.categoryId = v; });
@@ -144,6 +151,10 @@ export function render(root, ctx) {
       e.preventDefault(); readText();
       if (!r.name) { ui.toast('Nhập tên khoản nhé', { type: 'err' }); return; }
       if (!r.amount && !r.amountVaries) { ui.toast('Nhập số tiền, hoặc bật "Số tiền thay đổi mỗi kỳ"', { type: 'err' }); return; }
+      // Kỳ 6 tháng: store neo lịch theo tháng của startDate → đặt startDate vào lần đóng gần nhất của tháng đã chọn
+      if (freqId(r) === 'ky' && (!r0 || Number(r0.interval) !== 6 || Number(r0.month || 0) !== Number(r.month || 0) || Number(r0.day) !== Number(r.day))) {
+        const sch = fixedSchedule('ky', r.day, r.month); r.startDate = sch.startDate; r.month = sch.month;
+      }
       D.saveRecurring(r); sh.close(); ui.toast(isNew ? 'Đã thêm khoản định kỳ' : 'Đã lưu', { type: 'ok' });
     });
     drawForm();
