@@ -1,6 +1,6 @@
 // Service worker Jingle — offline-first cho khung app.
 // Đổi VERSION mỗi lần phát hành để máy người dùng tải bản mới và xóa cache cũ.
-const VERSION = 'jingle-v2.0.0';
+const VERSION = 'jingle-v2.1.0';
 const SHELL_CACHE = `${VERSION}-shell`;
 const RUNTIME_CACHE = `${VERSION}-runtime`;
 const FONT_CACHE = 'jingle-fonts-v1';   // font ít đổi, giữ qua các phiên bản
@@ -8,52 +8,53 @@ const CDN_CACHE = 'jingle-cdn-v1';      // tesseract.js + dữ liệu ngôn ng�
 const KEEP = new Set([SHELL_CACHE, RUNTIME_CACHE, FONT_CACHE, CDN_CACHE]);
 
 // Đường dẫn tương đối theo vị trí sw.js (chạy dưới /jingle/ trên GitHub Pages).
+// Toàn bộ file khung (kiểm bằng `ls icons css js js/data js/views data`). KHÔNG cache tests/ (NT-17).
 const SHELL = [
   './',
   './index.html',
   './manifest.webmanifest',
-  './icons/icon.svg',
+  './icons/apple-touch-icon.png',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/icon-maskable-192.png',
   './icons/icon-maskable-512.png',
-  './icons/apple-touch-icon.png',
+  './icons/icon.svg',
   './icons/logo-mark.svg',
   './icons/logo-wordmark.svg',
-  './css/tokens.css',
   './css/base.css',
   './css/home.css',
-  './css/settings.css',
   './css/reports.css',
+  './css/settings.css',
+  './css/tokens.css',
+  './js/analysis.js',
   './js/app.js',
-  './js/ui.js',
-  './js/store.js',
+  './js/charts.js',
   './js/format.js',
+  './js/goals.js',
+  './js/io.js',
   './js/lock.js',
   './js/ocr.js',
   './js/parser.js',
+  './js/store.js',
+  './js/ui.js',
   './js/voice.js',
-  './js/goals.js',
-  './js/analysis.js',
-  './js/charts.js',
   './js/data/presets.js',
-  './js/views/home.js',
+  './js/views/accounts.js',
+  './js/views/budgets.js',
   './js/views/capture.js',
-  './js/views/history.js',
-  './js/views/reports.js',
-  './js/views/settings.js',
+  './js/views/data.js',
   './js/views/formulas.js',
+  './js/views/goal-list.js',
+  './js/views/history.js',
+  './js/views/home.js',
+  './js/views/members.js',
   './js/views/onboarding.js',
   './js/views/pf-kit.js',
   './js/views/profile.js',
-  './js/views/members.js',
-  './js/views/accounts.js',
   './js/views/recurring.js',
-  './js/views/goal-list.js',
-  './js/views/budgets.js',
-  './js/views/data.js',
-  './js/io.js',
-  './tests/fixtures/state-v2.json',
+  './js/views/reports.js',
+  './js/views/settings.js',
+  './data/demo.json',
 ];
 
 self.addEventListener('install', (event) => {
