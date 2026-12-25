@@ -4240,7 +4240,7 @@
   {
    "note": "Rút tiền mặt",
    "purpose": null,
-   "time": "00:38",
+   "time": "10:00",
    "bookId": "personal",
    "input": "text",
    "raw": "",
@@ -4261,7 +4261,7 @@
    "date": "2026-11-01",
    "accountId": "ngan-hang",
    "toAccountId": "tien-mat",
-   "createdAt": "2026-11-01T00:38:00.000Z",
+   "createdAt": "2026-11-01T10:00:00.000Z",
    "tags": [],
    "auto": [],
    "sourceId": "ngan-hang"

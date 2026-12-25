@@ -111,6 +111,7 @@ const st = JSON.parse(store.exportJSON());
 delete st.app; delete st.exportedAt;
 // làm tất định: id/createdAt
 const idMap = new Map();
+st.transactions.forEach((t) => { if (t.type === 'chuyen' || t.type === 'dieu-chinh') t.time = '10:00'; });
 st.transactions.forEach((t, i) => { const nid = 'tx' + String(i + 1).padStart(3, '0'); idMap.set(t.id, nid); t.id = nid; t.createdAt = `${t.date}T${t.time || '12:00'}:00.000Z`; delete t.updatedAt; });
 st.transactions.forEach((t) => { if (t.settlesTxId) t.settlesTxId = idMap.get(t.settlesTxId); });
 Object.values(st.snapshots).forEach((s) => { s.at = ISO; });

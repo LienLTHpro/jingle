@@ -1,5 +1,8 @@
 // Luồng ghi nhận: nói / gõ / dán / ảnh → thẻ xác nhận → lưu. Cũng dùng để SỬA giao dịch có sẵn.
+// Bản 2: thẻ xác nhận gọn — hạng mục + 3 gợi ý, hàng "viên" chi tiết (✨ = app đoán), tối đa 1 câu hỏi tùy chọn
+// theo chế độ ghi (Nhanh 0 · Cân bằng 1 · Chi tiết 3), không bao giờ chặn nút Lưu. Đặc tả: docs/PRODUCT_V2.md 8.1.
 import { money, moneyShort, dateLabel, dateVN, escapeHTML } from '../format.js';
+import { NECESSITY, MOODS, RELATIONS, ASK_WHO_CATS, LIKELY_RECURRING_CATS, VAGUE_NECESSITY_CATS, FREQS } from '../data/presets.js';
 import * as voice from '../voice.js';
 
 const pad = (n) => String(n).padStart(2, '0');
@@ -59,13 +62,24 @@ function fallbackParse(text, { categories }) {
   return { type, amount, date: today(), time: null, categoryId, note: note ? note[0].toUpperCase() + note.slice(1) : '', purpose: null, missing, confidence: 0.3 };
 }
 
+/** Ngữ cảnh cho parser v2: thành viên, nơi đã dùng, thẻ, mục tiêu (store cũ không có thì bỏ qua). */
+function parseOpts(store) {
+  const opts = { now: new Date(), categories: store.categories() };
+  try {
+    if (store.members) opts.members = store.members();
+    if (store.places) opts.places = store.places({ limit: 60 }).map((p) => p.name);
+    if (store.tags) opts.tags = store.tags().map((t) => t.name);
+    if (store.goals) opts.goals = store.goals({ status: 'active' });
+  } catch (e) { console.warn(e); }
+  return opts;
+}
+/** → mảng khoản (thường 1; câu "phở 45k, gửi xe 5k" ra 2). */
 async function understand(text, store) {
-  const categories = store.categories();
+  const opts = parseOpts(store);
   const mod = await loadParser();
-  if (mod?.parseEntry) {
-    try { return mod.parseEntry(text, { now: new Date(), categories }); } catch (e) { console.error('parseEntry lỗi', e); }
-  }
-  return fallbackParse(text, { categories });
+  if (mod?.parseEntries) { try { return mod.parseEntries(text, opts); } catch (e) { console.error('parseEntries lỗi', e); } }
+  if (mod?.parseEntry) { try { return [mod.parseEntry(text, opts)]; } catch (e) { console.error('parseEntry lỗi', e); } }
+  return [fallbackParse(text, opts)];
 }
 
 // ---------- Khung sheet dùng chung ----------
@@ -290,28 +304,20 @@ export function openCapture(ctx, mode = 'voice') {
 
   // ---------------- Hiểu câu → thẻ xác nhận ----------------
   async function process(text, input) {
-    const r = await understand(text, store);
+    const list = await understand(text, store);
     if (closed) return;
-    const s = store.settings();
-    const draft = {
-      type: r.type || null,
-      amount: r.amount || null,
-      categoryId: r.categoryId || null,
-      note: r.note || (input === 'photo' ? '' : text.slice(0, 80)),
-      purpose: r.purpose || null,
-      date: r.date || today(),
-      time: r.time || nowHM(),
-      sourceId: s.defaultSourceId || s.sources?.[0]?.id || null,
-    };
+    const onSaved = (again) => { if (again) go(voice.isSupported() ? 'voice' : 'text'); else shell.close(); };
+    if (list.length > 1) { renderMulti(ctx, box, { list, raw: text, input, onClose: shell.close, onSaved }); return; }
+    const r = list[0];
+    const { draft, meta } = draftFromParse(store, r, text, input);
     const missing = new Set(r.missing || []);
     if (!draft.amount) missing.add('amount');
     if (!draft.type) missing.add('type');
-    if (!draft.categoryId && r.missing?.includes('category')) missing.add('category');
+    if (draft.categoryId) missing.delete('category');
     renderConfirm(ctx, box, {
-      draft, raw: text, input, photo: input === 'photo' ? photoURL : null,
+      draft, meta, raw: text, input, photo: input === 'photo' ? photoURL : null,
       missing: ASK_ORDER.filter((k) => missing.has(k)),
-      onClose: shell.close,
-      onSaved: (again) => { if (again) go(voice.isSupported() ? 'voice' : 'text'); else shell.close(); },
+      onClose: shell.close, onSaved,
     });
   }
 
@@ -320,17 +326,108 @@ export function openCapture(ctx, mode = 'voice') {
 }
 
 // ======================================================================
+//  Dựng bản nháp từ kết quả parser + gợi ý của store (luật học, mặc định hạng mục)
+// ======================================================================
+const isEmpty = (v) => v == null || v === '' || (Array.isArray(v) && !v.length);
+const V2_FIELDS = ['forWho', 'necessity', 'fixed', 'planned', 'place', 'tags', 'mood', 'split', 'goalId', 'recurringId', 'accountId', 'categoryId'];
+
+function splitFrom(ps, total) {
+  if (!ps) return null;
+  const t = Math.round(Number(total) || 0);
+  if (ps.onBehalf) return { total: t, mine: 0, people: [{ name: ps.names?.[0] || 'Người khác', amount: t, settled: false }] };
+  const n = Math.max(2, Number(ps.people) || (ps.names?.length ? ps.names.length + 1 : 2));
+  const mine = ps.mine != null ? Math.min(t, Number(ps.mine)) : Math.round(t / n);
+  const others = n - 1;
+  const each = others ? Math.round((t - mine) / others) : 0;
+  const people = Array.from({ length: others }, (_, i) => ({ name: ps.names?.[i] || `Người ${i + 2}`, amount: each, settled: false }));
+  return { total: t, mine, people, mode: 'even' };
+}
+function resplit(sp, total) {
+  if (!sp) return null;
+  if (!sp.people.length || sp.mine === 0) return { ...sp, total, people: sp.people.map((p, i) => ({ ...p, amount: i === 0 ? total : 0 })) };
+  return splitFrom({ people: sp.people.length + 1, names: sp.people.map((p) => p.name), mine: sp.mineFixed ? sp.mine : null }, total);
+}
+
+/** Điền các trường còn trống từ store.suggestFor; trả về { conf, src } cho từng trường được điền. */
+function applySuggest(store, draft, conf, src) {
+  if (typeof store.suggestFor !== 'function') return;
+  let sg;
+  try { sg = store.suggestFor(draft); } catch (e) { console.warn(e); return; }
+  for (const [f, v] of Object.entries(sg.patch || {})) {
+    if (!isEmpty(draft[f])) continue;
+    if (f === 'categoryId') { const c = store.category(v); if (!c || (draft.type && c.kind !== draft.type)) continue; if (!draft.type) draft.type = c.kind; }
+    draft[f] = v;
+    if (!draft.auto.includes(f)) draft.auto.push(f);
+    conf[f] = sg.confidence?.[f] ?? 0.5; src[f] = sg.source?.[f] || 'default';
+  }
+}
+
+function draftFromParse(store, r, text, input) {
+  const s = store.settings();
+  const draft = {
+    type: r.type || null, amount: r.amount || null, categoryId: r.categoryId || null,
+    note: r.note || (input === 'photo' ? '' : text.slice(0, 80)), purpose: r.purpose || null,
+    date: r.date || today(), time: r.time || nowHM(),
+    accountId: null, toAccountId: null, forWho: null, necessity: null, fixed: null, planned: r.planned ?? null,
+    place: r.place || null, tags: [...(r.tags || [])], mood: r.mood || null, split: null, goalId: r.goalId || null,
+    recurringId: null, repeat: r.repeat || null, auto: [],
+  };
+  const conf = {}, src = {};
+  const parsed = new Set();
+  if (r.forWho && r.forWho !== 'child?') { draft.forWho = r.forWho; conf.forWho = 1; parsed.add('forWho'); }
+  if (r.necessityHint) { draft.necessity = r.necessityHint; parsed.add('necessity'); }
+  if (r.accountHint && store.accounts) { const a = store.accounts().find((x) => x.kind === r.accountHint); if (a) { draft.accountId = a.id; parsed.add('accountId'); } }
+  if (r.split && draft.amount) { draft.split = splitFrom(r.split, draft.amount); if (r.split.mine != null) draft.split.mineFixed = true; }
+  ['place', 'tags', 'mood', 'goalId', 'planned'].forEach((f) => { if (!isEmpty(draft[f])) parsed.add(f); });
+  if (draft.type !== 'thu' && !draft.repeat && typeof store.matchRecurring === 'function' && draft.amount && draft.categoryId) {
+    try { const m = store.matchRecurring(draft); if (m) { draft.recurringId = m.id; draft.auto.push('recurringId'); } } catch { /* bỏ qua */ }
+  }
+  applySuggest(store, draft, conf, src);
+  if (!draft.accountId) draft.accountId = s.defaultAccountId || s.defaultSourceId || s.sources?.[0]?.id || null;
+  const guessed = {};
+  draft.auto.forEach((f) => { guessed[f] = draft[f]; });
+  return { draft, meta: { conf, src, guessed, parsed, childAmbiguous: r.forWho === 'child?', cands: r.categoryCandidates || [], forWhoPhrase: r.forWhoPhrase || null } };
+}
+
+// ======================================================================
 //  openEditor — sửa giao dịch có sẵn
 // ======================================================================
 export function openEditor(ctx, tx) {
   if (!tx) return null;
   const shell = openShell(ctx);
+  const draft = {
+    type: tx.type, amount: Math.abs(tx.amount), categoryId: tx.categoryId, note: tx.note || '', purpose: tx.purpose || null,
+    date: tx.date, time: tx.time || '', accountId: tx.accountId || tx.sourceId || null, toAccountId: tx.toAccountId || null,
+    forWho: tx.forWho ?? null, necessity: tx.necessity ?? null, fixed: tx.fixed ?? null, planned: tx.planned ?? null,
+    place: tx.place ?? null, tags: [...(tx.tags || [])], mood: tx.mood ?? null, split: tx.split ? JSON.parse(JSON.stringify(tx.split)) : null,
+    goalId: tx.goalId ?? null, recurringId: tx.recurringId ?? null, repeat: null, auto: [...(tx.auto || [])],
+  };
   renderConfirm(ctx, shell.box, {
-    draft: {
-      type: tx.type, amount: tx.amount, categoryId: tx.categoryId, note: tx.note || '', purpose: tx.purpose || null,
-      date: tx.date, time: tx.time || '', sourceId: tx.sourceId || null,
-    },
+    draft, meta: { conf: {}, src: {}, guessed: {}, parsed: new Set(), cands: [] },
     raw: tx.raw || '', input: tx.input, editTx: tx, missing: [],
+    onClose: shell.close, onSaved: () => shell.close(),
+  });
+  return { close: shell.close };
+}
+
+// ======================================================================
+//  openPrefilled — mở thẻ xác nhận với bản nháp điền sẵn (VD "Đã trả" khoản định kỳ có số tiền thay đổi)
+// ======================================================================
+export function openPrefilled(ctx, partial = {}) {
+  const shell = openShell(ctx);
+  const { store } = ctx;
+  const s = store.settings();
+  const draft = {
+    type: 'chi', amount: null, categoryId: null, note: '', purpose: null, date: today(), time: nowHM(),
+    accountId: s.defaultAccountId || s.defaultSourceId || null, toAccountId: null, forWho: null, necessity: null, fixed: null, planned: null,
+    place: null, tags: [], mood: null, split: null, goalId: null, recurringId: null, repeat: null, auto: [], ...partial,
+  };
+  const conf = {}, src = {};
+  applySuggest(store, draft, conf, src);
+  const guessed = {}; draft.auto.forEach((f) => { guessed[f] = draft[f]; });
+  renderConfirm(ctx, shell.box, {
+    draft, meta: { conf, src, guessed, parsed: new Set(Object.keys(partial)), cands: [] },
+    raw: '', input: partial.input || 'recurring', missing: draft.amount ? [] : ['amount'],
     onClose: shell.close, onSaved: () => shell.close(),
   });
   return { close: shell.close };
@@ -339,14 +436,34 @@ export function openEditor(ctx, tx) {
 // ======================================================================
 //  Thẻ xác nhận
 // ======================================================================
-function renderConfirm(ctx, box, { draft, raw, input, photo, missing, editTx, onClose, onSaved }) {
+const QUESTION_LIMIT = { nhanh: 0, 'can-bang': 1, 'chi-tiet': 3 };
+const FREQ_NAME = Object.fromEntries(FREQS.map((f) => [f.id, f.name]));
+const WEEKDAY = ['Chủ nhật', 'Thứ 2', 'Thứ 3', 'Thứ 4', 'Thứ 5', 'Thứ 6', 'Thứ 7'];
+
+function repeatLabel(rp) {
+  if (!rp) return '';
+  const base = FREQ_NAME[rp.freq] || 'Định kỳ';
+  if (rp.day == null) return base;
+  return rp.freq === 'week' ? `${base}, ${WEEKDAY[rp.day % 7]}` : `${base}, ngày ${rp.day}`;
+}
+
+function renderConfirm(ctx, box, { draft, meta, raw, input, photo, missing, editTx, onClose, onSaved }) {
   const { store, ui } = ctx;
+  const V2 = typeof store.suggestFor === 'function';
   const settings = store.settings();
-  const sources = settings.sources || [];
-  const guessed = draft.categoryId;
+  const mode = settings.captureMode || 'can-bang';
+  const qLimit = editTx ? 0 : (QUESTION_LIMIT[mode] ?? 1);
   const asks = [...missing];
   const answered = new Set();
-  let catsOpen = asks.includes('category');
+  const touched = new Set();          // trường người dùng đã chạm vào (ra khỏi auto)
+  const optDone = new Set();          // câu hỏi tùy chọn đã trả lời / bỏ qua
+  let optShown = 0;
+  let curOpt = null;
+  const accounts = V2 && store.accounts ? store.accounts() : (settings.sources || []).map((x) => ({ ...x, kind: x.id }));
+  const members = V2 && store.members ? store.members() : [];
+  const kids = members.filter((m) => m.relation === 'con');
+  const canTransfer = V2 && typeof store.transfer === 'function' && accounts.length >= 2;
+  const originalCat = draft.categoryId;
 
   box.innerHTML = `
     <div class="cap-head"><h2 class="cap-head__title" data-title></h2>
@@ -354,9 +471,10 @@ function renderConfirm(ctx, box, { draft, raw, input, photo, missing, editTx, on
     <div class="cap-confirm">
       <div class="cap-ask" data-ask hidden></div>
 
-      <div class="segmented cap-type" role="group" aria-label="Chi hay thu">
+      <div class="segmented cap-type${canTransfer ? ' cap-type--3' : ''}" role="group" aria-label="Loại khoản">
         <button type="button" data-type="chi">Khoản chi</button>
         <button type="button" data-type="thu">Khoản thu</button>
+        ${canTransfer ? '<button type="button" data-type="chuyen">Chuyển ví</button>' : ''}
       </div>
 
       <div class="cap-amt" data-amtwrap>
@@ -368,34 +486,29 @@ function renderConfirm(ctx, box, { draft, raw, input, photo, missing, editTx, on
       </div>
       <div class="chips cap-amt__chips" data-amtchips hidden></div>
 
-      <div class="cap-limit" data-limit hidden></div>
+      <button type="button" class="cap-limit" data-limit hidden></button>
 
-      <div class="cap-block">
-        <div class="cap-label">Hạng mục</div>
+      <div class="cap-xfer" data-xfer hidden></div>
+
+      <div class="cap-block" data-catblock>
+        <div class="cap-label-row"><span class="cap-label">Hạng mục</span>
+          <button type="button" class="cap-more" data-allcats>Khác ${ui.icon('chevron', 14)}</button></div>
         <div class="cap-cats" data-cats role="radiogroup" aria-label="Hạng mục"></div>
       </div>
 
-      <div class="cap-block">
-        <label class="cap-label" for="cap-note">Ghi chú</label>
-        <input id="cap-note" class="input cap-note" data-note maxlength="120" placeholder="VD: Nộp BHYT cho con" autocomplete="off" enterkeyhint="done">
-      </div>
+      <div class="cap-pills" data-pills role="group" aria-label="Chi tiết khoản này"></div>
 
-      <div class="cap-block">
-        <div class="cap-label">Thời gian</div>
-        <div class="chips cap-when" data-when></div>
-      </div>
-
-      ${sources.length ? `<div class="cap-block"><div class="cap-label">Nguồn tiền</div><div class="chips chips--scroll cap-src" data-src></div></div>` : ''}
+      <input class="input cap-note" data-note maxlength="120" placeholder="Ghi chú" aria-label="Ghi chú" autocomplete="off" enterkeyhint="done">
 
       ${photo ? `<div class="cap-photo cap-photo--thumb"><img src="${photo}" alt="Ảnh đính kèm"></div>` : ''}
-      ${raw ? `<p class="cap-raw">${input === 'photo' ? 'Chữ trong ảnh' : input === 'voice' ? 'Bạn nói' : 'Bạn nhập'}: “${escapeHTML(raw.length > 160 ? raw.slice(0, 160) + '…' : raw)}”</p>` : ''}
+      ${raw ? `<p class="cap-raw">${input === 'photo' ? 'Chữ trong ảnh' : input === 'voice' ? 'Bạn nói' : 'Bạn nhập'}: “${escapeHTML(raw.length > 120 ? raw.slice(0, 120) + '…' : raw)}”</p>` : ''}
 
       <div class="cap-actions">
         ${editTx
-          ? `<button class="btn btn--primary btn--block cap-save" data-save>${ui.icon('check', 20)}<span>Lưu thay đổi</span></button>
-             <button class="btn btn--danger btn--block" data-del>${ui.icon('trash', 18)}<span>Xoá khoản này</span></button>`
-          : `<button class="btn btn--primary btn--block cap-save" data-save>${ui.icon('check', 20)}<span>Lưu</span></button>
-             <button class="btn btn--soft btn--block" data-again>${ui.icon('mic', 18)}<span>Lưu &amp; ghi tiếp</span></button>`}
+          ? `<button class="btn btn--danger" data-del>${ui.icon('trash', 18)}<span>Xoá</span></button>
+             <button class="btn btn--primary cap-save" data-save>${ui.icon('check', 20)}<span>Lưu thay đổi</span></button>`
+          : `<button class="btn btn--soft" data-again>${ui.icon('mic', 18)}<span>Lưu &amp; ghi tiếp</span></button>
+             <button class="btn btn--primary cap-save" data-save>${ui.icon('check', 20)}<span>Lưu</span></button>`}
       </div>
     </div>`;
 
@@ -408,29 +521,80 @@ function renderConfirm(ctx, box, { draft, raw, input, photo, missing, editTx, on
   const sign = $('[data-sign]');
   const amtChips = $('[data-amtchips]');
   const limitEl = $('[data-limit]');
+  const xferEl = $('[data-xfer]');
+  const catBlock = $('[data-catblock]');
   const catsEl = $('[data-cats]');
+  const pillsEl = $('[data-pills]');
   const noteEl = $('[data-note]');
-  const whenEl = $('[data-when]');
-  const srcEl = $('[data-src]');
   const saveBtn = $('[data-save]');
   const againBtn = $('[data-again]');
 
-  // ---------- Chi / Thu ----------
+  // ---------- tiện ích ----------
+  function touch(f) {
+    touched.add(f);
+    draft.auto = (draft.auto || []).filter((x) => x !== f);
+  }
+  const whoName = (id) => {
+    if (!id) return '';
+    if (id === 'me') return 'Mình';
+    if (id === 'ca-nha') return 'Cả nhà';
+    if (id === 'khac') return 'Người ngoài';
+    return store.member?.(id)?.name || 'Chưa rõ';
+  };
+  const whoIcon = (id) => {
+    if (id === 'me') return '🙂';
+    if (id === 'ca-nha') return '🏠';
+    if (id === 'khac') return '👤';
+    const m = store.member?.(id);
+    return m?.icon || RELATIONS.find((r) => r.id === m?.relation)?.icon || '👤';
+  };
+  /** Gợi ý lại các trường app tự đoán (khi đổi hạng mục / loại). Không đụng trường người dùng đã chọn. */
+  function reguess() {
+    if (!V2 || editTx) return;
+    for (const f of [...draft.auto]) {
+      if (touched.has(f) || f === 'accountId') continue;
+      draft[f] = f === 'tags' ? [] : null;
+      draft.auto = draft.auto.filter((x) => x !== f);
+      delete meta.conf[f]; delete meta.src[f];
+    }
+    applySuggest(store, draft, meta.conf, meta.src);
+    draft.auto.forEach((f) => { if (!(f in meta.guessed)) meta.guessed[f] = draft[f]; });
+  }
+
+  // ---------- Chi / Thu / Chuyển ----------
   function renderType() {
     box.querySelectorAll('[data-type]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.type === draft.type)));
     box.querySelector('.cap-type').dataset.kind = draft.type || '';
     amtWrap.dataset.kind = draft.type || '';
     sign.textContent = draft.type === 'thu' ? '+' : draft.type === 'chi' ? '−' : '';
+    const xfer = draft.type === 'chuyen';
+    catBlock.hidden = xfer;
+    xferEl.hidden = !xfer;
+    if (xfer) renderXfer();
   }
   box.querySelectorAll('[data-type]').forEach((b) => b.addEventListener('click', () => setType(b.dataset.type)));
   function setType(t) {
-    if (draft.type === t) { answered.add('type'); refresh(); return; }
-    draft.type = t;
+    if (editTx && (editTx.type === 'chuyen') !== (t === 'chuyen')) { ui.toast('Khoản chuyển ví không đổi sang chi/thu được — xoá rồi ghi lại nhé'); return; }
     answered.add('type');
+    if (draft.type === t) { refresh(); return; }
+    draft.type = t;
     const cur = draft.categoryId && store.category(draft.categoryId);
-    if (cur && cur.kind !== t) draft.categoryId = null;
+    if (t === 'chuyen') { draft.categoryId = null; if (!draft.toAccountId) draft.toAccountId = accounts.find((a) => a.id !== draft.accountId)?.id || null; }
+    else if (cur && cur.kind !== t) draft.categoryId = null;
+    if (t !== 'chi') { draft.forWho = null; draft.necessity = null; draft.split = null; }
     ui.vibrate(6);
-    renderType(); renderCats(); refresh();
+    reguess();
+    renderType(); renderCats(); renderPills(); refresh();
+  }
+
+  // ---------- Chuyển ví ----------
+  function renderXfer() {
+    const opt = (sel) => accounts.map((a) => `<option value="${escapeHTML(a.id)}"${a.id === sel ? ' selected' : ''}>${escapeHTML((a.icon || '') + ' ' + a.name)}</option>`).join('');
+    xferEl.innerHTML = `<label class="cap-xfer__side"><span class="cap-label">Từ ví</span><select class="select" data-from>${opt(draft.accountId)}</select></label>
+      <span class="cap-xfer__arrow" aria-hidden="true">→</span>
+      <label class="cap-xfer__side"><span class="cap-label">Đến ví</span><select class="select" data-to>${opt(draft.toAccountId)}</select></label>`;
+    xferEl.querySelector('[data-from]').addEventListener('change', (e) => { draft.accountId = e.target.value; refresh(); });
+    xferEl.querySelector('[data-to]').addEventListener('change', (e) => { draft.toAccountId = e.target.value; refresh(); });
   }
 
   // ---------- Số tiền ----------
@@ -448,6 +612,10 @@ function renderConfirm(ctx, box, { draft, raw, input, photo, missing, editTx, on
     const w = sizer.getBoundingClientRect().width;
     amt.style.width = w ? `${Math.ceil(w) + 6}px` : `calc(${Math.max(1, len)}ch + 6px)`;
   }
+  function amountChanged() {
+    if (draft.split) draft.split = resplit(draft.split, Number(draft.amount) || 0);
+    renderAmtChips(); renderPills(); refresh();
+  }
   amt.addEventListener('input', () => {
     const d = digits(amt.value).replace(/^0+/, '').slice(0, 13);
     draft.amount = d ? Number(d) : null;
@@ -455,7 +623,7 @@ function renderConfirm(ctx, box, { draft, raw, input, photo, missing, editTx, on
     try { amt.setSelectionRange(amt.value.length, amt.value.length); } catch { /* bỏ qua */ }
     fitAmount();
     if (draft.amount) answered.add('amount');
-    renderAmtChips(); refresh();
+    amountChanged();
   });
   amt.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); amt.blur(); } });
   amt.addEventListener('focus', () => amtWrap.classList.add('is-focus'));
@@ -463,7 +631,7 @@ function renderConfirm(ctx, box, { draft, raw, input, photo, missing, editTx, on
   amtWrap.addEventListener('click', (e) => { if (e.target !== amt) amt.focus(); });
 
   function renderAmtChips() {
-    const show = asks.includes('amount') && !answered.has('amount') || (draft.amount && draft.amount < 1000);
+    const show = (asks.includes('amount') && !answered.has('amount')) || (draft.amount && draft.amount < 1000);
     amtChips.hidden = !show;
     if (!show) { amtChips.innerHTML = ''; return; }
     const n = Number(draft.amount) || 0;
@@ -472,34 +640,299 @@ function renderConfirm(ctx, box, { draft, raw, input, photo, missing, editTx, on
     amtChips.querySelectorAll('[data-v]').forEach((c) => c.addEventListener('click', () => {
       draft.amount = Number(c.dataset.v); answered.add('amount'); showAmount();
       amtWrap.classList.remove('is-pop'); void amtWrap.offsetWidth; amtWrap.classList.add('is-pop');
-      ui.vibrate(6); renderAmtChips(); refresh();
+      ui.vibrate(6); amountChanged();
     }));
   }
 
-  // ---------- Hạng mục ----------
+  // ---------- Hạng mục: 1 đang chọn + 3 khả dĩ + "Khác" ----------
+  function candidateCats(kind) {
+    const list = store.categories(kind);
+    const ids = [];
+    const push = (id) => { if (id && !ids.includes(id) && list.some((c) => c.id === id)) ids.push(id); };
+    push(draft.categoryId); push(originalCat);
+    (meta.cands || []).forEach(push);
+    // hạng mục hay dùng gần đây
+    try {
+      const cnt = {};
+      store.transactions({ type: kind }).slice(0, 200).forEach((t) => { cnt[t.categoryId] = (cnt[t.categoryId] || 0) + 1; });
+      Object.entries(cnt).sort((a, b) => b[1] - a[1]).forEach(([id]) => push(id));
+    } catch { /* bỏ qua */ }
+    list.forEach((c) => push(c.id));
+    return ids.slice(0, 4).map((id) => store.category(id));
+  }
+  function catBtn(c) {
+    return `<button type="button" class="cap-cat${c.id === draft.categoryId ? ' is-active' : ''}" role="radio" aria-checked="${c.id === draft.categoryId}" data-cat="${escapeHTML(c.id)}">
+      <span class="cap-cat__ic">${escapeHTML(c.icon || '•')}</span><span class="cap-cat__name">${escapeHTML(c.name)}</span></button>`;
+  }
+  function pickCat(id) {
+    draft.categoryId = id;
+    const c = store.category(id);
+    if (c && c.kind !== draft.type) { draft.type = c.kind; renderType(); }
+    answered.add('category'); touch('categoryId');
+    ui.vibrate(6);
+    reguess();
+    renderCats(); renderPills(); refresh();
+  }
   function renderCats() {
+    if (draft.type === 'chuyen') return;
     const kind = draft.type || 'chi';
-    let list = store.categories(kind).slice();
-    const pin = [draft.categoryId, guessed].filter(Boolean);
-    list.sort((a, b) => (pin.includes(b.id) ? 1 : 0) - (pin.includes(a.id) ? 1 : 0));
-    const LIMIT = 7;
-    const showAll = catsOpen || list.length <= LIMIT + 1;
-    const visible = showAll ? list : list.slice(0, LIMIT);
-    catsEl.innerHTML = visible.map((c) => `
-      <button type="button" class="cap-cat${c.id === draft.categoryId ? ' is-active' : ''}${c.id === guessed && c.id !== draft.categoryId ? ' is-guess' : ''}"
-        role="radio" aria-checked="${c.id === draft.categoryId}" data-cat="${escapeHTML(c.id)}">
-        <span class="cap-cat__ic">${escapeHTML(c.icon || '•')}</span><span class="cap-cat__name">${escapeHTML(c.name)}</span>
-      </button>`).join('')
-      + (showAll ? '' : `<button type="button" class="cap-cat cap-cat--more" data-more><span class="cap-cat__ic">＋</span><span class="cap-cat__name">Thêm ${list.length - LIMIT}</span></button>`);
-    catsEl.querySelectorAll('[data-cat]').forEach((b) => b.addEventListener('click', () => {
-      draft.categoryId = b.dataset.cat;
-      const c = store.category(draft.categoryId);
-      if (c && c.kind !== draft.type) { draft.type = c.kind; renderType(); }
-      answered.add('category');
-      ui.vibrate(6);
-      renderCats(); refresh();
+    catsEl.innerHTML = candidateCats(kind).filter(Boolean).map(catBtn).join('');
+    catsEl.querySelectorAll('[data-cat]').forEach((b) => b.addEventListener('click', () => pickCat(b.dataset.cat)));
+  }
+  $('[data-allcats]').addEventListener('click', () => {
+    const kind = draft.type === 'thu' ? 'thu' : 'chi';
+    const s = ui.sheet({ title: 'Chọn hạng mục', content: `<div class="cap-cats cap-cats--all" role="radiogroup" aria-label="Tất cả hạng mục">${store.categories(kind).map(catBtn).join('')}</div>` });
+    s.el.classList.add('cap-picker');
+    s.body.querySelectorAll('[data-cat]').forEach((b) => b.addEventListener('click', () => { s.close(); pickCat(b.dataset.cat); }));
+  });
+
+  // ---------- Hàng "viên" chi tiết ----------
+  const isChi = () => draft.type === 'chi';
+  const FIELDS = [
+    { f: 'forWho', label: 'Chi cho', ghost: 'Cho ai', when: () => isChi() && (members.length > 1 || (draft.forWho && draft.forWho !== 'me')),
+      value: () => draft.forWho && whoName(draft.forWho), icon: () => whoIcon(draft.forWho) },
+    { f: 'necessity', label: 'Mức cần thiết', ghost: 'Mức cần thiết', when: isChi,
+      value: () => NECESSITY.find((n) => n.id === draft.necessity)?.name, icon: () => NECESSITY.find((n) => n.id === draft.necessity)?.icon || '🟢' },
+    { f: 'place', label: 'Nơi chi', ghost: 'Nơi chi', when: () => draft.type !== 'chuyen', value: () => draft.place, icon: () => '🏪' },
+    { f: 'accountId', label: 'Ví', when: () => draft.type !== 'chuyen' && accounts.length > 0,
+      value: () => accounts.find((a) => a.id === draft.accountId)?.name, icon: () => accounts.find((a) => a.id === draft.accountId)?.icon || '💳' },
+    { f: 'when', label: 'Thời gian', when: () => true, value: () => `${dateLabel(draft.date)}${draft.time ? ' ' + draft.time : ''}`, icon: () => '🕒' },
+    { f: 'repeat', label: 'Lặp lại', ghost: 'Lặp lại', when: () => draft.type !== 'chuyen',
+      value: () => (draft.repeat ? repeatLabel(draft.repeat) : draft.recurringId ? (store.recurring?.(draft.recurringId)?.name || 'Định kỳ') : null), icon: () => '🔁' },
+    { f: 'tags', label: 'Thẻ', ghost: 'Thẻ', when: () => true, value: () => (draft.tags?.length ? draft.tags.map((t) => '#' + t).join(' ') : null), icon: () => '' },
+    { f: 'split', label: 'Chia tiền', ghost: 'Chia tiền', when: isChi, value: () => (draft.split ? (draft.split.mine === 0 ? 'Trả hộ' : `Phần mình ${moneyShort(draft.split.mine)}`) : null), icon: () => '➗' },
+    { f: 'goalId', label: 'Mục tiêu', ghost: 'Mục tiêu', when: () => (store.goals?.({ status: 'active' }) || []).length > 0 && draft.type !== 'thu',
+      value: () => (draft.goalId ? store.goal?.(draft.goalId)?.title : null), icon: () => store.goal?.(draft.goalId)?.icon || '🎯' },
+    { f: 'mood', label: 'Cảm xúc', ghost: 'Cảm xúc', when: () => isChi() && !!settings.trackMood,
+      value: () => MOODS.find((m) => m.id === draft.mood)?.name, icon: () => MOODS.find((m) => m.id === draft.mood)?.icon || '😊' },
+    { f: 'planned', label: 'Dự định', ghost: 'Dự định', when: isChi, detailOnly: true,
+      value: () => (draft.planned === true ? 'Đã dự định' : draft.planned === false ? 'Ngẫu hứng' : null), icon: () => '🗓️' },
+    { f: 'fixed', label: 'Cố định', ghost: 'Cố định', when: isChi, detailOnly: true,
+      value: () => (draft.fixed === true ? 'Cố định' : draft.fixed === false ? 'Phát sinh' : null), icon: () => '📌' },
+  ];
+  const isAuto = (f) => (f === 'repeat' ? draft.auto.includes('recurringId') : draft.auto.includes(f));
+  function pillHTML(d, { ghost = false } = {}) {
+    const v = d.value();
+    if (ghost) return `<button type="button" class="chip cap-pill cap-pill--ghost" data-pill="${d.f}" aria-label="Thêm ${d.label.toLowerCase()}">＋ ${escapeHTML(d.ghost)}</button>`;
+    const auto = isAuto(d.f);
+    const hint = auto ? (meta.src?.[d.f] === 'history' && (meta.conf?.[d.f] ?? 1) < 0.7 ? ', như lần trước' : ', Jingle đoán') : '';
+    const ic = d.icon();
+    return `<button type="button" class="chip cap-pill" aria-pressed="true" data-pill="${d.f}" aria-label="${escapeHTML(`${d.label}: ${v}${hint}`)}">${ic ? `<span aria-hidden="true">${escapeHTML(ic)}</span>` : ''}<span class="cap-pill__v">${escapeHTML(v)}</span>${auto ? '<span class="cap-pill__spark" aria-hidden="true">✨</span>' : ''}</button>`;
+  }
+  function renderPills() {
+    const shown = FIELDS.filter((d) => d.when());
+    const rank = (d) => (['accountId', 'when'].includes(d.f) ? 2 : isAuto(d.f) ? 1 : 0);
+    const withVal = shown.filter((d) => !d.detailOnly && d.value()).map((d, i) => [d, i]).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map(([d]) => d);
+    const ghosts = isChi() ? shown.filter((d) => ['forWho', 'necessity', 'place'].includes(d.f) && !d.value()).slice(0, 2) : [];
+    pillsEl.innerHTML = withVal.map((d) => pillHTML(d)).join('') + ghosts.map((d) => pillHTML(d, { ghost: true })).join('')
+      + `<button type="button" class="chip cap-pill cap-pill--ghost" data-details aria-label="Thêm chi tiết">＋ Chi tiết</button>`;
+    pillsEl.querySelectorAll('[data-pill]').forEach((b) => b.addEventListener('click', () => openPicker(b.dataset.pill)));
+    pillsEl.querySelector('[data-details]').addEventListener('click', openDetails);
+  }
+
+  function openDetails() {
+    const rows = FIELDS.filter((d) => d.when());
+    const s = ui.sheet({
+      title: 'Chi tiết khoản này',
+      content: `<ul class="list cap-detail">${rows.map((d) => {
+        const v = d.value();
+        return `<li><button type="button" class="row row--tap" data-f="${d.f}" aria-label="${escapeHTML(d.label + ': ' + (v || 'chưa có'))}">
+          <span class="row__icon" aria-hidden="true">${escapeHTML(d.icon() || '#')}</span>
+          <span class="row__main"><span class="row__title">${escapeHTML(d.label)}</span><span class="row__sub">${escapeHTML(v || 'Chưa có')}${isAuto(d.f) && v ? ' · ✨ Jingle đoán' : ''}</span></span>
+          <span class="cap-detail__go" aria-hidden="true">${ui.icon('chevron', 16)}</span></button></li>`;
+      }).join('')}</ul>
+      ${raw ? `<p class="cap-raw">Câu gốc: “${escapeHTML(raw.length > 200 ? raw.slice(0, 200) + '…' : raw)}”</p>` : ''}`,
+    });
+    s.el.classList.add('cap-picker');
+    s.body.querySelectorAll('[data-f]').forEach((b) => b.addEventListener('click', () => { s.close(); setTimeout(() => openPicker(b.dataset.f), 120); }));
+  }
+
+  // ---------- Picker cho từng trường (sheet thấp) ----------
+  function chipsHTML(opts, cur) {
+    return `<div class="chips cap-picker__chips">${opts.map((o, i) => `<button type="button" class="chip" aria-pressed="${JSON.stringify(o.v) === JSON.stringify(cur)}" data-i="${i}">${o.ic ? `<span aria-hidden="true">${escapeHTML(o.ic)}</span>` : ''}${escapeHTML(o.label)}</button>`).join('')}</div>`;
+  }
+  function setField(f, v) {
+    draft[f] = v; touch(f);
+    if (f === 'necessity' && v === 'boc-dong') { draft.planned = false; touch('planned'); }
+    if (f === 'planned' && v === false && isChi()) { draft.necessity = 'boc-dong'; touch('necessity'); }
+    renderPills(); refresh();
+  }
+  function simplePicker(title, opts, cur, onPick, extraHTML = '') {
+    const s = ui.sheet({ title, content: chipsHTML(opts, cur) + extraHTML });
+    s.el.classList.add('cap-picker');
+    s.body.querySelectorAll('[data-i]').forEach((b) => b.addEventListener('click', () => { onPick(opts[+b.dataset.i].v); ui.vibrate(6); s.close(); }));
+    return s;
+  }
+  function openPicker(f) {
+    if (f === 'forWho') {
+      const opts = [{ v: 'me', label: 'Mình', ic: '🙂' }, ...members.filter((m) => !m.isSelf).map((m) => ({ v: m.id, label: m.name, ic: whoIcon(m.id) })),
+        { v: 'ca-nha', label: 'Cả nhà', ic: '🏠' }, { v: 'khac', label: 'Người ngoài', ic: '👤' }, { v: null, label: 'Chưa rõ' }];
+      const s = simplePicker('Khoản này cho ai?', opts, draft.forWho, (v) => setField('forWho', v),
+        `<a class="cap-picker__link" href="#/members?new=1" data-addmem>＋ Thêm thành viên gia đình</a>`);
+      s.body.querySelector('[data-addmem]')?.addEventListener('click', () => { s.close(); onClose(); });
+      return;
+    }
+    if (f === 'necessity') {
+      const s = ui.sheet({ title: 'Mức cần thiết', content: `<ul class="list cap-detail">${[...NECESSITY, { id: null, name: 'Chưa rõ', icon: '⚪', hint: 'Để sau' }].map((n, i) => `
+        <li><button type="button" class="row row--tap" data-i="${i}" aria-pressed="${draft.necessity === n.id}"><span class="row__icon" aria-hidden="true">${n.icon}</span>
+        <span class="row__main"><span class="row__title">${escapeHTML(n.name)}</span><span class="row__sub">${escapeHTML(n.hint)}</span></span>
+        ${draft.necessity === n.id ? `<span class="cap-detail__go">${ui.icon('check', 18)}</span>` : ''}</button></li>`).join('')}</ul>` });
+      s.el.classList.add('cap-picker');
+      const list = [...NECESSITY.map((n) => n.id), null];
+      s.body.querySelectorAll('[data-i]').forEach((b) => b.addEventListener('click', () => { setField('necessity', list[+b.dataset.i]); s.close(); }));
+      return;
+    }
+    if (f === 'place') {
+      const s = ui.sheet({ title: 'Nơi chi', content: `<input class="input" data-q placeholder="VD: Winmart, Highlands…" value="${escapeHTML(draft.place || '')}" autocomplete="off" enterkeyhint="done" aria-label="Nơi chi">
+        <div class="chips cap-picker__chips" data-sug></div>
+        <div class="sheet__actions"><button class="btn btn--primary btn--block" data-ok>Xong</button>${draft.place ? '<button class="btn btn--ghost btn--block" data-clear>Bỏ nơi chi</button>' : ''}</div>` });
+      s.el.classList.add('cap-picker');
+      const q = s.body.querySelector('[data-q]');
+      const sug = s.body.querySelector('[data-sug]');
+      const drawSug = () => {
+        const list = store.places ? store.places({ q: q.value.trim(), limit: 6 }) : [];
+        sug.innerHTML = list.map((p) => `<button type="button" class="chip" data-p="${escapeHTML(p.name)}">${escapeHTML(p.name)} <span class="muted">${p.count}</span></button>`).join('');
+        sug.querySelectorAll('[data-p]').forEach((b) => b.addEventListener('click', () => { setField('place', b.dataset.p); s.close(); }));
+      };
+      q.addEventListener('input', drawSug); drawSug();
+      const ok = () => { setField('place', q.value.trim() || null); s.close(); };
+      q.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); ok(); } });
+      s.body.querySelector('[data-ok]').addEventListener('click', ok);
+      s.body.querySelector('[data-clear]')?.addEventListener('click', () => { setField('place', null); s.close(); });
+      setTimeout(() => { try { q.focus({ preventScroll: true }); } catch { /* bỏ qua */ } }, 250);
+      return;
+    }
+    if (f === 'accountId') {
+      simplePicker(draft.type === 'thu' ? 'Tiền vào ví nào?' : 'Trả từ ví nào?', accounts.map((a) => ({ v: a.id, label: a.name, ic: a.icon })), draft.accountId, (v) => setField('accountId', v));
+      return;
+    }
+    if (f === 'when') { openWhen(); return; }
+    if (f === 'repeat') { openRepeat(); return; }
+    if (f === 'tags') { openTags(); return; }
+    if (f === 'split') { openSplit(); return; }
+    if (f === 'goalId') {
+      const gs = store.goals?.({ status: 'active' }) || [];
+      simplePicker('Để dành cho mục tiêu nào?', [...gs.map((g) => ({ v: g.id, label: g.title, ic: g.icon })), { v: null, label: 'Không' }], draft.goalId, (v) => setField('goalId', v));
+      return;
+    }
+    if (f === 'mood') {
+      simplePicker('Lúc chi bạn thấy thế nào?', [...MOODS.map((m) => ({ v: m.id, label: m.name, ic: m.icon })), { v: null, label: 'Không ghi' }], draft.mood, (v) => setField('mood', v));
+      return;
+    }
+    if (f === 'planned') {
+      simplePicker('Khoản này có trong dự định không?', [{ v: true, label: 'Đã dự định' }, { v: false, label: 'Ngẫu hứng' }, { v: null, label: 'Chưa rõ' }], draft.planned, (v) => setField('planned', v));
+      return;
+    }
+    if (f === 'fixed') {
+      simplePicker('Cố định hay phát sinh?', [{ v: true, label: 'Cố định (lặp lại, khó cắt)' }, { v: false, label: 'Phát sinh / linh hoạt' }], draft.fixed, (v) => setField('fixed', v));
+    }
+  }
+
+  function openWhen() {
+    const t0 = today(), t1 = yesterday();
+    const s = ui.sheet({ title: 'Thời gian', content: `<div class="chips cap-picker__chips">
+        <button type="button" class="chip" aria-pressed="${draft.date === t0}" data-day="${t0}">Hôm nay</button>
+        <button type="button" class="chip" aria-pressed="${draft.date === t1}" data-day="${t1}">Hôm qua</button></div>
+      <div class="cap-when2"><label class="field"><span class="field-label">Ngày</span><input class="input" type="date" data-date value="${escapeHTML(draft.date)}" max="${t0}"></label>
+      <label class="field"><span class="field-label">Giờ</span><input class="input" type="time" data-time value="${escapeHTML(draft.time || '')}"></label></div>
+      <div class="sheet__actions"><button class="btn btn--primary btn--block" data-ok>Xong</button></div>` });
+    s.el.classList.add('cap-picker');
+    const di = s.body.querySelector('[data-date]'), ti = s.body.querySelector('[data-time]');
+    s.body.querySelectorAll('[data-day]').forEach((b) => b.addEventListener('click', () => { draft.date = b.dataset.day; renderPills(); refresh(); s.close(); }));
+    s.body.querySelector('[data-ok]').addEventListener('click', () => { if (di.value) draft.date = di.value; draft.time = ti.value || draft.time; renderPills(); refresh(); s.close(); });
+  }
+
+  function openRepeat() {
+    if (draft.recurringId && !draft.repeat) {
+      const r = store.recurring?.(draft.recurringId);
+      const s = ui.sheet({ title: 'Khoản định kỳ', content: `<p class="muted small">Khoản này đã gắn với <b>${escapeHTML(r?.name || 'khoản định kỳ')}</b>${r ? ` (${escapeHTML(repeatLabel(r))})` : ''}. Kỳ này sẽ được đánh dấu đã trả.</p>
+        <div class="sheet__actions"><button class="btn btn--primary btn--block" data-ok>Giữ</button><button class="btn btn--ghost btn--block" data-unlink>Không phải khoản này</button></div>` });
+      s.el.classList.add('cap-picker');
+      s.body.querySelector('[data-ok]').addEventListener('click', () => { touch('recurringId'); renderPills(); s.close(); });
+      s.body.querySelector('[data-unlink]').addEventListener('click', () => { draft.recurringId = null; touch('recurringId'); renderPills(); refresh(); s.close(); });
+      return;
+    }
+    if (editTx) { ui.toast('Đặt lặp lại cho khoản cũ ở màn Khoản định kỳ nhé'); return; }
+    const cur = draft.repeat;
+    const d0 = new Date(draft.date || today());
+    const s = ui.sheet({ title: 'Khoản này có lặp lại không?', content: `${chipsHTML([{ v: null, label: 'Không' }, ...FREQS.map((x) => ({ v: x.id, label: x.name }))], cur?.freq ?? null)}
+      <label class="field cap-repeat-day" ${cur && cur.freq !== 'week' ? '' : 'hidden'}><span class="field-label">Vào ngày (1–31)</span>
+        <input class="input" type="number" inputmode="numeric" min="1" max="31" data-day value="${cur?.day ?? (draft.date ? Number(draft.date.slice(8, 10)) : d0.getDate())}"></label>
+      <p class="hint">Bấm Lưu thì Jingle tạo khoản định kỳ và nhắc bạn trước hạn.</p>
+      <div class="sheet__actions"><button class="btn btn--primary btn--block" data-ok>Xong</button></div>` });
+    s.el.classList.add('cap-picker');
+    let freq = cur?.freq ?? null;
+    const dayWrap = s.body.querySelector('.cap-repeat-day');
+    const dayIn = s.body.querySelector('[data-day]');
+    s.body.querySelectorAll('[data-i]').forEach((b) => b.addEventListener('click', () => {
+      const opts = [null, ...FREQS.map((x) => x.id)];
+      freq = opts[+b.dataset.i];
+      s.body.querySelectorAll('[data-i]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+      dayWrap.hidden = !freq || freq === 'week';
     }));
-    catsEl.querySelector('[data-more]')?.addEventListener('click', () => { catsOpen = true; renderCats(); });
+    s.body.querySelector('[data-ok]').addEventListener('click', () => {
+      const day = Math.min(31, Math.max(1, Number(dayIn.value) || 1));
+      draft.repeat = freq ? (freq === 'week' ? { freq } : { freq, day }) : null;
+      if (draft.repeat) { draft.recurringId = null; draft.fixed = true; }
+      touch('repeat'); renderPills(); refresh(); s.close();
+    });
+  }
+
+  function openTags() {
+    const known = store.tags ? store.tags().slice(0, 12).map((t) => t.name) : [];
+    const all = [...new Set([...(draft.tags || []), ...known, ...(settings.activeTag ? [settings.activeTag] : [])])];
+    const s = ui.sheet({ title: 'Gắn thẻ', content: `<div class="chips cap-picker__chips" data-tagchips></div>
+      <input class="input" data-new placeholder="Thẻ mới, VD: tet-2027" autocomplete="off" enterkeyhint="done" aria-label="Thẻ mới">
+      <p class="hint">Gom chi phí một chuyến đi, một dịp (Tết, đám cưới…) để xem tổng.</p>
+      <div class="sheet__actions"><button class="btn btn--primary btn--block" data-ok>Xong</button></div>` });
+    s.el.classList.add('cap-picker');
+    const sel = new Set(draft.tags || []);
+    const box2 = s.body.querySelector('[data-tagchips]');
+    const draw = () => {
+      box2.innerHTML = all.map((t) => `<button type="button" class="chip" aria-pressed="${sel.has(t)}" data-t="${escapeHTML(t)}">#${escapeHTML(t)}</button>`).join('');
+      box2.querySelectorAll('[data-t]').forEach((b) => b.addEventListener('click', () => { const t = b.dataset.t; if (sel.has(t)) sel.delete(t); else sel.add(t); draw(); }));
+    };
+    draw();
+    const nw = s.body.querySelector('[data-new]');
+    const addNew = () => {
+      const t = nw.value.trim().toLowerCase().replace(/^#/, '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+      if (t) { if (!all.includes(t)) all.unshift(t); sel.add(t); nw.value = ''; draw(); }
+    };
+    nw.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addNew(); } });
+    s.body.querySelector('[data-ok]').addEventListener('click', () => { addNew(); setField('tags', [...sel]); s.close(); });
+  }
+
+  function openSplit() {
+    const total = Math.round(Number(draft.amount) || 0);
+    if (!total) { ui.toast('Nhập số tiền trước rồi chia nhé'); return; }
+    let kind = !draft.split ? 'none' : draft.split.mine === 0 ? 'ho' : 'even';
+    let n = draft.split && draft.split.mine !== 0 ? draft.split.people.length + 1 : 2;
+    let names = draft.split ? draft.split.people.map((p) => p.name).filter((x) => !/^Người \d+$/.test(x)).join(', ') : '';
+    const s = ui.sheet({ title: 'Chia tiền', content: `<div class="segmented" role="group" aria-label="Cách chia">
+        <button type="button" data-k="none">Không chia</button><button type="button" data-k="even">Chia đều</button><button type="button" data-k="ho">Trả hộ</button></div>
+      <div class="cap-split" data-body></div>
+      <div class="sheet__actions"><button class="btn btn--primary btn--block" data-ok>Xong</button></div>` });
+    s.el.classList.add('cap-picker');
+    const body = s.body.querySelector('[data-body]');
+    const draw = () => {
+      s.body.querySelectorAll('[data-k]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.k === kind)));
+      if (kind === 'none') { body.innerHTML = `<p class="hint">Cả ${money(total)} tính là chi của mình.</p>`; return; }
+      body.innerHTML = `${kind === 'even' ? `<div class="cap-split__n"><span>Số người (cả mình)</span>
+          <span class="cluster"><button type="button" class="icon-btn" data-dec aria-label="Bớt 1 người">−</button><b class="num" data-n>${n}</b><button type="button" class="icon-btn" data-inc aria-label="Thêm 1 người">＋</button></span></div>` : ''}
+        <label class="field"><span class="field-label">${kind === 'ho' ? 'Trả hộ ai?' : 'Chia với ai? (cách nhau dấu phẩy)'}</span>
+          <input class="input" data-names value="${escapeHTML(names)}" placeholder="${kind === 'ho' ? 'VD: chị Hà' : 'VD: Lan, Hà'}" autocomplete="off"></label>
+        <p class="cap-split__sum">Phần của mình: <b class="money">${money(kind === 'ho' ? 0 : Math.round(total / n))}</b> · người khác nợ lại <b class="money">${money(kind === 'ho' ? total : total - Math.round(total / n))}</b></p>`;
+      body.querySelector('[data-names]').addEventListener('input', (e) => { names = e.target.value; });
+      body.querySelector('[data-dec]')?.addEventListener('click', () => { n = Math.max(2, n - 1); draw(); });
+      body.querySelector('[data-inc]')?.addEventListener('click', () => { n = Math.min(20, n + 1); draw(); });
+    };
+    s.body.querySelectorAll('[data-k]').forEach((b) => b.addEventListener('click', () => { kind = b.dataset.k; draw(); }));
+    draw();
+    s.body.querySelector('[data-ok]').addEventListener('click', () => {
+      const nm = names.split(/,|\svà\s/).map((x) => x.trim()).filter(Boolean);
+      const sp = kind === 'none' ? null : splitFrom(kind === 'ho' ? { onBehalf: true, names: nm } : { people: n, names: nm }, total);
+      setField('split', sp); s.close();
+    });
   }
 
   // ---------- Ghi chú ----------
@@ -507,105 +940,151 @@ function renderConfirm(ctx, box, { draft, raw, input, photo, missing, editTx, on
   noteEl.addEventListener('input', () => { draft.note = noteEl.value; });
   noteEl.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); noteEl.blur(); } });
 
-  // ---------- Ngày giờ ----------
-  function renderWhen() {
-    const t0 = today(), t1 = yesterday();
-    const other = draft.date !== t0 && draft.date !== t1;
-    whenEl.innerHTML = `
-      <button type="button" class="chip" aria-pressed="${draft.date === t0}" data-day="${t0}">Hôm nay</button>
-      <button type="button" class="chip" aria-pressed="${draft.date === t1}" data-day="${t1}">Hôm qua</button>
-      <label class="chip cap-pick" aria-pressed="${other}">📅 <span>${other ? escapeHTML(dateLabel(draft.date)) : 'Ngày khác'}</span>
-        <input type="date" data-date value="${escapeHTML(draft.date)}" max="${t0}" aria-label="Chọn ngày"></label>
-      <label class="chip cap-pick">🕘 <span>${escapeHTML(draft.time || 'Giờ')}</span>
-        <input type="time" data-time value="${escapeHTML(draft.time || '')}" aria-label="Chọn giờ"></label>`;
-    whenEl.querySelectorAll('[data-day]').forEach((b) => b.addEventListener('click', () => { draft.date = b.dataset.day; renderWhen(); refresh(); }));
-    const di = whenEl.querySelector('[data-date]');
-    const ti = whenEl.querySelector('[data-time]');
-    di.addEventListener('change', () => { if (di.value) { draft.date = di.value; renderWhen(); refresh(); } });
-    ti.addEventListener('change', () => { draft.time = ti.value; renderWhen(); });
-    [di, ti].forEach((inp) => inp.addEventListener('click', () => { try { inp.showPicker?.(); } catch { /* bỏ qua */ } }));
-  }
-
-  // ---------- Nguồn tiền ----------
-  function renderSources() {
-    if (!srcEl) return;
-    srcEl.innerHTML = sources.map((s) => `<button type="button" class="chip" aria-pressed="${s.id === draft.sourceId}" data-src-id="${escapeHTML(s.id)}">${escapeHTML(s.icon || '')} ${escapeHTML(s.name)}</button>`).join('');
-    srcEl.querySelectorAll('[data-src-id]').forEach((b) => b.addEventListener('click', () => { draft.sourceId = b.dataset.srcId; renderSources(); }));
-  }
-
-  // ---------- Hạn mức ----------
-  function renderLimit() {
-    if (draft.type !== 'chi' || !draft.categoryId) {
-      if (draft.type === 'thu' && draft.amount) {
-        limitEl.hidden = false;
-        limitEl.className = 'cap-limit';
-        limitEl.innerHTML = `<span class="badge badge--ok">✨ Khoản thu · cộng vào thu nhập ${escapeHTML(monthOf(draft.date))}</span>`;
-      } else limitEl.hidden = true;
-      return;
-    }
+  // ---------- Hạn mức: 1 dòng, lấy hũ / ngân sách nặng nhất ----------
+  let limitOpen = false;
+  function limitItems() {
+    if (draft.type !== 'chi' || !draft.categoryId || !(Number(draft.amount) > 0)) return [];
     let r = null;
-    try { r = store.checkLimit({ ...draft, id: editTx?.id, amount: Number(draft.amount) || 0 }); } catch (e) { console.warn(e); }
-    if (!r) { limitEl.hidden = true; return; }
+    const p = { ...draft, id: editTx?.id, amount: Number(draft.amount) || 0 };
+    try { r = store.checkLimit(p); } catch (e) { console.warn(e); }
+    if (!r) return [];
+    const eff = draft.split ? draft.split.mine : p.amount;
+    const items = [];
+    if (!r.noLimit && r.limit) items.push({ name: `hũ ${r.bucketName}`, limit: r.limit, after: r.spentAfter, before: r.spentBefore, remaining: r.remaining, over: r.over });
+    (r.limits || []).forEach((l) => { if (l.limit) items.push({ name: l.name, limit: l.limit, after: l.spentAfter, before: l.spentAfter - eff, remaining: l.remaining, over: l.over }); });
+    return items.sort((a, b) => b.after / b.limit - a.after / a.limit);
+  }
+  function limitLine(it) {
+    const ratio = it.after / it.limit;
+    const level = it.over ? 'over' : ratio >= 0.85 ? 'warn' : 'ok';
+    const name = escapeHTML(it.name);
+    const text = it.over ? `Vượt ${moneyShort(-it.remaining)} · ${name}` : level === 'warn' ? `Sắp chạm · còn ${moneyShort(it.remaining)} · ${name}` : `Còn ${moneyShort(it.remaining)} · ${name}`;
+    return { level, text, ratio };
+  }
+  function renderLimit() {
+    const items = limitItems();
+    if (!items.length) { limitEl.hidden = true; return; }
     limitEl.hidden = false;
-    const name = escapeHTML(r.bucketName);
-    if (r.noLimit) {
-      limitEl.className = 'cap-limit';
-      limitEl.innerHTML = `<span class="badge badge--neutral">Chưa đặt hạn mức cho hũ ${name}</span>`;
-      return;
-    }
-    const ratio = r.limit ? r.spentAfter / r.limit : 0;
-    const level = r.over ? 'over' : ratio >= 0.8 ? 'warn' : 'ok';
-    const text = r.over ? `Vượt ngưỡng ${moneyShort(-r.remaining)} · hũ ${name}`
-      : level === 'warn' ? `Sắp chạm ngưỡng · còn ${moneyShort(r.remaining)} của hũ ${name}`
-        : `Trong ngưỡng · còn ${moneyShort(r.remaining)} của hũ ${name}`;
-    const before = Math.min(100, (r.spentBefore / r.limit) * 100);
+    const top = items[0];
+    const { level, text, ratio } = limitLine(top);
+    const before = Math.min(100, (Math.max(0, top.before) / top.limit) * 100);
     const after = Math.min(100, ratio * 100);
     limitEl.className = `cap-limit cap-limit--${level}`;
-    limitEl.innerHTML = `<span class="badge badge--${level}">${level === 'ok' ? '✓' : level === 'warn' ? '!' : '⚠︎'} ${text}</span>
-      <div class="cap-limit__bar" aria-hidden="true"><span class="cap-limit__before" style="width:${before}%"></span><span class="cap-limit__this" style="left:${before}%;width:${Math.max(0, after - before)}%"></span></div>
-      <div class="cap-limit__meta"><span>Đã dùng ${moneyShort(r.spentAfter)}</span><span>Hạn mức ${moneyShort(r.limit)}</span></div>`;
+    limitEl.setAttribute('aria-expanded', String(limitOpen));
+    limitEl.setAttribute('aria-label', `Hạn mức: ${text.replace(/<[^>]+>/g, '')}${items.length > 1 ? `. Chạm để xem ${items.length} hạn mức` : ''}`);
+    limitEl.innerHTML = `<span class="badge badge--${level}">${level === 'ok' ? '✓' : level === 'warn' ? '!' : '⚠︎'} ${text}${items.length > 1 ? ` <span class="cap-limit__more">+${items.length - 1}</span>` : ''}</span>
+      <span class="cap-limit__bar" aria-hidden="true"><span class="cap-limit__before" style="width:${before}%"></span><span class="cap-limit__this" style="left:${before}%;width:${Math.max(0, after - before)}%"></span></span>
+      ${limitOpen && items.length > 1 ? `<span class="cap-limit__all">${items.slice(1).map((it) => { const l = limitLine(it); return `<span class="cap-limit__row cap-limit__row--${l.level}">${l.text}</span>`; }).join('')}</span>` : ''}`;
   }
-  const monthOf = (d) => { const [y, m] = (d || today()).split('-'); return `tháng ${Number(m)}${y !== String(new Date().getFullYear()) ? '/' + y : ''}`; };
+  limitEl.addEventListener('click', () => { limitOpen = !limitOpen; renderLimit(); });
 
-  // ---------- Câu hỏi lại (đúng 1 câu mỗi lần) ----------
-  let lastAsk = undefined;
+  // ---------- Câu hỏi bắt buộc (bản 1) ----------
   function currentAsk() {
     for (const k of asks) {
       if (answered.has(k)) continue;
       if (k === 'amount' && draft.amount) continue;
-      if (k === 'category' && draft.categoryId) continue;
+      if (k === 'category' && (draft.categoryId || draft.type === 'chuyen')) continue;
+      if (k === 'type' && draft.type) continue;
       return k;
     }
     return null;
   }
+
+  // ---------- Câu hỏi tùy chọn: tối đa theo chế độ, không chặn Lưu ----------
+  function skipped(id) { try { return !!store.questionSkipped?.(draft, id); } catch { return false; } }
+  function pickQuestion() {
+    if (!V2 || optShown >= qLimit || draft.type !== 'chi' || !draft.categoryId) return null;
+    const ok = (id) => !optDone.has(id) && !skipped(id);
+    // 1. chi cho ai
+    if (ok('forWho') && !touched.has('forWho') && members.length >= 2) {
+      const catOk = ASK_WHO_CATS.includes(draft.categoryId) && (draft.categoryId !== 'con-cai' || kids.length > 1);
+      const low = !draft.forWho || (meta.conf.forWho ?? (draft.auto.includes('forWho') ? 0.3 : 1)) < 0.6;
+      if ((meta.childAmbiguous && kids.length > 1 && !draft.forWho) || (catOk && low)) {
+        const opts = [...(meta.childAmbiguous ? [] : [{ v: 'me', label: 'Mình', ic: '🙂' }]),
+          ...members.filter((m) => !m.isSelf && (!meta.childAmbiguous || m.relation === 'con')).slice(0, 4).map((m) => ({ v: m.id, label: m.name, ic: whoIcon(m.id) })),
+          ...(meta.childAmbiguous ? [] : [{ v: 'ca-nha', label: 'Cả nhà', ic: '🏠' }, { v: 'khac', label: 'Khác', ic: '👤' }])];
+        return { id: 'forWho', q: 'Khoản này cho ai?', opts, apply: (v) => setField('forWho', v) };
+      }
+    }
+    // 2. dự định hay ngẫu hứng
+    if (ok('planned') && draft.necessity === 'mong-muon' && draft.planned == null && Number(draft.amount) >= (Number(settings.askPlannedFrom) || 200000)) {
+      return { id: 'planned', q: 'Mua theo dự định hay ngẫu hứng?', opts: [{ v: true, label: 'Đã dự định' }, { v: false, label: 'Ngẫu hứng' }], apply: (v) => setField('planned', v) };
+    }
+    // 3. mức cần thiết khi hạng mục mơ hồ và chưa có luật học
+    if (ok('necessity') && VAGUE_NECESSITY_CATS.includes(draft.categoryId) && !touched.has('necessity') && !meta.parsed?.has('necessity')
+      && (!draft.necessity || draft.auto.includes('necessity')) && meta.src.necessity !== 'history' && !(store.ruleCount?.(draft, 'necessity') > 0)) {
+      return { id: 'necessity', q: 'Khoản này là…', opts: NECESSITY.slice(0, 3).map((n) => ({ v: n.id, label: n.name, ic: n.icon })), apply: (v) => setField('necessity', v) };
+    }
+    // 4. có lặp lại không
+    const likely = LIKELY_RECURRING_CATS.includes(draft.categoryId) || (draft.categoryId === 'con-cai' && /học phí|hoc phi/i.test(draft.note || ''));
+    if (ok('repeat') && likely && !draft.recurringId && !draft.repeat && !editTx) {
+      const day = Number((draft.date || today()).slice(8, 10));
+      return { id: 'repeat', q: 'Khoản này có lặp lại không?', opts: [{ v: 'month', label: 'Hằng tháng' }, { v: 'quarter', label: 'Hằng quý' }, { v: 'year', label: 'Hằng năm' }],
+        apply: (v) => { draft.repeat = v ? { freq: v, day } : null; if (v) draft.fixed = true; touch('repeat'); renderPills(); refresh(); } };
+    }
+    // 5. cảm xúc (khi bật theo dõi)
+    if (ok('mood') && settings.trackMood && ['mong-muon', 'boc-dong'].includes(draft.necessity) && !draft.mood && store.meta?.().moodAskedOn !== today()) {
+      return { id: 'mood', q: 'Lúc chi bạn thấy thế nào?', opts: MOODS.map((m) => ({ v: m.id, label: m.name, ic: m.icon })),
+        apply: (v) => { setField('mood', v); try { store.saveMeta?.({ moodAskedOn: today() }); } catch { /* bỏ qua */ } } };
+    }
+    return null;
+  }
+
+  let lastAskKey;
   function renderAsk() {
     const k = currentAsk();
-    const total = asks.length;
-    if (k === lastAsk) return;
-    lastAsk = k;
-    if (!k) {
-      askEl.hidden = true; askEl.innerHTML = '';
-      titleEl.textContent = editTx ? 'Sửa khoản này' : 'Kiểm tra lại giúp mình';
-      box.classList.remove('is-asking-type');
-      return;
-    }
-    const idx = asks.indexOf(k) + 1;
-    const q = { amount: 'Khoản này bao nhiêu tiền?', type: 'Khoản này là chi hay thu?', category: 'Khoản này thuộc mục nào?' }[k];
-    titleEl.textContent = 'Mình cần hỏi thêm chút';
-    askEl.hidden = false;
-    askEl.innerHTML = `<div class="cap-ask__q"><span class="cap-ask__dot">?</span><span>${q}</span>${total > 1 ? `<span class="cap-ask__step">${idx}/${total}</span>` : ''}</div>
-      ${k === 'type' ? `<div class="cap-ask__big">
+    if (k) {
+      curOpt = null;
+      const key = 'req:' + k;
+      if (key === lastAskKey) return;
+      lastAskKey = key;
+      const total = asks.length, idx = asks.indexOf(k) + 1;
+      const q = { amount: 'Khoản này bao nhiêu tiền?', type: 'Khoản này là chi hay thu?', category: 'Khoản này thuộc mục nào?' }[k];
+      titleEl.textContent = 'Mình cần hỏi thêm chút';
+      askEl.hidden = false;
+      askEl.className = 'cap-ask';
+      askEl.innerHTML = `<div class="cap-ask__q"><span class="cap-ask__dot">?</span><span>${q}</span>${total > 1 ? `<span class="cap-ask__step">${idx}/${total}</span>` : ''}</div>
+        ${k === 'type' ? `<div class="cap-ask__big">
           <button type="button" class="cap-big cap-big--chi" data-pick="chi"><span>💸</span>Khoản chi</button>
           <button type="button" class="cap-big cap-big--thu" data-pick="thu"><span>💰</span>Khoản thu</button></div>` : ''}`;
-    askEl.querySelectorAll('[data-pick]').forEach((b) => b.addEventListener('click', () => setType(b.dataset.pick)));
+      askEl.querySelectorAll('[data-pick]').forEach((b) => b.addEventListener('click', () => setType(b.dataset.pick)));
+      askEl.classList.remove('is-in'); void askEl.offsetWidth; askEl.classList.add('is-in');
+      box.classList.toggle('is-asking-type', k === 'type');
+      if (k === 'amount') setTimeout(() => { try { amt.focus({ preventScroll: false }); } catch { /* bỏ qua */ } }, 320);
+      if (k === 'category') setTimeout(() => $('[data-allcats]')?.click(), 250);
+      return;
+    }
+    box.classList.remove('is-asking-type');
+    titleEl.textContent = editTx ? 'Sửa khoản này' : 'Kiểm tra lại giúp mình';
+    if (curOpt && !optDone.has(curOpt.id)) return; // câu đang hỏi giữ nguyên
+    const q = pickQuestion();
+    const key = q ? 'opt:' + q.id : null;
+    if (key === lastAskKey) return;
+    lastAskKey = key;
+    curOpt = q;
+    if (!q) { askEl.hidden = true; askEl.innerHTML = ''; return; }
+    optShown++;
+    askEl.hidden = false;
+    askEl.className = 'cap-ask cap-ask--opt';
+    askEl.innerHTML = `<div class="cap-ask__q"><span>${escapeHTML(q.q)}</span>
+        <button type="button" class="cap-ask__skip" data-skip>Bỏ qua</button></div>
+      ${chipsHTML(q.opts, undefined)}`;
+    const done = () => { optDone.add(q.id); curOpt = null; ui.vibrate(6); refresh(); };
+    askEl.querySelectorAll('[data-i]').forEach((b) => b.addEventListener('click', () => { q.apply(q.opts[+b.dataset.i].v); done(); }));
+    askEl.querySelector('[data-skip]').addEventListener('click', () => {
+      try { store.skipQuestion?.(draft, q.id); } catch { /* bỏ qua */ }
+      if (q.id === 'mood') { try { store.saveMeta?.({ moodAskedOn: today() }); } catch { /* bỏ qua */ } }
+      done();
+    });
     askEl.classList.remove('is-in'); void askEl.offsetWidth; askEl.classList.add('is-in');
-    box.classList.toggle('is-asking-type', k === 'type');
-    if (k === 'amount') setTimeout(() => { try { amt.focus({ preventScroll: false }); } catch { /* bỏ qua */ } }, 320);
-    if (k === 'category') { catsOpen = true; renderCats(); setTimeout(() => catsEl.scrollIntoView({ behavior: 'smooth', block: 'center' }), 200); }
   }
 
   // ---------- Cập nhật chung ----------
-  function canSave() { return Number(draft.amount) > 0 && !!draft.type; }
+  function canSave() {
+    if (!(Number(draft.amount) > 0) || !draft.type) return false;
+    if (draft.type === 'chuyen') return !!draft.accountId && !!draft.toAccountId && draft.accountId !== draft.toAccountId;
+    return true;
+  }
   function refresh() {
     renderAsk();
     renderLimit();
@@ -616,11 +1095,26 @@ function renderConfirm(ctx, box, { draft, raw, input, photo, missing, editTx, on
 
   // ---------- Lưu / Xoá ----------
   function payload() {
-    return {
-      type: draft.type, amount: Math.round(Number(draft.amount) || 0), categoryId: draft.categoryId,
+    const base = {
+      type: draft.type, amount: Math.round(Number(draft.amount) || 0), categoryId: draft.type === 'chuyen' ? null : draft.categoryId,
       note: (draft.note || '').trim(), purpose: draft.purpose || null, date: draft.date || today(), time: draft.time || nowHM(),
-      sourceId: draft.sourceId,
+      accountId: draft.accountId, sourceId: draft.accountId,
     };
+    if (!V2) return base;
+    const chi = draft.type === 'chi';
+    const sp = chi && draft.split ? { total: base.amount, mine: Math.min(base.amount, draft.split.mine), people: draft.split.people.map(({ name, memberId, amount, settled }) => ({ name, ...(memberId ? { memberId } : {}), amount, settled: !!settled })) } : null;
+    return {
+      ...base,
+      forWho: chi ? draft.forWho ?? null : null, necessity: chi ? draft.necessity ?? null : null,
+      fixed: draft.fixed ?? null, planned: chi ? draft.planned ?? null : null, place: draft.place || null,
+      tags: draft.tags || [], mood: chi ? draft.mood ?? null : null, split: sp, goalId: draft.goalId || null,
+      recurringId: draft.recurringId || null, auto: (draft.auto || []).filter((f) => !touched.has(f)),
+    };
+  }
+  function toastText(p) {
+    const cat = store.category(p.categoryId);
+    const who = p.forWho && p.forWho !== 'me' ? whoName(p.forWho) : '';
+    return `Đã ghi ${money(p.amount)}${cat ? ' · ' + cat.name : ''}${who ? ' · ' + who : ''}`;
   }
   function save(again) {
     if (!canSave()) {
@@ -628,29 +1122,57 @@ function renderConfirm(ctx, box, { draft, raw, input, photo, missing, editTx, on
       return;
     }
     const p = payload();
-    const lim = p.type === 'chi' ? safeLimit(p) : null;
     if (editTx) {
-      store.updateTransaction(editTx.id, p);
+      const patch = {};
+      for (const [k, v] of Object.entries(p)) {
+        if (k === 'auto') continue;
+        if (JSON.stringify(v ?? null) !== JSON.stringify(editTx[k] ?? null) || touched.has(k) || (k === 'recurringId' && touched.has('repeat'))) patch[k] = v;
+      }
+      if (draft.type === 'chuyen') patch.toAccountId = draft.toAccountId;
+      store.updateTransaction(editTx.id, patch);
       ui.vibrate(15);
       ui.toast(`Đã cập nhật ${money(p.amount)}`, { type: 'ok' });
       onSaved(false);
       return;
     }
-    const tx = store.addTransaction({ ...p, input: input || 'text', raw: raw || '' });
-    ui.vibrate(15);
-    const cat = store.category(tx.categoryId);
-    ui.toast(`Đã ghi ${money(tx.amount)}${cat ? ' · ' + cat.name : ''}`, {
-      type: 'ok', action: 'Hoàn tác', duration: 4500,
-      onAction: () => { store.deleteTransaction(tx.id); ui.toast('Đã bỏ khoản vừa ghi'); },
-    });
-    if (lim && lim.over && !lim.noLimit) {
-      setTimeout(() => ui.toast(`Hũ ${lim.bucketName} đã vượt ${moneyShort(-lim.remaining)} tháng này — mình cùng để ý thêm nhé 🌱`, { duration: 5000 }), 700);
-    } else if (lim && !lim.noLimit && lim.limit && lim.spentAfter / lim.limit >= 0.8) {
-      setTimeout(() => ui.toast(`Hũ ${lim.bucketName} chỉ còn ${moneyShort(lim.remaining)} cho tháng này`, { duration: 4200 }), 700);
+    if (draft.type === 'chuyen') {
+      const tx = store.transfer({ fromId: draft.accountId, toId: draft.toAccountId, amount: p.amount, date: p.date, note: p.note || 'Chuyển tiền' });
+      ui.vibrate(15);
+      const from = accounts.find((a) => a.id === draft.accountId)?.name, to = accounts.find((a) => a.id === draft.toAccountId)?.name;
+      ui.toast(`Đã chuyển ${money(p.amount)} · ${from} → ${to}`, { type: 'ok', action: 'Hoàn tác', duration: 4500, onAction: () => { store.deleteTransaction(tx.id); ui.toast('Đã bỏ khoản vừa ghi'); } });
+      onSaved(!!again);
+      return;
     }
+    const lim = p.type === 'chi' ? limitItems()[0] : null;
+    const recBefore = V2 && store.recurrings ? store.recurrings().length : 0;
+    if (V2 && draft.repeat && !draft.recurringId) p.repeat = draft.repeat;
+    const guessed = {};
+    Object.entries(meta.guessed || {}).forEach(([f, v]) => { guessed[f] = v; });
+    const tx = store.addTransaction({ ...p, input: input || 'text', raw: raw || '' }, V2 ? { guessed } : undefined);
+    const createdRec = V2 && store.recurrings && store.recurrings().length > recBefore ? tx.recurringId : null;
+    ui.vibrate(15);
+    ui.toast(toastText(p) + (createdRec ? ' · 🔁 đã đặt lặp lại' : ''), {
+      type: 'ok', action: 'Hoàn tác', duration: 4500,
+      onAction: () => { store.deleteTransaction(tx.id); if (createdRec) store.deleteRecurring?.(createdRec); ui.toast('Đã bỏ khoản vừa ghi'); },
+    });
+    if (lim && lim.over) {
+      setTimeout(() => ui.toast(`${cap1(lim.name)} đã vượt ${moneyShort(-lim.remaining)} tháng này — mình cùng để ý thêm nhé 🌱`, { duration: 5000 }), 700);
+    } else if (lim && lim.after / lim.limit >= 0.85) {
+      setTimeout(() => ui.toast(`${cap1(lim.name)} chỉ còn ${moneyShort(lim.remaining)} cho tháng này`, { duration: 4200 }), 700);
+    }
+    // Gợi ý theo ngữ cảnh (4.4): toast thứ hai sau 3,5 giây
+    try {
+      const nudge = store.nudgeFor?.(tx);
+      if (nudge) {
+        setTimeout(() => {
+          store.markNudge?.(nudge.key);
+          ui.toast(nudge.text, { action: nudge.action?.label || 'Xem', duration: 6000, onAction: () => { location.hash = nudge.action.href; } });
+        }, 3500);
+      }
+    } catch (e) { console.warn(e); }
     onSaved(!!again);
   }
-  function safeLimit(p) { try { return store.checkLimit({ ...p, id: editTx?.id }); } catch { return null; } }
+  const cap1 = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
   saveBtn.addEventListener('click', () => save(false));
   againBtn?.addEventListener('click', () => save(true));
   box.querySelector('[data-del]')?.addEventListener('click', async () => {
@@ -662,10 +1184,60 @@ function renderConfirm(ctx, box, { draft, raw, input, photo, missing, editTx, on
     const backup = { ...editTx };
     store.deleteTransaction(editTx.id);
     ui.vibrate(15);
-    ui.toast('Đã xoá', { action: 'Hoàn tác', duration: 4500, onAction: () => { const { createdAt, ...rest } = backup; store.addTransaction(rest); } });
+    ui.toast('Đã xoá', { action: 'Hoàn tác', duration: 4500, onAction: () => { const { createdAt, id, ...rest } = backup; store.addTransaction(rest, { learn: false }); } });
     onClose();
   });
 
   // ---------- Khởi tạo ----------
-  renderType(); showAmount(); document.fonts?.ready?.then(() => { if (amt.isConnected) fitAmount(); }); renderAmtChips(); renderCats(); renderWhen(); renderSources(); refresh();
+  renderType(); showAmount(); document.fonts?.ready?.then(() => { if (amt.isConnected) fitAmount(); });
+  renderAmtChips(); renderCats(); renderPills(); refresh();
+}
+
+// ======================================================================
+//  Nhiều khoản trong một câu: xem lại, bỏ tick khoản không muốn, lưu một lần
+// ======================================================================
+function renderMulti(ctx, box, { list, raw, input, onClose, onSaved }) {
+  const { store, ui } = ctx;
+  const items = list.map((r) => {
+    const { draft, meta } = draftFromParse(store, r, raw, input);
+    if (!draft.type) draft.type = 'chi';
+    if (!draft.categoryId) draft.categoryId = draft.type === 'thu' ? 'khac-thu' : 'khac-chi';
+    return { draft, meta, on: true };
+  });
+  function draw() {
+    const n = items.filter((x) => x.on).length;
+    const total = items.filter((x) => x.on).reduce((s, x) => s + (x.draft.type === 'thu' ? 0 : Number(x.draft.amount) || 0), 0);
+    box.innerHTML = `${headHTML(`Mình nghe được ${items.length} khoản`, ctx)}
+      <ul class="list card card--flush cap-multi">${items.map((x, i) => {
+        const c = store.category(x.draft.categoryId);
+        return `<li><button type="button" class="row row--tap" data-i="${i}" role="checkbox" aria-checked="${x.on}">
+          <span class="cap-multi__check${x.on ? ' is-on' : ''}" aria-hidden="true">${x.on ? ui.icon('check', 16) : ''}</span>
+          <span class="row__icon" aria-hidden="true">${escapeHTML(c?.icon || '•')}</span>
+          <span class="row__main"><span class="row__title">${escapeHTML(x.draft.note || c?.name || 'Khoản')}</span><span class="row__sub">${escapeHTML(c?.name || '')}</span></span>
+          <span class="row__end money ${x.draft.type === 'thu' ? 'amt-thu' : 'amt-chi'}">${x.draft.type === 'thu' ? '+' : '−'}${money(x.draft.amount)}</span></button></li>`;
+      }).join('')}</ul>
+      <p class="cap-raw">Bạn ${input === 'voice' ? 'nói' : 'nhập'}: “${escapeHTML(raw.length > 120 ? raw.slice(0, 120) + '…' : raw)}”</p>
+      <div class="cap-actions cap-actions--one">
+        <button class="btn btn--primary cap-save" data-save ${n ? '' : 'disabled'}>${ui.icon('check', 20)}<span>Lưu ${n} khoản${total ? ' · ' + moneyShort(total) : ''}</span></button>
+      </div>`;
+    box.querySelector('[data-close]').addEventListener('click', onClose);
+    box.querySelectorAll('[data-i]').forEach((b) => b.addEventListener('click', () => { const x = items[+b.dataset.i]; x.on = !x.on; ui.vibrate(6); draw(); }));
+    box.querySelector('[data-save]').addEventListener('click', () => {
+      const saved = [];
+      for (const x of items.filter((y) => y.on)) {
+        const d = x.draft;
+        saved.push(store.addTransaction({
+          type: d.type, amount: d.amount, categoryId: d.categoryId, note: d.note, date: d.date, time: d.time, accountId: d.accountId, sourceId: d.accountId,
+          forWho: d.forWho, necessity: d.necessity, place: d.place, tags: d.tags, auto: d.auto, input: input || 'text', raw,
+        }, { guessed: x.meta.guessed }));
+      }
+      ui.vibrate(15);
+      ui.toast(`Đã ghi ${saved.length} khoản · ${money(saved.reduce((s, t) => s + t.amount, 0))}`, {
+        type: 'ok', action: 'Hoàn tác', duration: 4500,
+        onAction: () => { if (store.deleteTransactions) store.deleteTransactions(saved.map((t) => t.id)); else saved.forEach((t) => store.deleteTransaction(t.id)); ui.toast('Đã bỏ các khoản vừa ghi'); },
+      });
+      onSaved(false);
+    });
+  }
+  draw();
 }

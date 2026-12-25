@@ -1047,6 +1047,8 @@ export function parseEntry(text, opts = {}) {
     place: plc.place, repeat, tags,
     necessityHint, planned: necessityHint ? false : plan ? plan.value : null, mood: mood ? mood.value : null,
     split: spl ? spl.split : null, accountHint: acc ? acc.value : null, goalId: gl.goalId,
+    // hạng mục khả dĩ theo điểm (để thẻ xác nhận gợi ý 3 hạng mục tiếp theo)
+    categoryCandidates: scored.filter((x) => !type || x.cat.kind === type).sort((a, b) => b.score - a.score).map((x) => x.cat.id).slice(0, 4),
   };
   if (amt && amt.foreign) out.foreignCurrency = amt.foreign; // ngoại tệ: chưa quy đổi, UI hỏi lại
   return out;
