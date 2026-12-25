@@ -1,0 +1,786 @@
+// Bộ hiểu câu: chuyển câu nói/gõ/dán tiếng Việt thành một giao dịch.
+// Chạy được cả trong trình duyệt lẫn Node (không dùng DOM, không dùng lookbehind cho Safari cũ).
+//
+// Ý tưởng chính:
+//  - Giữ 2 bản song song cùng độ dài: R (chữ gốc, có dấu) và F (bỏ dấu, viết thường).
+//    Regex chạy trên F, còn R dùng để kiểm tra dấu ("cà" khác "cá", "nhân" khác "nhận")
+//    và để cắt ghi chú giữ nguyên dấu.
+//  - Lần lượt bóc ngày → giờ → số tiền, "xóa trắng" vùng đã dùng để bước sau không lấy nhầm.
+//  - Phần còn lại dùng để đoán chi/thu, hạng mục và tạo ghi chú.
+
+import { DEFAULT_CATEGORIES } from './data/presets.js';
+
+/* ------------------------------------------------------------------ */
+/* Tiện ích chữ                                                         */
+/* ------------------------------------------------------------------ */
+
+// Bỏ dấu 1 ký tự, giữ nguyên độ dài chuỗi (quan trọng để ánh xạ vị trí R ↔ F).
+function foldChar(c) {
+  if (c === 'đ' || c === 'Đ') return 'd';
+  const code = c.charCodeAt(0);
+  if (code < 128) return c.toLowerCase();
+  if (code >= 0xd800 && code <= 0xdfff) return c; // nửa cặp surrogate (emoji)
+  const base = c.normalize('NFD')[0] || c;
+  const low = base.toLowerCase();
+  return low.length === 1 ? low : base;
+}
+
+function foldKeep(s) {
+  let out = '';
+  for (let i = 0; i < s.length; i++) out += foldChar(s[i]);
+  return out;
+}
+
+/** Bỏ dấu, viết thường, gọn khoảng trắng: "Nộp BHYT" → "nop bhyt". */
+export function normalize(text) {
+  return foldKeep(String(text ?? '').normalize('NFC')).replace(/\s+/g, ' ').trim();
+}
+
+const isAscii = (s) => /^[\x00-\x7f]*$/.test(s);
+const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+// Chế độ so dấu cho lần phân tích hiện tại:
+//  - câu CÓ dấu (giọng nói luôn ra chữ có dấu) → so chính xác: "cho" ≠ "chợ", "bay" ≠ "bảy";
+//  - câu gõ KHÔNG dấu → chỉ so bản bỏ dấu.
+let STRICT = false;
+const hasAccents = (s) => foldKeep(s) !== s.toLowerCase();
+
+// Từ gốc có dấu thì phải đúng dấu; gõ không dấu thì chấp nhận (trừ chế độ STRICT).
+function accentOk(rawSub, expected) {
+  const rw = rawSub.toLowerCase().split(/\s+/).filter(Boolean);
+  const ew = String(expected).toLowerCase().split(/\s+/).filter(Boolean);
+  if (rw.length !== ew.length) return !STRICT;
+  return rw.every((w, i) => (!STRICT && isAscii(w)) || w === ew[i]);
+}
+const accentOkAny = (rawSub, list) => list.some((e) => accentOk(rawSub, e));
+
+const reCache = new Map();
+function phraseRe(pf) {
+  let re = reCache.get(pf);
+  if (!re) {
+    re = new RegExp('(^|[^a-z0-9])(' + esc(pf).replace(/ +/g, '\\s+') + ')(?=$|[^a-z0-9])', 'g');
+    reCache.set(pf, re);
+  }
+  re.lastIndex = 0;
+  return re;
+}
+
+// Tìm mọi vị trí của một cụm (theo ranh giới từ, có kiểm tra dấu).
+function findPhrase(F, R, phrase) {
+  const pf = foldKeep(phrase.toLowerCase().normalize('NFC'));
+  const re = phraseRe(pf);
+  const out = [];
+  let m;
+  while ((m = re.exec(F))) {
+    const s = m.index + m[1].length;
+    const e = s + m[2].length;
+    if (accentOk(R.slice(s, e), phrase)) out.push({ s, e });
+    re.lastIndex = e;
+  }
+  return out;
+}
+
+// Chạy regex toàn cục, trả về các match kèm vị trí nhóm 2 (nhóm 1 là ký tự ranh giới).
+function* matches(re, text) {
+  re.lastIndex = 0;
+  let m;
+  while ((m = re.exec(text))) {
+    const s = m.index + (m[1] ? m[1].length : 0);
+    yield { m, s, e: s + m[2].length };
+    if (re.lastIndex === m.index) re.lastIndex++;
+  }
+}
+
+const pad = (n) => String(n).padStart(2, '0');
+const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+const validDate = (y, m, d) => {
+  if (m < 1 || m > 12 || d < 1) return false;
+  return d <= new Date(y, m, 0).getDate();
+};
+
+/* ------------------------------------------------------------------ */
+/* Ngữ cảnh làm việc                                                    */
+/* ------------------------------------------------------------------ */
+
+function makeCtx(text) {
+  const R = String(text ?? '').normalize('NFC');
+  const F = foldKeep(R);
+  return { R, F, W: F.split(''), holes: [] };
+}
+const cur = (ctx) => ctx.W.join('');
+function blank(ctx, s, e, isHole = true) {
+  for (let i = s; i < e; i++) ctx.W[i] = ' ';
+  if (isHole) ctx.holes.push([s, e]);
+}
+
+// Đơn vị tiền dùng trong lookahead để không nhầm "1.5tr" là ngày 1/5, "9 giờ 35k" là 9:35.
+const UNIT_AHEAD = '(?!\\s*(?:k|tr|trieu|nghin|ngan|ty|ti|cu|lit|xi|canh|tram|chuc|vnd)(?![a-z]))';
+const PERIODS = { sang: 'sáng', trua: 'trưa', chieu: 'chiều', toi: 'tối', dem: 'đêm' };
+
+/* ------------------------------------------------------------------ */
+/* 1. Ngày                                                              */
+/* ------------------------------------------------------------------ */
+
+const RELATIVE_DAYS = [
+  ['sáng hôm qua', -1, 'sang'], ['trưa hôm qua', -1, 'trua'], ['chiều hôm qua', -1, 'chieu'],
+  ['tối hôm qua', -1, 'toi'], ['đêm hôm qua', -1, 'dem'],
+  ['hôm nay', 0], ['sáng nay', 0, 'sang'], ['trưa nay', 0, 'trua'], ['chiều nay', 0, 'chieu'],
+  ['tối nay', 0, 'toi'], ['đêm nay', 0, 'dem'], ['bữa nay', 0],
+  ['hôm qua', -1], ['sáng qua', -1, 'sang'], ['trưa qua', -1, 'trua'], ['chiều qua', -1, 'chieu'],
+  ['tối qua', -1, 'toi'], ['đêm qua', -1, 'dem'], ['bữa qua', -1],
+  ['hôm kia', -2], ['hôm kìa', -3], ['ngày mai', 1],
+];
+const WEEKDAY_IDX = { 2: 1, 3: 2, 4: 3, 5: 4, 6: 5, 7: 6, hai: 1, ba: 2, tu: 3, nam: 4, sau: 5, bay: 6 };
+const WEEKDAY_WORD = { hai: 'hai', ba: 'ba', tu: 'tư', nam: 'năm', sau: 'sáu', bay: 'bảy' };
+
+// Không có năm: lấy năm hiện tại, nếu rơi vào tương lai quá 7 ngày thì lùi 1 năm.
+function resolveYear(now, m, d) {
+  let y = now.getFullYear();
+  if (new Date(y, m - 1, d) > addDays(now, 7)) y -= 1;
+  return y;
+}
+
+function extractDate(ctx, now) {
+  const { R } = ctx;
+  let found = null; // { date: Date, period }
+  const take = (s, e, date, period) => {
+    // "sáng thứ 3", "tối 26/11": gộp buổi đứng ngay trước vào cụm ngày (trừ "ăn tối", "bữa trưa")
+    const pm = /(^|[^a-z0-9])(?:(an|bua|buoi)\s+)?(sang|trua|chieu|toi|dem)\s+$/.exec(cur(ctx).slice(0, s));
+    if (pm && !pm[2]) {
+      const ps = s - pm[0].length + pm[1].length;
+      if (accentOk(R.slice(ps, ps + pm[3].length), PERIODS[pm[3]])) { s = ps; period = period || pm[3]; }
+    }
+    blank(ctx, s, e);
+    if (!found) found = { date, period };
+  };
+
+  // a) 26.11 | 26/11 | 26-11 | 26/11/2026 (có thể kèm "ngày", "mùng")
+  const reNum = new RegExp(
+    '(^|[^\\d.,/\\-])((?:(?:ngay|mung|mong|hom)\\s+)?(\\d{1,2})([./\\-])(\\d{1,2})(?:\\4(\\d{4}|\\d{2}))?)(?![\\d]|[.,]\\d)' + UNIT_AHEAD,
+    'g');
+  for (const { m, s, e } of matches(reNum, cur(ctx))) {
+    const d = +m[3], mo = +m[5];
+    let y = m[6] ? +m[6] : null;
+    if (y !== null && y < 100) y += 2000;
+    const yy = y ?? resolveYear(now, mo, d);
+    if (!validDate(yy, mo, d)) continue;
+    take(s, e, new Date(yy, mo - 1, d));
+  }
+
+  // b) "26 tháng 11 (năm 2026)"
+  const reWords = /(^|[^a-z0-9])((?:(?:ngay|mung|mong)\s+)?(\d{1,2})\s+thang\s+(\d{1,2})(?:\s+nam\s+(\d{4}))?)(?![a-z0-9])/g;
+  for (const { m, s, e } of matches(reWords, cur(ctx))) {
+    const d = +m[3], mo = +m[4];
+    const yy = m[5] ? +m[5] : resolveYear(now, mo, d);
+    if (!validDate(yy, mo, d)) continue;
+    take(s, e, new Date(yy, mo - 1, d));
+  }
+
+  // c) "ngày 5", "mùng 5": ngày trong tháng hiện tại (tương lai quá 7 ngày → tháng trước)
+  const reDay = new RegExp('(^|[^a-z0-9])((?:ngay|mung|mong)\\s+(\\d{1,2}))(?![\\d.,/:]|\\s*(?:gio|h)(?![a-z]))' + UNIT_AHEAD + '(?![a-z0-9])', 'g');
+  for (const { m, s, e } of matches(reDay, cur(ctx))) {
+    if (!accentOkAny(R.slice(s, e).split(/\s+/)[0], ['ngày', 'mùng', 'mồng'])) continue;
+    const d = +m[3];
+    let dt = new Date(now.getFullYear(), now.getMonth(), d);
+    if (dt > addDays(now, 7)) dt = new Date(now.getFullYear(), now.getMonth() - 1, d);
+    if (dt.getDate() !== d) continue;
+    take(s, e, dt);
+  }
+
+  // d) hôm nay / hôm qua / tối qua ...
+  for (const [phrase, off, period] of RELATIVE_DAYS) {
+    for (const { s, e } of findPhrase(cur(ctx), R, phrase)) take(s, e, addDays(now, off), period);
+  }
+
+  // e) thứ 2 … chủ nhật (kèm "tuần này/tuần trước/tuần sau")
+  const reWeek = new RegExp(
+    '(^|[^a-z0-9])((?:(thu)\\s*(2|3|4|5|6|7|hai|ba|tu|nam|sau|bay)|chu\\s*nhat|cn)(?:\\s+tuan\\s+(nay|truoc|roi|sau|toi))?)(?![a-z0-9])' +
+      UNIT_AHEAD + '(?!\\s+(?:muoi|tram|chuc)(?![a-z]))',
+    'g');
+  for (const { m, s, e } of matches(reWeek, cur(ctx))) {
+    const rawWords = R.slice(s, e).toLowerCase().split(/\s+/);
+    if (m[3]) {
+      const first = rawWords[0].replace(/\d+$/, '');
+      if (first !== 'thứ' && !isAscii(first)) continue;
+      const w = m[4];
+      if (WEEKDAY_WORD[w] && rawWords[1] && !accentOk(rawWords[1], WEEKDAY_WORD[w])) continue;
+    } else if (!accentOkAny(R.slice(s, s + (m[2].startsWith('cn') ? 2 : 8)).trim(), ['cn', 'chủ nhật'])) {
+      continue;
+    }
+    const idx = m[3] ? WEEKDAY_IDX[m[4]] : 7; // thứ 2 = 1 … chủ nhật = 7
+    const todayIdx = now.getDay() === 0 ? 7 : now.getDay();
+    const monday = addDays(now, 1 - todayIdx);
+    let dt;
+    if (m[5] === 'nay') dt = addDays(monday, idx - 1);
+    else if (m[5] === 'truoc' || m[5] === 'roi') dt = addDays(monday, idx - 8);
+    else if (m[5] === 'sau' || m[5] === 'toi') dt = addDays(monday, idx + 6);
+    else dt = addDays(now, -((todayIdx - idx + 7) % 7)); // gần nhất, không ở tương lai
+    take(s, e, dt);
+  }
+
+  return found;
+}
+
+/* ------------------------------------------------------------------ */
+/* 2. Giờ                                                               */
+/* ------------------------------------------------------------------ */
+
+const HOUR_WORDS = { 'muoi mot': 11, 'muoi hai': 12, mot: 1, hai: 2, ba: 3, bon: 4, nam: 5, sau: 6, bay: 7, tam: 8, chin: 9, muoi: 10 };
+const HW = 'muoi\\s+mot|muoi\\s+hai|mot|hai|ba|bon|nam|sau|bay|tam|chin|muoi';
+const PER = '(?:\\s+(sang|trua|chieu|toi|dem))?';
+
+function applyPeriod(h, period) {
+  if (!period) return h;
+  if (period === 'trua' && h >= 1 && h <= 3) return h + 12;
+  if ((period === 'chieu' || period === 'toi') && h >= 1 && h <= 11) return h + 12;
+  if (period === 'dem') {
+    if (h >= 7 && h <= 11) return h + 12;
+    if (h === 12) return 0;
+  }
+  return h;
+}
+
+function extractTime(ctx, periodHint) {
+  const { R } = ctx;
+  const toHour = (x) => (/^\d/.test(x) ? +x : HOUR_WORDS[x.replace(/\s+/g, ' ')]);
+  const periodOk = (m, idx, s) => {
+    const p = m[idx];
+    if (!p) return null;
+    const pos = s + m[2].lastIndexOf(p);
+    return accentOk(R.slice(pos, pos + p.length), PERIODS[p]) ? p : undefined;
+  };
+  const minuteGroup = '(?:\\s*(\\d{1,2})(?!\\d)' + UNIT_AHEAD + '(?:\\s*(?:phut|p)(?![a-z]))?|\\s*(ruoi))?';
+  const patterns = [
+    // 9:19, 09:19:22
+    { re: new RegExp('(^|[^\\d])((?:luc\\s+)?(\\d{1,2})\\s*:\\s*(\\d{2})(?::\\d{2})?' + PER + ')(?![\\d])', 'g'), h: 3, mi: 4, p: 5 },
+    // 9h, 9h19, 21h30, 9 giờ 19, 9g sáng
+    { re: new RegExp('(^|[^a-z0-9])((?:luc\\s+)?(\\d{1,2})\\s*(?:h|g|gio)' + minuteGroup + PER + ')(?![a-z0-9])', 'g'), h: 3, mi: 4, half: 5, p: 6 },
+    // chín giờ (rưỡi) tối
+    { re: new RegExp('(^|[^a-z0-9])((?:luc\\s+)?(' + HW + ')\\s+gio' + minuteGroup + PER + ')(?![a-z0-9])', 'g'), h: 3, mi: 4, half: 5, p: 6, word: true },
+    // 8 rưỡi sáng (bắt buộc có buổi để khỏi nhầm tiền)
+    { re: new RegExp('(^|[^a-z0-9])((?:luc\\s+)?(\\d{1,2}|' + HW + ')\\s+(ruoi)\\s+(sang|trua|chieu|toi|dem))(?![a-z0-9])', 'g'), h: 3, half: 4, p: 5 },
+    // lúc 9 (sáng)
+    { re: new RegExp('(^|[^a-z0-9])(luc\\s+(\\d{1,2}|' + HW + ')' + PER + ')(?![a-z0-9:.,])' + UNIT_AHEAD, 'g'), h: 3, p: 4 },
+  ];
+  for (const pt of patterns) {
+    for (const { m, s, e } of matches(pt.re, cur(ctx))) {
+      let h = toHour(m[pt.h]);
+      if (h === undefined) continue;
+      if (pt.word || !/^\d/.test(m[pt.h])) {
+        const pos = s + m[2].indexOf(m[pt.h]);
+        const rawH = R.slice(pos, pos + m[pt.h].length);
+        const ok = { mot: 'một', hai: 'hai', ba: 'ba', bon: 'bốn', nam: 'năm', sau: 'sáu', bay: 'bảy', tam: 'tám', chin: 'chín', muoi: 'mười' };
+        const first = m[pt.h].split(/\s+/)[0];
+        if (!accentOk(rawH.split(/\s+/)[0], ok[first] || first)) continue;
+      }
+      let mi = pt.mi && m[pt.mi] ? +m[pt.mi] : 0;
+      if (pt.half && m[pt.half]) mi = 30;
+      let period = pt.p ? periodOk(m, pt.p, s) : null;
+      if (period === undefined) continue;
+      if (h === 24) h = 0;
+      if (h > 23 || mi > 59) continue;
+      if (!period && h <= 12) period = periodHint;
+      h = applyPeriod(h, period);
+      blank(ctx, s, e);
+      return `${pad(h)}:${pad(mi)}`;
+    }
+  }
+  return null;
+}
+
+/* ------------------------------------------------------------------ */
+/* 3. Vùng được bảo vệ (không phải số tiền nhưng vẫn giữ trong ghi chú)  */
+/* ------------------------------------------------------------------ */
+
+const PROTECT = [
+  /(^|[^a-z0-9])((?:sd|so du)(?: (?:cuoi|kha dung|hien tai|moi))? ?:? ?[+-]?\d[\d.,]*(?: ?(?:vnd|dong|d)(?![a-z]))?)/g, // số dư (đặt trước để không nối qua vùng đã che)
+  /(^|[^a-z0-9])(thang\s+\d{1,2})(?![\d.,])/g, // tháng 11
+  /(^|[^a-z0-9])(t\d{1,2})(?![a-z0-9])/g, // T11 (nội dung chuyển khoản)
+  /(^|[^a-z0-9])(nam\s+(?:19|20)\d{2})(?!\d)/g, // năm 2026
+  /(^|[^a-z0-9])((?:lan|so|phong|tang|ban|lop|ky|dot|quy|tuan|x)\s*\d+)(?![\d.,]|\s*(?:k|tr|trieu|nghin|ngan|cu|d|dong|vnd)(?![a-z]))/g,
+  /(^|[^a-z0-9])((?:tk|stk|so tk|tai khoan|the)\s*[:.#]?\s*[\dx*]{4,})/g, // số tài khoản
+  /(^|[^\d])(\d+[x*]+\d*)/g, // 0011004xxxx
+  /(^|[^a-z0-9])((?:ref|ma gd|ma giao dich|so gd|so tham chieu|trace|ft)\s*[:.#]?\s*[a-z0-9]*\d[a-z0-9]*)/g,
+  /(^|[^\d.,])(\d{10,})(?![\d])/g, // số điện thoại, số tài khoản dài
+  /(^|[^\d])(\d+(?:[.,]\d+)?\s*%)/g, // phần trăm
+  // số lượng: "2 ly", "3 cái", "2 vé"
+  /(^|[^\d.,])(\d+\s*(?:cai|chiec|ly|coc|hop|chai|lon|goi|kg|can|lang|bo|doi|nguoi|phan|suat|to|bat|dia|qua|trai|cuon|quyen|thang|tuan|ngay|nam|tuoi|lan|km|cm|gb|ve|buoi|dem|tieng|thung|bich|tui|mon|lit xang)(?![a-z]))/g,
+];
+
+function protect(ctx) {
+  for (const re of PROTECT) {
+    for (const { s, e } of matches(re, cur(ctx))) {
+      // "2 lít" là tiếng lóng 200k → không bảo vệ; "lít xăng" mới là số lượng.
+      blank(ctx, s, e, false);
+    }
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* 4. Số tiền                                                           */
+/* ------------------------------------------------------------------ */
+
+const WORD_NUM = {
+  khong: [0, ['không']], mot: [1, ['một', 'mốt']], hai: [2, ['hai']], ba: [3, ['ba']], bon: [4, ['bốn']],
+  tu: [4, ['tư']], nam: [5, ['năm']], lam: [5, ['lăm']], nham: [5, ['nhăm']], sau: [6, ['sáu']],
+  bay: [7, ['bảy', 'bẩy']], tam: [8, ['tám']], chin: [9, ['chín']],
+};
+const BIG = {
+  k: [1e3, ['k']], nghin: [1e3, ['nghìn']], ngan: [1e3, ['ngàn']], canh: [1e3, ['cành']],
+  lit: [1e5, ['lít']], xi: [1e5, ['xị']], cu: [1e6, ['củ']], tr: [1e6, ['tr']], trieu: [1e6, ['triệu']],
+  ty: [1e9, ['tỷ', 'tỉ']], ti: [1e9, ['tỉ', 'tỷ']],
+};
+const SMALL = { tram: [100, ['trăm']], chuc: [10, ['chục']] };
+const CUR = { d: ['đ', 'd'], dong: ['đồng'], vnd: ['vnd', 'vnđ'] };
+const FOREIGN = { usd: ['usd'], do: ['đô'], eur: ['eur'], euro: ['euro'], yen: ['yên'], te: ['tệ'], $: ['$'] };
+
+// Đọc số viết bằng chữ số: "350.000" → 350000, "1,5" → 1.5
+function digitValue(txt) {
+  if (/^\d{1,3}([.,]\d{3})+$/.test(txt)) return { v: +txt.replace(/[.,]/g, ''), grouped: true, len: txt.length };
+  if (/^\d+$/.test(txt)) return { v: +txt, grouped: false, len: txt.length };
+  if (/^\d+[.,]\d+$/.test(txt)) return { v: +txt.replace(',', '.'), grouped: false, decimal: true, len: 9 };
+  return null;
+}
+
+function classify(tok, R, F) {
+  const t = tok.f;
+  const raw = R.slice(tok.s, tok.e).toLowerCase();
+  if (/^\d/.test(t)) {
+    const dv = digitValue(t);
+    return dv ? { kind: 'num', digit: true, ...dv } : null;
+  }
+  const ok = (list) => (!STRICT && isAscii(raw)) || list.includes(raw);
+  if (t === 'muoi' && ok(['mười', 'mươi'])) return { kind: 'muoi' };
+  if (WORD_NUM[t] && ok(WORD_NUM[t][1])) return { kind: 'num', digit: false, v: WORD_NUM[t][0], len: 1 };
+  if (SMALL[t] && ok(SMALL[t][1])) return { kind: t, mult: SMALL[t][0] };
+  if (BIG[t] && ok(BIG[t][1])) return { kind: 'big', mult: BIG[t][0], unit: t };
+  if (t === 'ruoi' && ok(['rưỡi', 'rưởi'])) return { kind: 'ruoi' };
+  if ((t === 'linh' || t === 'le') && ok(['linh', 'lẻ'])) return { kind: 'linh' };
+  if (CUR[t] && ok(CUR[t])) return { kind: 'cur' };
+  if (FOREIGN[t]) {
+    if (t === 'do') {
+      // "đô" có dấu, hoặc gõ "do la"/"do my"
+      if (raw === 'đô' || (!STRICT && /^\s+(?:la|my)(?![a-z])/.test(F.slice(tok.e)))) return { kind: 'foreign', cur: 'USD' };
+      return null;
+    }
+    if (ok(FOREIGN[t])) return { kind: 'foreign', cur: t === '$' ? 'USD' : t.toUpperCase() };
+  }
+  return null;
+}
+
+// Tính giá trị một cụm số tiền theo ngữ pháp số đếm tiếng Việt.
+function evalRun(items) {
+  let total = 0, group = 0, pend = 0, pendLen = 0, last = null, lastBig = 0;
+  let hasBig = false, hasCur = false, hasSmall = false, foreign = null, afterBigPend = false, afterTramPend = false;
+  for (const it of items) {
+    switch (it.kind) {
+      case 'num':
+        afterBigPend = last === 'big';
+        afterTramPend = last === 'tram';
+        pend += it.v;
+        pendLen = it.digit ? it.len : 1;
+        last = 'num';
+        break;
+      case 'muoi':
+        group += (pend || 1) * 10; pend = 0; last = 'muoi'; hasSmall = true; afterBigPend = afterTramPend = false;
+        break;
+      case 'chuc':
+        group = (group + pend || 1) * 10; pend = 0; last = 'chuc'; hasSmall = true; afterBigPend = afterTramPend = false;
+        break;
+      case 'tram':
+        group = (group + pend || 1) * 100; pend = 0; last = 'tram'; hasSmall = true; afterBigPend = afterTramPend = false;
+        break;
+      case 'big':
+        total += (group + pend || 1) * it.mult; group = pend = 0; last = 'big'; lastBig = it.mult; hasBig = true;
+        afterBigPend = afterTramPend = false;
+        break;
+      case 'ruoi':
+        if (last === 'big') total += lastBig / 2;
+        else if (last === 'tram') group += 50;
+        else if (last === 'chuc' || last === 'muoi') group += 5;
+        last = 'ruoi';
+        break;
+      case 'linh':
+        last = 'linh';
+        break;
+      case 'cur': hasCur = true; break;
+      case 'foreign': foreign = it.cur; break;
+    }
+  }
+  // "2 trăm 5" (nói tắt) = 250; "hai trăm linh năm" = 205
+  if (afterTramPend && pend > 0 && pendLen <= 2) { group += pend * (pendLen === 1 ? 10 : 1); pend = 0; }
+  if (lastBig) {
+    if (afterBigPend && group === 0 && pend > 0 && pendLen <= 3) {
+      // "1tr2" = 1.200.000, "1 triệu 250" = 1.250.000
+      total += (pend * lastBig) / 10 ** pendLen;
+    } else if (lastBig >= 1e6 && group + pend > 0 && group + pend < 1000) {
+      // "1 triệu 2 trăm" = 1.200.000 (phần sau hiểu theo đơn vị nhỏ hơn 1 bậc)
+      total += ((group + pend) * lastBig) / 1000;
+    } else total += group + pend;
+  } else total = group + pend;
+  let value = total;
+  let implied = false;
+  if (!hasBig && !hasCur && !foreign && value > 0 && value < 1000) { value *= 1000; implied = true; }
+  return { value: Math.round(value), hasBig, hasCur, hasSmall, foreign, implied };
+}
+
+function extractAmount(ctx) {
+  const { R, F } = ctx;
+  const text = cur(ctx);
+  const toks = [];
+  const reTok = /\d+(?:[.,]\d+)*|[a-z]+|\$/g;
+  let m;
+  while ((m = reTok.exec(text))) toks.push({ s: m.index, e: m.index + m[0].length, f: m[0] });
+
+  // Gom các token liền nhau thành cụm số tiền
+  const runs = [];
+  let run = null;
+  const close = () => { if (run && run.items.length) runs.push(run); run = null; };
+  for (const tok of toks) {
+    const c = classify(tok, R, F);
+    const adjacent = run && /^\s*$/.test(F.slice(run.e, tok.s));
+    if (!c) { close(); continue; }
+    if (!adjacent) close();
+    const items = run ? run.items : [];
+    const last = items[items.length - 1];
+    const hasNumber = items.some((x) => x.kind === 'num');
+    let startNew = false;
+    let accept = true;
+    switch (c.kind) {
+      case 'num':
+        if (last && last.kind === 'num') startNew = true; // "2 700k", "bảy hai"
+        else if (c.digit && items.some((x) => x.kind === 'num' && !x.digit) && !(last && last.kind === 'big')) startNew = true;
+        else if (last && (last.kind === 'cur' || last.kind === 'foreign')) startNew = true;
+        break;
+      case 'big':
+        if (!last) accept = ['nghin', 'ngan', 'trieu', 'ty', 'ti'].includes(c.unit); // "triệu rưỡi" vẫn được
+        else if (!['num', 'tram', 'chuc', 'muoi', 'ruoi'].includes(last.kind) || last.kind === 'ruoi') accept = false;
+        break;
+      case 'tram': case 'chuc':
+        if (last && !['num', 'muoi', 'big'].includes(last.kind)) accept = false;
+        break;
+      case 'muoi':
+        if (last && !['num', 'tram', 'big', 'linh'].includes(last.kind)) accept = false;
+        break;
+      case 'ruoi':
+        accept = !!last && ['big', 'tram', 'chuc', 'muoi'].includes(last.kind);
+        break;
+      case 'linh':
+        accept = !!last && last.kind === 'tram';
+        break;
+      case 'cur': case 'foreign':
+        accept = !!last && hasNumber && last.kind !== 'cur' && last.kind !== 'foreign';
+        break;
+    }
+    if (!accept) { close(); continue; }
+    if (startNew) close();
+    if (!run) run = { s: tok.s, e: tok.e, items: [] };
+    run.items.push({ ...c, s: tok.s, e: tok.e });
+    run.e = tok.e;
+    if (c.kind === 'cur' || c.kind === 'foreign') close();
+  }
+  close();
+
+  // Chấm điểm từng cụm
+  const cands = [];
+  for (const r of runs) {
+    // bỏ đuôi không có nghĩa (vd "linh" ở cuối)
+    while (r.items.length && r.items[r.items.length - 1].kind === 'linh') r.items.pop();
+    if (!r.items.length) continue;
+    r.e = r.items[r.items.length - 1].e;
+    const hasDigit = r.items.some((x) => x.kind === 'num' && x.digit);
+    const hasMult = r.items.some((x) => ['big', 'tram', 'chuc'].includes(x.kind));
+    if (!hasDigit && !hasMult) continue; // "năm nay", "hai cái" không phải tiền
+    const ev = evalRun(r.items);
+    if (!ev.value && !ev.foreign) continue;
+    let score;
+    let sign = null;
+    const first = r.items[0];
+    if (first.kind === 'num' && first.digit && first.s > 0) {
+      const ch = F[first.s - 1];
+      const before = first.s > 1 ? F[first.s - 2] : ' ';
+      if ((ch === '-' || ch === '+' || ch === '−') && /[\s:(]/.test(before)) sign = ch === '+' ? '+' : '-';
+    }
+    if (ev.hasBig || ev.hasCur) score = 10;
+    else if (ev.hasSmall) score = 8;
+    else if (first.grouped) score = 7;
+    else if (ev.value >= 1000 && !ev.implied) score = 5;
+    else score = 3;
+    if (sign) score += 100;
+    cands.push({ s: sign ? first.s - 1 : r.s, e: r.e, ...ev, sign, score });
+  }
+  if (!cands.length) return null;
+  let best = cands[0];
+  for (const c of cands) if (c.score >= best.score) best = c; // hòa điểm → lấy cụm sau
+  return best;
+}
+
+/** Đọc số tiền (VND) từ một đoạn chữ. Ngoại tệ hoặc không thấy → null. */
+export function parseAmount(text) {
+  const ctx = makeCtx(text);
+  STRICT = hasAccents(ctx.R);
+  extractDate(ctx, new Date());
+  extractTime(ctx, null);
+  protect(ctx);
+  const a = extractAmount(ctx);
+  if (!a || a.foreign) return null;
+  return a.value || null;
+}
+
+/* ------------------------------------------------------------------ */
+/* 5. Chi hay thu                                                       */
+/* ------------------------------------------------------------------ */
+
+const THU_CUES = [
+  ['nhận', 3], ['nhận được', 3], ['được nhận', 3], ['lương', 3], ['thu', 2], ['thu về', 3], ['thu được', 3],
+  ['bán được', 3], ['bán', 2], ['hoàn tiền', 3], ['được hoàn', 3], ['hoàn lại', 3], ['tiền lãi', 3], ['lãi', 2],
+  ['thưởng', 3], ['được thưởng', 3], ['được cho', 3], ['được tặng', 3], ['được biếu', 3], ['được lì xì', 3],
+  ['được mừng', 3], ['được mừng tuổi', 3], ['cổ tức', 3], ['hoa hồng', 3], ['thu nợ', 3], ['đòi được', 3],
+  ['trúng', 3], ['nhặt được', 3], ['được trả', 3], ['được', 1], ['tiền về', 3], ['ting ting', 3],
+  ['báo có', 3], ['ghi có', 3], ['trả lại', 2], ['vừa tăng', 3], ['được cộng', 3], ['cộng tiền', 3],
+];
+const CHI_CUES = [
+  ['chi', 3], ['trả', 3], ['mua', 2], ['nộp', 3], ['đóng', 3], ['ck', 3], ['chuyển khoản', 2],
+  ['chuyển tiền cho', 3], ['chuyển cho', 3], ['ck cho', 3], ['thanh toán', 3], ['tt', 2], ['tiêu', 3],
+  ['mất', 2], ['hết', 1], ['cho vay', 3], ['ủng hộ', 3], ['biếu', 3], ['mừng', 2], ['tặng', 2], ['gửi', 2],
+  ['nạp', 3], ['đổ', 2], ['ăn', 1], ['uống', 1], ['báo nợ', 3], ['ghi nợ', 3], ['phí', 2], ['tốn', 3],
+  ['sắm', 2], ['đặt', 2], ['thuê', 3], ['đi chợ', 2], ['vừa giảm', 3], ['bị trừ', 3], ['trừ tiền', 3],
+];
+const SELF = '(?:minh|to|toi|tao|tui)';
+
+function typeCues(F, R, insideSpans, insideKind) {
+  const all = [];
+  for (const [p, w] of THU_CUES) for (const x of findPhrase(F, R, p)) all.push({ ...x, w, t: 'thu' });
+  for (const [p, w] of CHI_CUES) for (const x of findPhrase(F, R, p)) all.push({ ...x, w, t: 'chi' });
+  // "X chuyển cho mình/em" → thu
+  const reSelf = new RegExp('(^|[^a-z0-9])((?:(chuyen khoan|chuyen tien|chuyen|ck|gui|li xi|mung tuoi|tang|bieu)\\s+)?cho\\s+(' + SELF.slice(3, -1) + '|em))(?![a-z])', 'g');
+  for (const { m, s, e } of matches(reSelf, F)) {
+    const verb = m[3];
+    const isEm = m[4] === 'em';
+    const hasSubject = F.slice(0, s).trim().length > 0;
+    if (isEm && !(verb && hasSubject)) continue;
+    all.push({ s, e, w: verb ? 4 : 1.5, t: 'thu' });
+  }
+  // "bố mẹ cho" / "mẹ cho" ở cuối câu → thu
+  const tail = F.replace(/\s+/g, ' ').trim();
+  if (/^(?:duoc )?(?:bo me|ba me|bo|me|ba|ma|ong ba|ong|ba noi|ba ngoai|ong noi|ong ngoai|chong|vo|anh|chi|co|chu|bac|di|cau|mo|thim|sep|cong ty)(?: [a-z]+)? cho$/.test(tail)) {
+    all.push({ s: 0, e: 0, w: 3, t: 'thu' });
+  }
+  // cụm dài thắng cụm ngắn chồng lên nó
+  all.sort((a, b) => (b.e - b.s) - (a.e - a.s));
+  const used = [];
+  let thu = 0, chi = 0;
+  for (const c of all) {
+    if (c.e > c.s && used.some((u) => c.s < u.e && u.s < c.e)) continue;
+    // tín hiệu ngược loại nằm gọn trong từ khóa hạng mục: "nhân" trong "bảo hiểm nhân thọ", "thu" trong "thu phí"
+    if (c.t !== insideKind && insideSpans.some((k) => c.s >= k.s && c.e <= k.e && c.e > c.s)) continue;
+    used.push(c);
+    if (c.t === 'thu') thu += c.w; else chi += c.w;
+  }
+  return { thu, chi };
+}
+
+/* ------------------------------------------------------------------ */
+/* 6. Hạng mục                                                          */
+/* ------------------------------------------------------------------ */
+
+// Từ chung chung, dễ khớp nhầm → điểm thấp.
+const COMMON = new Set(['an', 'con', 'do', 'mua', 've', 'be', 'hoc', 'lop', 'cho', 'tien', 'di', 'qua', 'nha', 'quan',
+  'nuoc', 'mang', 'son', 'tui', 'ca', 'lai', 'thu', 'ban', 'gui', 'tra', 'nap', 'the', 'phong', 'nhan', 'tang', 'mung', 'gio', 'xe']);
+
+function wordWeight(w) {
+  if (COMMON.has(w)) return 1;
+  if (w.length <= 2) return 2;
+  if (w.length === 3) return 3;
+  return 4;
+}
+function keywordScore(kwFolded) {
+  const words = kwFolded.split(/\s+/);
+  return words.reduce((a, w) => a + wordWeight(w), 0) + (words.length > 1 ? 1 : 0);
+}
+
+function scoreCategories(F, R, categories) {
+  const res = [];
+  for (const cat of categories) {
+    const hits = [];
+    for (const kw of cat.keywords || []) {
+      const kf = normalize(kw);
+      if (!kf) continue;
+      const found = findPhrase(F, R, kw.toLowerCase());
+      if (found.length) hits.push({ score: keywordScore(kf), spans: found });
+    }
+    if (!hits.length) continue;
+    hits.sort((a, b) => b.score - a.score);
+    const score = hits[0].score + 0.25 * hits.slice(1).reduce((a, h) => a + h.score, 0);
+    res.push({ cat, score, spans: hits.flatMap((h) => h.spans) });
+  }
+  return res;
+}
+
+/* ------------------------------------------------------------------ */
+/* 7. Ghi chú & mục đích                                                */
+/* ------------------------------------------------------------------ */
+
+const FILLERS = ['vào lúc', 'vào ngày', 'ngày', 'lúc', 'hết', 'mất', 'khoảng', 'tầm', 'cỡ', 'chừng', 'tổng cộng',
+  'tổng', 'là', 'giá', 'với giá', 'số tiền', 'hết tổng cộng', 'tốn', 'được'];
+const BEFORE_HOLE = ['vào'];
+const TRAIL = ['là', 'hết', 'mất', 'với', 'và', 'khoảng', 'tầm', 'giá', 'tốn', 'lúc', 'ngày', 'vào'];
+const ACRONYMS = new Set(['ck', 'bhyt', 'bhxh', 'bhtn', 'atm', 'vnd', 'usd', 'stk', 'tk', 'qr', 'ctv', 'vat', 'nd', 'gd']);
+
+function buildNote(R, F, start, end, holes) {
+  const isHole = new Uint8Array(R.length);
+  for (const [s, e] of holes) for (let i = s; i < e; i++) isHole[i] = 1;
+  let r = '', f = '';
+  for (let i = start; i < end; i++) {
+    if (isHole[i]) {
+      if (i === start || !isHole[i - 1]) { r += '\u0001'; f += '\u0001'; }
+    } else { r += R[i]; f += F[i]; }
+  }
+  // bỏ từ đệm đứng sát chỗ vừa cắt ("hết 350 nghìn", "lúc 9h") hoặc ở cuối câu
+  const cut = (s, e) => { r = r.slice(0, s) + ' '.repeat(e - s) + r.slice(e); f = f.slice(0, s) + ' '.repeat(e - s) + f.slice(e); };
+  for (let pass = 0; pass < 3; pass++) {
+    for (const fl of FILLERS) {
+      for (const { s, e } of findPhrase(f, r, fl)) {
+        const after = f.slice(e).replace(/^[\s,]*/, '');
+        const before = f.slice(0, s).replace(/[\s,]*$/, '');
+        if (after.startsWith('\u0001') || (fl !== 'được' && after === '') || (before.endsWith('\u0001') && ['ngày', 'lúc'].includes(fl))) cut(s, e);
+      }
+    }
+    for (const fl of BEFORE_HOLE) {
+      for (const { s, e } of findPhrase(f, r, fl)) {
+        if (f.slice(e).replace(/^\s*/, '').startsWith('\u0001')) cut(s, e);
+      }
+    }
+    for (const fl of TRAIL) {
+      for (const { s, e } of findPhrase(f, r, fl)) {
+        if (/^[\s\u0001,.;:]*$/.test(f.slice(e))) cut(s, e);
+      }
+    }
+  }
+  let note = r.replace(/\u0001/g, ' ').replace(/\s+/g, ' ');
+  note = note.replace(/\s+([,.;:!?])/g, '$1').replace(/([,.;:])(\s*[,.;:])+/g, '$1');
+  note = note.replace(/^[\s,.;:!?\-–+]+/, '').replace(/[\s,.;:\-–+]+$/, '').trim();
+  if (note && !/[a-zà-ỹđ]/.test(note)) note = note.toLowerCase(); // nội dung VIẾT HOA toàn bộ (tin ngân hàng)
+  note = note.split(' ').map((w) => (ACRONYMS.has(w.toLowerCase()) || /^t\d{1,2}$/i.test(w) ? w.toUpperCase() : w)).join(' ');
+  if (note) note = note[0].toUpperCase() + note.slice(1);
+  return note;
+}
+
+function extractPurpose(note) {
+  if (!note) return null;
+  const F = foldKeep(note);
+  const re = /(^|[^a-z0-9])((cho|de)\s+(\S[\s\S]*))$/;
+  let from = 0;
+  while (from < F.length) {
+    const sub = F.slice(from);
+    const m = re.exec(sub);
+    if (!m) return null;
+    const s = from + m.index + m[1].length;
+    const word = note.slice(s, s + m[3].length);
+    const next = (m[4].split(/\s+/)[0] || '');
+    if (accentOkAny(word, ['cho', 'để']) && !new RegExp('^' + SELF + '$').test(next)) {
+      let p = note.slice(s);
+      const pf = foldKeep(p);
+      const stop = pf.search(/[,;]|\s(?:tien|voi|luc|ngay)(?![a-z])/);
+      if (stop > 0) p = p.slice(0, stop);
+      p = p.trim();
+      return p.split(/\s+/).length >= 2 ? p : null;
+    }
+    from = s + m[3].length;
+  }
+  return null;
+}
+
+/* ------------------------------------------------------------------ */
+/* Hàm chính                                                            */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Hiểu một câu ghi chép. VD "ngày 26.11, 9:19 nộp tiền BHYT 700k"
+ * → { type:'chi', amount:700000, date:'2026-11-26', time:'09:19', categoryId:'bao-hiem', note:'Nộp tiền BHYT', ... }
+ */
+export function parseEntry(text, { now = new Date(), categories } = {}) {
+  const cats = Array.isArray(categories) && categories.length ? categories : DEFAULT_CATEGORIES;
+  const ctx = makeCtx(text);
+  const { R, F } = ctx;
+  STRICT = hasAccents(R);
+
+  // Ngày, giờ
+  const d = extractDate(ctx, now);
+  const time = extractTime(ctx, d ? d.period : null);
+  const date = ymd(d ? d.date : now);
+
+  // Số tiền (sau khi đã che vùng ngày/giờ/số tài khoản…)
+  const holesBeforeProtect = ctx.holes.length;
+  protect(ctx);
+  ctx.holes.length = holesBeforeProtect;
+  const amt = extractAmount(ctx);
+  const amount = amt && !amt.foreign ? amt.value : null;
+
+  // Nội dung chuyển khoản trong tin ngân hàng: "ND: NOP TIEN BHYT CHO CON"
+  let regionS = 0, regionE = R.length;
+  const nd = /(^|[^a-z0-9])(nd|noi dung(?: ck| gd)?|ndck|dien giai)\s*[:\-]\s*/.exec(F);
+  if (nd) {
+    regionS = nd.index + nd[0].length;
+    const rest = F.slice(regionS);
+    const stop = rest.search(/\s(?:sd|so du|ref|ma gd)(?![a-z])|[\r\n]/);
+    if (stop >= 0) regionE = regionS + stop;
+  }
+
+  STRICT = hasAccents(R.slice(regionS, regionE)); // tin ngân hàng: nội dung ND thường không dấu
+
+  // Chữ dùng để đoán loại/hạng mục: che ngày, giờ, số tiền, ngoài vùng ND
+  const holes = ctx.holes.slice();
+  if (amt && !amt.foreign) holes.push([amt.s, amt.e]);
+  const T = F.split('');
+  for (let i = 0; i < T.length; i++) if (i < regionS || i >= regionE) T[i] = ' ';
+  for (const [s, e] of holes) for (let i = s; i < e; i++) T[i] = ' ';
+  const TF = T.join('');
+
+  // Hạng mục sơ bộ → tín hiệu chi/thu → hạng mục cuối
+  let scored = scoreCategories(TF, R, cats);
+  const prelim = scored.slice().sort((a, b) => b.score - a.score)[0];
+  const cues = typeCues(TF, R, prelim ? prelim.spans : [], prelim ? prelim.cat.kind : null);
+  let hint = cues.thu > cues.chi ? 'thu' : cues.chi > cues.thu ? 'chi' : null;
+  const strength = Math.max(cues.thu, cues.chi);
+
+  const pick = (kind) => {
+    let best = null;
+    for (const x of scored) {
+      if (kind && x.cat.kind !== kind) continue;
+      const sc = x.score + (hint && x.cat.kind === hint ? 1.5 : 0);
+      if (!best || sc > best.sc) best = { ...x, sc };
+    }
+    return best;
+  };
+
+  let type = amt && amt.sign ? (amt.sign === '+' ? 'thu' : 'chi') : null;
+  let best = pick(type);
+  if (!type) {
+    if (hint && best && best.cat.kind !== hint && strength <= 1) type = best.cat.kind; // tín hiệu yếu → theo hạng mục
+    else if (hint) type = hint;
+    else if (best) type = best.cat.kind;
+  }
+  if (type && best && best.cat.kind !== type) best = pick(type);
+  const categoryId = best ? best.cat.id : null;
+
+  // Ghi chú, mục đích
+  const note = buildNote(R, F, regionS, regionE, holes);
+  const purpose = extractPurpose(note);
+
+  const missing = [];
+  if (amount === null) missing.push('amount');
+  if (!type) missing.push('type');
+  if (!categoryId) missing.push('category');
+
+  let confidence = 0.1;
+  if (amount !== null) confidence += amt.implied ? 0.3 : 0.4;
+  if (type) confidence += amt && amt.sign ? 0.25 : strength >= 2 ? 0.25 : 0.15;
+  if (categoryId) confidence += best.score >= 3 ? 0.25 : 0.15;
+  confidence = Math.round(Math.min(1, confidence) * 100) / 100;
+
+  const out = { type, amount, date, time, categoryId, note, purpose, missing, confidence };
+  if (amt && amt.foreign) out.foreignCurrency = amt.foreign; // ngoại tệ: chưa quy đổi, UI hỏi lại
+  return out;
+}

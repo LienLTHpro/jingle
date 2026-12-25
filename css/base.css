@@ -128,7 +128,8 @@ img, svg { display: block; }
   border-top: 1px solid var(--line); display: grid; grid-template-columns: 1fr 1fr 84px 1fr 1fr; align-items: center;
 }
 @media (min-width: 560px) { .tabbar { bottom: 24px; border-radius: 0 0 36px 36px; } }
-.tab { display: grid; justify-items: center; gap: 3px; font-size: 11px; font-weight: var(--fw-medium); color: var(--ink-3); min-height: 52px; align-content: center; }
+.tabbar[hidden] { display: none; }
+.tab { text-decoration: none; display: grid; justify-items: center; gap: 3px; font-size: 11px; font-weight: var(--fw-medium); color: var(--ink-3); min-height: 52px; align-content: center; }
 .tab svg { width: 24px; height: 24px; }
 .tab[aria-current="page"] { color: var(--primary); }
 .tab-fab {

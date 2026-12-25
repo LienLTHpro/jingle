@@ -46,6 +46,7 @@ async function route() {
   try { cleanup?.(); } catch { /* bỏ qua */ }
   cleanup = null;
   renderTabbar(name);
+  if (params.share && !store.settings().onboarded) tabbar.hidden = true;
   let mod;
   try { mod = await ROUTES[name](); } catch (e) {
     console.error(e);
@@ -62,9 +63,12 @@ async function route() {
 }
 
 // Mở luồng ghi nhận từ bất kỳ đâu
+// Tải sẵn để chạm mic là mở ngay (Safari iOS có thể chặn mic nếu lần chạm bị ngắt bởi tải module).
+let captureMod = null;
+const capturePromise = import('./views/capture.js').then((m) => (captureMod = m)).catch(() => null);
 async function openCapture(mode) {
   try {
-    const m = await import('./views/capture.js');
+    const m = captureMod || await capturePromise || await import('./views/capture.js');
     m.openCapture({ store, ui, navigate, params: {} }, mode);
   } catch (e) { console.error(e); ui.toast('Chưa mở được phần ghi nhận', { type: 'err' }); }
 }
