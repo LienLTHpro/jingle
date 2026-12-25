@@ -663,11 +663,11 @@ function patchTx(t, patch) {
   if (p.sourceId && !p.accountId) p.accountId = p.sourceId;
   if (p.accountId) p.sourceId = p.accountId;
   if ('amount' in p) p.amount = Math.round(Number(p.amount) || 0);
-  revertTxSideEffects(t);
+  const money = 'recurringId' in p || 'date' in p || 'amount' in p;
+  if (money) revertTxSideEffects(t);
   Object.assign(t, p, { updatedAt: new Date().toISOString() });
   t.auto = (t.auto || []).filter((f) => !(f in p));
-  if ('recurringId' in p || 'date' in p || 'amount' in p) { delete t.debtPrincipal; }
-  applyTxSideEffects(t);
+  if (money) { delete t.debtPrincipal; delete t.debtId; applyTxSideEffects(t); }
   return before;
 }
 export function updateTransaction(id, patch, { learn: doLearn = true } = {}) {

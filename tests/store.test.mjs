@@ -247,6 +247,8 @@ check('nợ: trả qua khoản định kỳ giảm dư nợ theo phần gốc; x
   const r = store.saveRecurring({ name: 'Trả góp xe', amount: 4000000, categoryId: 'tra-no', kind: 'debt', debtId: d.id, freq: 'month', day: 25, startDate: '2026-01-01' });
   const tx = store.logRecurring(r.id, { due: '2026-12-25', date: '2026-12-25' });
   assert.equal(store.debt(d.id).balance, 60000000 - (4000000 - 600000));
+  store.updateTransaction(tx.id, { necessity: 'thiet-yeu' });
+  assert.equal(store.debt(d.id).balance, 60000000 - (4000000 - 600000));
   store.deleteTransaction(tx.id);
   assert.equal(store.debt(d.id).balance, 60000000);
 });
