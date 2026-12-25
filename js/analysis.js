@@ -9,7 +9,10 @@
 // Quy ước:
 //   • Số tiền CHI TIÊU luôn lấy qua effectiveAmount(tx) = split ? split.mine : amount (PRODUCT_V2 §3.9).
 //   • Giao dịch 'chuyen' (chuyển ví) và 'dieu-chinh' (khớp số dư) KHÔNG tính vào thu hay chi.
-//   • "Chi tiêu thực" (consume) = tổng chi TRỪ hạng mục 'tiet-kiem' (để dành không phải tiêu xài).
+//   • "Chi tiêu thực" (consume) = chi TRỪ để dành. Để dành ('de-danh' hoặc dữ liệu cũ chi + tiet-kiem) KHÔNG phải chi (H1).
+//   • Thu nhập = thu TRỪ tiền người khác trả lại khi chia tiền (settlesTxId, NT-07).
+//   • Khoản đóng theo kỳ/quý/năm chia đều theo tháng (spreadMonths, H2) cho hũ, chi linh hoạt, TB/ngày, chuẩn, gợi ý cắt.
+//     Tiền mặt thật (Đã chi ở hero) không chia.
 //   • Insight nào thiếu dữ liệu thì không trả về. Không bịa số.
 import { moneyShort, monthLabel } from './format.js';
 import * as G from './goals.js';
@@ -71,7 +74,7 @@ export function periodRange(kind = 'month', now = new Date()) {
 }
 
 // ---------------------------------------------------------------- Hằng số
-const ESSENTIAL = ['an-uong', 'di-cho', 'nha-cua', 'hoa-don', 'di-lai', 'con-cai', 'bao-hiem', 'suc-khoe', 'tra-no'];
+const ESSENTIAL = ['an-uong', 'di-cho', 'nha-cua', 'hoa-don', 'di-lai', 'con-cai', 'bao-hiem', 'suc-khoe', 'tra-no', 'tho-cung', 'phung-duong'];
 const SAVING = 'tiet-kiem';
 const HOUSING = ['nha-cua', 'hoa-don'];
 const FIXED = ['nha-cua', 'hoa-don', 'bao-hiem', 'tra-no', 'tiet-kiem']; // không ngoại suy theo ngày (bản 1)
@@ -82,6 +85,61 @@ export const NECESSITY_LABEL = { 'thiet-yeu': 'Thiết yếu', 'nen-co': 'Nên c
 export const MOOD_LABEL = { vui: 'vui', 'binh-thuong': 'bình thường', met: 'mệt', buon: 'buồn', 'tu-thuong': 'tự thưởng', 'khuyen-mai': 'có khuyến mãi' };
 const SUB_HINTS = (PRESETS.SUBSCRIPTION_HINTS || ['netflix', 'spotify', 'youtube premium', 'google one', 'icloud', 'apple music', 'chatgpt', 'claude', 'fpt play', 'vieon', 'k+']).map((h) => String(h).toLowerCase());
 const RISK_RETURN = G.RISK_RETURN || { 'than-trong': 5, 'can-bang': 7, 'mao-hiem': 9 };
+
+// ---------------------------------------------------------------- Hợp đồng H1/H2 (helper của presets.js, có dự phòng tại chỗ)
+// Gói A sở hữu các helper này trong js/data/presets.js. Khi chưa có (hoặc chạy với presets cũ) thì dùng bản cài đặt
+// đúng ngữ nghĩa hợp đồng ở dưới. Cả hai dạng để dành (type 'de-danh' và dữ liệu cũ chi + tiet-kiem) đều là để dành.
+const isFnP = (k) => typeof PRESETS[k] === 'function';
+/** Để dành: loại mới, hoặc dữ liệu cũ chi + tiet-kiem. Không phải chi, không phải thu. */
+export const isSaving = isFnP('isSaving') ? PRESETS.isSaving
+  : (t) => !!t && (t.type === 'de-danh' || (t.type === 'chi' && t.categoryId === SAVING));
+/** Thu nhập thật: bỏ tiền người khác trả lại khi chia tiền (settlesTxId). */
+export const isRealIncome = isFnP('isRealIncome') ? PRESETS.isRealIncome : (t) => !!t && t.type === 'thu' && !t.settlesTxId;
+/** Chi tiêu thật (tiêu xài). */
+export const isConsume = isFnP('isConsume') ? PRESETS.isConsume : (t) => !!t && t.type === 'chi' && t.categoryId !== SAVING;
+/** Số tháng chia đều của một giao dịch (H2). */
+export const spreadMonthsOf = isFnP('spreadMonthsOf') ? PRESETS.spreadMonthsOf : function spreadMonthsOf(t, recurrings = []) {
+  const n = Number(t?.spreadMonths);
+  if (Number.isInteger(n) && n >= 2 && n <= 24) return n;
+  const r = t?.recurringId ? (recurrings || []).find((x) => x.id === t.recurringId) : null;
+  if (!r) return 1;
+  const iv = Math.max(1, Number(r.interval) || 1);
+  const m = r.freq === 'year' ? 12 * iv : r.freq === 'quarter' ? 3 * iv : r.freq === 'month' ? iv : 1;
+  return Math.min(24, Math.max(1, m));
+};
+/** Phần của giao dịch tính vào tháng ym ('YYYY-MM'). */
+export const monthShare = isFnP('monthShare') ? PRESETS.monthShare : function monthShare(t, ym, { recurrings = [], eff = (x) => Number(x.amount) || 0 } = {}) {
+  if (!t?.date) return 0;
+  const n = spreadMonthsOf(t, recurrings);
+  const [y0, m0] = t.date.slice(0, 7).split('-').map(Number);
+  const [y1, m1] = ym.split('-').map(Number);
+  const k = (y1 * 12 + m1) - (y0 * 12 + m0);
+  return k >= 0 && k < n ? eff(t) / n : 0;
+};
+/** Nhãn "người khác" (NT-13). */
+export const OTHER_PERSON = 'Người khác';
+const validDate = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}/.test(s);
+
+/**
+ * Phần của giao dịch rơi vào khoảng [from, to] khi chia đều (H2). Khoảng gồm trọn tháng thì bằng monthShare;
+ * khoảng ngắn hơn tháng (ngày, tuần) thì lấy theo tỉ lệ số ngày. Khoản không chia (n = 1) thì là tiền mặt theo ngày ghi.
+ */
+export function spreadIn(t, from, to, { recurrings = [], eff = effectiveAmount } = {}) {
+  if (!validDate(t?.date)) return 0;
+  const n = spreadMonthsOf(t, recurrings);
+  if (n <= 1) return t.date >= from && t.date <= to ? eff(t) : 0;
+  const per = eff(t) / n;
+  const y0 = Number(t.date.slice(0, 4)), m0 = Number(t.date.slice(5, 7)) - 1;
+  let total = 0;
+  for (let k = 0; k < n; k++) {
+    const y = y0 + Math.floor((m0 + k) / 12), m = (m0 + k) % 12;
+    const ms = `${y}-${pad(m + 1)}-01`, dim = daysInMonth(y, m), me = `${y}-${pad(m + 1)}-${pad(dim)}`;
+    const lo = from > ms ? from : ms, hi = to < me ? to : me;
+    if (lo > hi) continue;
+    total += per * ((dayDiff(lo, hi) + 1) / dim);
+  }
+  return total;
+}
 
 // ---------------------------------------------------------------- Nguồn dữ liệu
 const isFn = (f) => typeof f === 'function';
@@ -132,14 +190,31 @@ function buildData(src) {
     D.settings = src.settings || {}; D.formula = src.formula || null; D.profile = src.profile || {}; D.snapshots = src.snapshots || {};
     D.eff = effectiveAmount;
   }
+  // dữ liệu hỏng (null, thiếu ngày, số tiền không phải số) không được làm vỡ phân tích (NT-08)
+  D.transactions = D.transactions.filter((t) => t && typeof t === 'object' && validDate(t.date) && Number.isFinite(Number(t.amount)));
   D.members = D.members.filter(Boolean);
+  D.goals = D.goals.filter(Boolean);
+  D.accounts = D.accounts.filter(Boolean);
+  D.recurrings = D.recurrings.filter(Boolean);
   return D;
 }
 
-/** Giao dịch tính vào thu/chi (bỏ chuyển ví, điều chỉnh). */
-const isFlow = (t) => t && (t.type === 'chi' || t.type === 'thu');
-const isSpend = (t) => t && t.type === 'chi' && t.categoryId !== SAVING;
+/** Giao dịch tính vào thu/chi/để dành (bỏ chuyển ví, điều chỉnh). */
+const isFlow = (t) => t && (t.type === 'chi' || t.type === 'thu' || t.type === 'de-danh') && validDate(t.date);
+const isSpend = (t) => isConsume(t);
 const flows = (D) => D._flows || (D._flows = D.transactions.filter(isFlow));
+
+/** Hũ "để dành/quỹ" (H3): có goalIds khác rỗng, hoặc chứa 'tiet-kiem' mà không chứa hạng mục chi tiêu nào khác. */
+export const isSavingBucket = (b) => !!b && (arr(b.goalIds).length > 0 || (arr(b.categoryIds).includes(SAVING) && arr(b.categoryIds).every((c) => c === SAVING)));
+/** Hũ của giao dịch theo H1.5 (viết lại đúng mô tả, không import store). */
+export function bucketOfTx(t, buckets = []) {
+  if (!t) return null;
+  if (isSaving(t)) {
+    if (t.goalId) { const g = buckets.find((b) => arr(b.goalIds).includes(t.goalId)); if (g) return g; }
+    return buckets.find((b) => arr(b.categoryIds).includes(SAVING)) || null;
+  }
+  return buckets.find((b) => arr(b.categoryIds).includes(t.categoryId)) || null;
+}
 
 function helpers(D) {
   const catMap = new Map(D.categories.map((c) => [c.id, c]));
@@ -148,6 +223,7 @@ function helpers(D) {
   return {
     cat: (id) => catMap.get(id) || { id, name: id === 'khac-thu' ? 'Thu khác' : 'Chi khác', icon: '📦' },
     bucketOf: (cid) => buckets.find((b) => (b.categoryIds || []).includes(cid)) || null,
+    bucketOfTx: (t) => bucketOfTx(t, buckets),
     limitOf: (b) => (!b ? 0 : b.mode === 'amount' ? Number(b.value) || 0 : Math.round(income * (Number(b.value) || 0) / 100)),
     buckets, income,
   };
@@ -162,8 +238,23 @@ const activeMembers = (D) => D.members.filter((m) => !m.archived);
 /** Kỳ trước có được ghi chép đầy đủ không (khoản đầu tiên không muộn hơn đầu kỳ trước quá 3 ngày). */
 export function covers(txs, from) {
   let first = null;
-  for (const t of txs || []) if (!first || t.date < first) first = t.date;
+  for (const t of txs || []) if (t && validDate(t.date) && (!first || t.date < first)) first = t.date;
   return !!first && dayDiff(first, from) >= -3;
+}
+
+/**
+ * Khoảng kỳ trước để so sánh (NT-32). Kỳ đang chạy (today nằm trong kỳ, chưa tới ngày cuối) thì chỉ lấy cùng số ngày
+ * của kỳ trước: "tới ngày 26". → { from, to, partial, label, untilDay }
+ */
+export function prevCompareRange(R, today) {
+  const partial = !!today && today >= R.from && today < R.to && R.kind !== 'day';
+  if (!partial) return { from: R.prevFrom, to: R.prevTo, partial: false, label: R.prevLabel, untilDay: null };
+  const n = dayDiff(R.from, today); // số ngày đã qua − 1
+  const end = ymd(addDays(toDate(R.prevFrom), n));
+  const to = end < R.prevTo ? end : R.prevTo;
+  const untilDay = Number(today.slice(8, 10));
+  const label = R.kind === 'month' ? `cùng kỳ ${R.prevLabel} (tới ngày ${untilDay})` : `cùng kỳ ${R.prevLabel}`;
+  return { from: R.prevFrom, to, partial: true, label, untilDay };
 }
 const inRange = (txs, from, to) => txs.filter((t) => t.date >= from && t.date <= to);
 const sum = (a, f = (x) => x) => a.reduce((s, x) => s + (Number(f(x)) || 0), 0);
@@ -172,49 +263,82 @@ const P = (x) => `${Math.round(x * 100)}%`;
 const round10k = (v) => Math.round(v / 10000) * 10000;
 const round100k = (v) => Math.max(100000, Math.round(v / 100000) * 100000);
 const spendIn = (D, from, to) => inRange(flows(D), from, to).filter(isSpend);
+/** Chi tiêu đã chia đều rơi vào [from, to] (H2): [{ t, v, n }] — gồm cả phần của khoản kỳ trước. */
+function spendSpreadIn(D, from, to) {
+  const out = [];
+  for (const t of flows(D)) {
+    if (!isSpend(t) || t.date > to) continue;
+    const n = spreadMonthsOf(t, D.recurrings);
+    if (n <= 1 && t.date < from) continue;
+    const v = spreadIn(t, from, to, { recurrings: D.recurrings, eff: D.eff });
+    if (v > 0) out.push({ t, v, n });
+  }
+  return out;
+}
 const firstDate = (D) => { let f = null; for (const t of flows(D)) if (!f || t.date < f) f = t.date; return f; };
-/** Thu nhập kỳ: thực tế, nếu = 0 thì thu nhập tháng khai báo × số tháng. */
+/** Thu nhập kỳ: thực tế (bỏ tiền chia được trả lại), nếu = 0 thì thu nhập tháng khai báo × số tháng. */
 function incomeOf(D, from, to) {
-  const actual = sum(inRange(flows(D), from, to).filter((t) => t.type === 'thu'), (t) => t.amount);
+  const actual = sum(inRange(flows(D), from, to).filter(isRealIncome), (t) => t.amount);
   if (actual > 0) return { income: actual, estimated: false };
   const months = Math.max(1, Math.round((dayDiff(from, to) + 1) / 30.4));
   const m = monthlyIncomeOf(D);
   return { income: m * months, estimated: m > 0 };
 }
 const isFixedTx = (t) => (t.fixed === true || t.fixed === false ? t.fixed : (!!t.recurringId || FIXED_CATS.includes(t.categoryId)));
+/** Khoản thiết yếu: đã gắn thiết yếu, hoặc cố định, hoặc chưa gắn mà thuộc hạng mục thiết yếu. */
+const isEssentialTx = (t) => t.necessity === 'thiet-yeu' || isFixedTx(t) || (!NECESSITY_IDS.includes(t.necessity) && ESSENTIAL.includes(t.categoryId));
 
 // ---------------------------------------------------------------- Tổng hợp
 /**
- * summarize(txs, {from,to}, {today?, eff?}) → {
- *   income, expense, consume, saved, net, savingRate (0..1|null), count,
- *   byCategory: [{id, amount, count, share}] (chi, giảm dần), incomeByCategory: [...],
- *   byDay: [{date, expense, income}], byMonth: [{ym, expense, income}],
- *   avgPerDay (chi tiêu thực / số ngày đã qua), days, elapsedDays, topExpenses: Transaction[5]
- * }  Chi dùng effectiveAmount; bỏ chuyển ví và điều chỉnh.
+ * summarize(txs, {from,to}, {today?, eff?, recurrings?}) → {
+ *   income (thu nhập thật, bỏ settlesTxId), refunds (tiền chia được trả lại), expense (= consume, tiền mặt thật đã tiêu),
+ *   consume, saved (để dành, H1), net (thu − tiêu − để dành), kept (thu − tiêu), savingRate (0..1|null, theo chi đã chia đều),
+ *   consumeSpread (chi tiêu đã chia đều H2), spread: [{ tx, months, perMonth }] (khoản chia đều ghi trong kỳ),
+ *   count, byCategory: [{id, amount, count, share}] (chi tiêu, giảm dần), incomeByCategory, savedByGoal: [{goalId, amount}],
+ *   byDay: [{date, expense, income, saved}], byMonth: [{ym, expense, income, saved}],
+ *   avgPerDay (chi đã chia đều / số ngày đã qua), days, elapsedDays, topExpenses: Transaction[5]
+ * }  Chi dùng effectiveAmount; bỏ chuyển ví và điều chỉnh. Để dành KHÔNG BAO GIỜ vào expense/consume.
  */
-export function summarize(txs, { from, to }, { today, eff = effectiveAmount } = {}) {
-  const list = inRange((txs || []).filter(isFlow), from, to);
-  const exp = list.filter((t) => t.type === 'chi');
-  const inc = list.filter((t) => t.type === 'thu');
-  const val = (t) => (t.type === 'chi' ? eff(t) : Number(t.amount) || 0);
-  const income = sum(inc, val), expense = sum(exp, val);
-  const saved = sum(exp.filter((t) => t.categoryId === SAVING), val);
-  const consume = expense - saved;
+export function summarize(txs, { from, to }, { today, eff = effectiveAmount, recurrings = [] } = {}) {
+  const src = (txs || []).filter(isFlow);
+  const list = inRange(src, from, to);
+  const exp = list.filter(isConsume);
+  const inc = list.filter(isRealIncome);
+  const refundsL = list.filter((t) => t.type === 'thu' && !isRealIncome(t));
+  const sav = list.filter(isSaving);
+  const val = (t) => (t.type === 'thu' ? Number(t.amount) || 0 : eff(t));
+  const income = sum(inc, val), consume = sum(exp, val), saved = sum(sav, val), refunds = sum(refundsL, val);
+  const expense = consume;
+
+  // chia đều (H2): khoản kỳ/năm ghi trước `from` vẫn góp phần vào kỳ này
+  let consumeSpread = 0, spreadPart = 0; const spread = [];
+  for (const t of src) {
+    if (!isConsume(t) || t.date > to) continue;
+    const n = spreadMonthsOf(t, recurrings);
+    if (n <= 1) { if (t.date >= from) consumeSpread += val(t); continue; }
+    const v = spreadIn(t, from, to, { recurrings, eff });
+    consumeSpread += v; spreadPart += v;
+    if (t.date >= from) spread.push({ tx: t, months: n, perMonth: Math.round(val(t) / n) });
+  }
+  consumeSpread = Math.round(consumeSpread);
 
   const group = (a, total) => {
     const m = new Map();
     for (const t of a) { const g = m.get(t.categoryId) || { id: t.categoryId, amount: 0, count: 0 }; g.amount += val(t); g.count++; m.set(t.categoryId, g); }
     return [...m.values()].filter((g) => g.amount > 0).map((g) => ({ ...g, share: total ? g.amount / total : 0 })).sort((a, b) => b.amount - a.amount);
   };
+  const gm = new Map();
+  for (const t of sav) gm.set(t.goalId || null, (gm.get(t.goalId || null) || 0) + val(t));
 
   const days = dayDiff(from, to) + 1;
   const byDayMap = new Map();
-  for (let i = 0; i < days; i++) { const k = ymd(addDays(toDate(from), i)); byDayMap.set(k, { date: k, expense: 0, income: 0 }); }
+  for (let i = 0; i < days; i++) { const k = ymd(addDays(toDate(from), i)); byDayMap.set(k, { date: k, expense: 0, income: 0, saved: 0 }); }
   const byMonthMap = new Map();
-  for (const r of byDayMap.values()) { const k = r.date.slice(0, 7); if (!byMonthMap.has(k)) byMonthMap.set(k, { ym: k, expense: 0, income: 0 }); }
+  for (const r of byDayMap.values()) { const k = r.date.slice(0, 7); if (!byMonthMap.has(k)) byMonthMap.set(k, { ym: k, expense: 0, income: 0, saved: 0 }); }
   for (const t of list) {
+    const key = isConsume(t) ? 'expense' : isRealIncome(t) ? 'income' : isSaving(t) ? 'saved' : null;
+    if (!key) continue;
     const r = byDayMap.get(t.date), mo = byMonthMap.get(t.date.slice(0, 7));
-    const key = t.type === 'thu' ? 'income' : 'expense';
     if (r) r[key] += val(t);
     if (mo) mo[key] += val(t);
   }
@@ -222,11 +346,13 @@ export function summarize(txs, { from, to }, { today, eff = effectiveAmount } = 
   const elapsedDays = todayStr < from ? 0 : todayStr > to ? days : dayDiff(from, todayStr) + 1;
 
   return {
-    from, to, income, expense, consume, saved, net: income - expense, count: list.length,
-    savingRate: income > 0 ? (income - consume) / income : null,
-    byCategory: group(exp, expense), incomeByCategory: group(inc, income),
+    from, to, income, refunds, expense, consume, saved, consumeSpread, spread,
+    net: income - consume - saved, kept: income - consume, count: list.length,
+    savingRate: income > 0 ? (income - consumeSpread) / income : null,
+    byCategory: group(exp, consume), incomeByCategory: group(inc, income),
+    savedByGoal: [...gm.entries()].map(([goalId, amount]) => ({ goalId, amount })).sort((a, b) => b.amount - a.amount),
     byDay: [...byDayMap.values()], byMonth: [...byMonthMap.values()],
-    days, elapsedDays, avgPerDay: elapsedDays ? Math.round(consume / elapsedDays) : 0,
+    days, elapsedDays, avgPerDay: elapsedDays ? Math.round((consumeSpread - spreadPart + spreadPart * Math.min(1, elapsedDays / days)) / elapsedDays) : 0,
     topExpenses: [...exp].sort((a, b) => val(b) - val(a)).slice(0, 5),
   };
 }
@@ -242,21 +368,30 @@ export function compare(cur, prev) {
   };
 }
 
-/** Chi theo hũ của công thức trong một khoảng → [{bucket, spent, limit, ratio}] (limit tính theo tháng × số tháng). */
+/**
+ * Chi theo hũ của công thức trong một khoảng → [{bucket, spent, limit, ratio, saving}] (limit theo tháng × số tháng).
+ * H1.5: để dành có goalId vào hũ chứa goalId đó, nếu không vào hũ chứa 'tiet-kiem'. H2: dùng số đã chia đều.
+ */
 export function bucketUsage(src, { from, to }, months = 1) {
   const D = toData(src), H = helpers(D);
-  const exp = inRange(flows(D), from, to).filter((t) => t.type === 'chi');
+  const spent = new Map(H.buckets.map((b) => [b, 0]));
+  for (const t of flows(D)) {
+    if (t.date > to || t.type === 'thu') continue;
+    const b = H.bucketOfTx(t); if (!b) continue;
+    const v = isSaving(t) ? (t.date >= from ? D.eff(t) : 0) : spreadIn(t, from, to, { recurrings: D.recurrings, eff: D.eff });
+    if (v) spent.set(b, spent.get(b) + v);
+  }
   return H.buckets.map((b) => {
-    const spent = sum(exp.filter((t) => (b.categoryIds || []).includes(t.categoryId)), D.eff);
+    const s = Math.round(spent.get(b) || 0);
     const limit = H.limitOf(b) * months;
-    return { bucket: b, spent, limit, ratio: limit ? spent / limit : null };
+    return { bucket: b, spent: s, limit, ratio: limit ? s / limit : null, saving: isSavingBucket(b) };
   });
 }
 
 // ---------------------------------------------------------------- Chi theo chiều mới (PRODUCT_V2 §8.4)
 const WHO_SPECIAL = {
   'ca-nha': { id: 'ca-nha', name: 'Cả nhà', icon: '🏠' },
-  khac: { id: 'khac', name: 'Người ngoài', icon: '🤝' },
+  khac: { id: 'khac', name: OTHER_PERSON, icon: '🤝' },
   unknown: { id: 'unknown', name: 'Chưa rõ', icon: '❔' },
 };
 function rangeArgs(D, from, to, now) {
@@ -298,20 +433,37 @@ export function byNecessity({ store, from, to, now } = {}) {
 /** Cố định và linh hoạt. fixed=null (dữ liệu cũ) thì suy theo recurringId/FIXED_CATS như inferDefaults. */
 export function fixedFlex({ store, from, to, now } = {}) {
   const D = toData(store); const R = rangeArgs(D, from, to, now);
-  const exp = spendIn(D, R.from, R.to);
-  const fixedTx = exp.filter(isFixedTx);
-  const fixed = sum(fixedTx, D.eff), flexible = sum(exp, D.eff) - fixed;
+  // H2: số đã chia đều (khoản kỳ/năm chỉ tính phần của kỳ này và luôn là cố định)
+  const exp = spendSpreadIn(D, R.from, R.to);
+  const fixedX = exp.filter((x) => isFixedTx(x.t) || x.n > 1);
+  const fixed = Math.round(sum(fixedX, (x) => x.v)), flexible = Math.round(sum(exp, (x) => x.v)) - fixed;
   const { income } = incomeOf(D, R.from, R.to);
   // khoản cố định lớn nhất (gom theo định kỳ hoặc ghi chú)
   const g = new Map();
-  for (const t of fixedTx) {
+  for (const { t, v } of fixedX) {
     const rec = t.recurringId && D.recurrings.find((r) => r.id === t.recurringId);
     const key = rec ? 'r:' + rec.id : 'n:' + (normNote(t.note) || t.categoryId);
     const e = g.get(key) || { label: rec ? rec.name : (t.note || helpers(D).cat(t.categoryId).name), amount: 0 };
-    e.amount += D.eff(t); g.set(key, e);
+    e.amount += v; g.set(key, e);
   }
+  for (const e of g.values()) e.amount = Math.round(e.amount);
   const top = [...g.values()].sort((a, b) => b.amount - a.amount)[0] || null;
   return { fixed, flexible, income, fixedPctIncome: income > 0 ? fixed / income : null, topFixed: top };
+}
+
+/**
+ * "Chi khác" và khoản chưa có hạng mục trong kỳ (NT-31). → { count, amount, share (so với chi tiêu), ids }
+ * Dùng cho thẻ "Gắn lại N khoản" ở Báo cáo khi share > 15%.
+ */
+export const OTHER_CATS = ['khac-chi'];
+export function otherShare({ store, from, to, now } = {}) {
+  const D = toData(store); const R = rangeArgs(D, from, to, now);
+  const exp = spendIn(D, R.from, R.to);
+  const cats = new Set(D.categories.map((c) => c.id));
+  const isOther = (t) => !t.categoryId || OTHER_CATS.includes(t.categoryId) || (cats.size > 0 && !cats.has(t.categoryId));
+  const o = exp.filter(isOther);
+  const total = sum(exp, D.eff), amount = sum(o, D.eff);
+  return { count: o.length, amount, share: total ? amount / total : 0, ids: o.map((t) => t.id) };
 }
 
 /** Nơi chi nhiều nhất (chỉ các khoản có place). */
@@ -364,7 +516,7 @@ function balanceOf(D, acc, asOf) {
     const a = Number(t.amount) || 0, src = t.accountId || t.sourceId;
     if (t.type === 'thu' && src === acc.id) b += a;
     else if (t.type === 'chi' && src === acc.id) b -= a;
-    else if (t.type === 'chuyen') { if (src === acc.id) b -= a; if (t.toAccountId === acc.id) b += a; }
+    else if (t.type === 'chuyen' || t.type === 'de-danh') { if (src === acc.id) b -= a; if (t.toAccountId === acc.id) b += a; }
     else if (t.type === 'dieu-chinh' && src === acc.id) b += a;
   }
   return b;
@@ -442,7 +594,7 @@ export function cashflow({ store, now = new Date(), days = 30 } = {}) {
   for (const inc of incomes) {
     for (const due of duesBetween({ freq: 'month', day: inc.day, amount: inc.amount }, ymd(addDays(now, 1)), end)) {
       // đã ghi khoản thu gần đúng số tiền trong 10 ngày trước hạn → coi như đã nhận
-      const got = flows(D).some((t) => t.type === 'thu' && Math.abs(dayDiff(due, t.date)) <= 10 && t.date <= today && Math.abs(t.amount - inc.amount) <= inc.amount * 0.1);
+      const got = flows(D).some((t) => isRealIncome(t) && Math.abs(dayDiff(due, t.date)) <= 10 && t.date <= today && Math.abs(t.amount - inc.amount) <= inc.amount * 0.1);
       if (!got) events.push({ date: due, due, label: inc.name || 'Thu nhập', amount: Number(inc.amount), kind: 'in', income: true });
     }
   }
@@ -453,7 +605,7 @@ export function cashflow({ store, now = new Date(), days = 30 } = {}) {
   let dailyFlex = 0;
   if (span >= 14) {
     const from = ymd(addDays(now, -(span - 1)));
-    const flex = spendIn(D, from, today).filter((t) => !isFixedTx(t) && !t.recurringId);
+    const flex = spendIn(D, from, today).filter((t) => !isFixedTx(t) && !t.recurringId && spreadMonthsOf(t, D.recurrings) <= 1);
     dailyFlex = Math.round(sum(flex, D.eff) / span);
   }
   const series = []; let bal = start;
@@ -498,9 +650,10 @@ export function emergencyMonths({ store, now = new Date() } = {}) {
     // các tháng đầy đủ gần nhất (tối đa 3), nếu chưa có tháng đầy đủ thì dùng 30 ngày gần nhất
     const fullMonths = [];
     for (let i = 1; i <= 3; i++) { const r = periodRange('month', new Date(now.getFullYear(), now.getMonth() - i, 1)); if (r.from >= fd || dayDiff(fd, r.from) >= -3) fullMonths.push(r); }
-    const ess = (t) => t.necessity === 'thiet-yeu' || isFixedTx(t);
-    if (fullMonths.length) monthlyEssential = sum(fullMonths, (r) => sum(spendIn(D, r.from, r.to).filter(ess), D.eff)) / fullMonths.length;
-    else monthlyEssential = sum(spendIn(D, ymd(addDays(now, -29)), today).filter(ess), D.eff);
+    const ess = (x) => x.t.necessity === 'thiet-yeu' || isFixedTx(x.t) || x.n > 1;
+    // H2: khoản kỳ/năm tính đều theo tháng, không dồn vào tháng đóng
+    if (fullMonths.length) monthlyEssential = sum(fullMonths, (r) => sum(spendSpreadIn(D, r.from, r.to).filter(ess), (x) => x.v)) / fullMonths.length;
+    else monthlyEssential = sum(spendSpreadIn(D, ymd(addDays(now, -29)), today).filter(ess), (x) => x.v);
   }
   if (!monthlyEssential) {
     basis = 'estimate';
@@ -534,7 +687,7 @@ function goalRate(D, g) {
 function goalSavedOf(D, g) {
   if (D.api.goalSaved) { const v = Number(D.api.goalSaved(g.id)); if (Number.isFinite(v)) return v; }
   let s = Number(g.startAmount) || 0;
-  for (const t of D.transactions) if (t.goalId === g.id && (t.type === 'chi' || t.type === 'chuyen')) s += t.type === 'chi' ? D.eff(t) : Number(t.amount) || 0;
+  for (const t of D.transactions) if (t.goalId === g.id && (isSaving(t) || t.type === 'chuyen')) s += Number(t.amount) || 0;
   for (const id of arr(g.linkedAccountIds)) { const a = D.accounts.find((x) => x.id === id); if (a) s += balanceOf(D, a); }
   for (const id of arr(g.linkedAssetIds)) { const a = D.assets.find((x) => x.id === id); if (a) s += Number(a.value) || 0; }
   return s;
@@ -549,15 +702,17 @@ export function goalProgress({ store, now = new Date() } = {}) {
   return goals.map((g) => {
     const target = Number(g.targetAmount), saved = goalSavedOf(D, g), rate = goalRate(D, g);
     const monthsLeft = g.targetDate ? Math.max(0, monthsBetween(now, toDate(g.targetDate))) : null;
-    const needMonthly = saved >= target ? 0 : monthsLeft != null ? Math.round(G.pmtToReach(rate, Math.max(1, monthsLeft), target, saved)) : (Number(g.monthlyNeed) || null);
+    let needMonthly = saved >= target ? 0 : monthsLeft != null ? Math.round(G.pmtToReach(rate, Math.max(1, monthsLeft), target, saved)) : (Number(g.monthlyNeed) || null);
+    if (needMonthly != null && !(Number.isFinite(needMonthly) && needMonthly >= 0)) needMonthly = null;
+    if (needMonthly === 0 && saved < target) needMonthly = null; // không bao giờ in "Cần 0đ/tháng" khi chưa đủ
     // TB 3 tháng gần nhất (hoặc từ khi tạo mục tiêu nếu mới hơn)
     const created = g.createdAt ? String(g.createdAt).slice(0, 10) : null;
     const firstC = D.transactions.filter((t) => t.goalId === g.id).reduce((m, t) => (!m || t.date < m ? t.date : m), null);
     const start = [created, firstC].filter((x) => x && x <= today).sort()[0] || today;
     const from = ymd(addDays(now, -89));
     const lo = start > from ? start : from;
-    const contrib = sum(D.transactions.filter((t) => t.goalId === g.id && t.date >= lo && t.date <= today && (t.type === 'chi' || t.type === 'chuyen')),
-      (t) => (t.type === 'chi' ? D.eff(t) : t.amount));
+    const contrib = sum(D.transactions.filter((t) => t.goalId === g.id && t.date >= lo && t.date <= today && (isSaving(t) || t.type === 'chuyen')),
+      (t) => t.amount);
     const monthsObs = Math.max(1, Math.round((dayDiff(lo, today) + 1) / 30.4));
     const avgMonthly = Math.round(contrib / monthsObs);
     const onTrack = saved >= target || (needMonthly != null && avgMonthly >= needMonthly);
@@ -566,11 +721,16 @@ export function goalProgress({ store, now = new Date() } = {}) {
       const n = monthsToReach(rate, target, avgMonthly, saved);
       delayMonths = Number.isFinite(n) ? Math.max(0, n - monthsLeft) : Infinity;
     }
-    return { goal: g, saved, pct: target ? saved / target : 0, needMonthly, avgMonthly, onTrack, delayMonths, monthsLeft, rate };
+    const phases = arr(g.plan?.phases).filter((x) => x && Number(x.amount) > 0);
+    return { goal: g, saved, pct: target ? saved / target : 0, needMonthly, avgMonthly, onTrack, delayMonths, monthsLeft, rate, phases };
   });
 }
 
-/** whatIf: góp thêm cutMonthly mỗi tháng thì mục tiêu xong sớm bao nhiêu tháng. Nhịp gốc = TB thực tế, chưa có thì theo kế hoạch. */
+/**
+ * whatIf: góp thêm cutMonthly mỗi tháng thì mục tiêu xong sớm bao nhiêu tháng. Nhịp gốc = TB thực tế, chưa có thì theo kế hoạch.
+ * Không có nhịp gốc (chưa góp và không có số cần/tháng) thì trả null (NT-15). Mốc "xong sớm" tính so với targetDate khi
+ * chưa có nhịp góp thực tế (months0 = số tháng tới hạn).
+ */
 export function whatIf({ store, now = new Date(), cutMonthly = 0, goalId } = {}) {
   const D = toData(store);
   const gp = goalProgress({ store: D, now });
@@ -578,10 +738,13 @@ export function whatIf({ store, now = new Date(), cutMonthly = 0, goalId } = {})
   if (!p) return null;
   const target = Number(p.goal.targetAmount);
   const pmt = p.avgMonthly > 0 ? p.avgMonthly : (p.needMonthly || 0);
-  const months0 = monthsToReach(p.rate, target, pmt, p.saved);
+  if (!(pmt > 0) || !(cutMonthly > 0) || p.saved >= target) return null;
+  // chưa có nhịp thực tế: mốc gốc là hạn của mục tiêu (targetDate), không phải một nhịp ảo
+  const months0 = p.avgMonthly <= 0 && p.monthsLeft != null ? Math.max(1, p.monthsLeft) : monthsToReach(p.rate, target, pmt, p.saved);
   const months1 = monthsToReach(p.rate, target, pmt + cutMonthly, p.saved);
   const dt = (n) => (Number.isFinite(n) ? ymd(new Date(now.getFullYear(), now.getMonth() + n, 1)).slice(0, 7) : null);
-  return { goal: p.goal, pmt, months0, months1, saved: Number.isFinite(months0) && Number.isFinite(months1) ? months0 - months1 : (Number.isFinite(months1) ? Infinity : 0), date0: dt(months0), date1: dt(months1) };
+  const saved = Number.isFinite(months0) && Number.isFinite(months1) ? Math.max(0, months0 - months1) : (Number.isFinite(months1) ? Infinity : 0);
+  return { goal: p.goal, pmt, months0, months1, saved, date0: dt(months0), date1: dt(months1), vsTarget: p.avgMonthly <= 0 && p.monthsLeft != null };
 }
 
 // ---------------------------------------------------------------- Định kỳ ẩn trong lịch sử, chi cho con
@@ -595,7 +758,7 @@ export function detectRecurring({ store, now = new Date() } = {}) {
   const D = toData(store); const today = ymd(now);
   const g = new Map();
   for (const t of flows(D)) {
-    if (t.type !== 'chi' || t.recurringId || t.goalId || t.categoryId === SAVING || t.date > today) continue;
+    if (!isConsume(t) || t.recurringId || t.goalId || t.date > today) continue;
     const key = t.place ? 'p:' + String(t.place).toLowerCase() : 'n:' + normNote(t.note);
     if (key === 'n:') continue;
     if (!g.has(key)) g.set(key, []); g.get(key).push(t);
@@ -700,21 +863,27 @@ export function insights({ store, now = new Date(), period = 'month' } = {}) {
   const R = periodRange(period, now);
   const today = ymd(now);
   const all = flows(D);
-  const cur = summarize(all, R, { today, eff: D.eff });
+  const rec = D.recurrings;
+  const cur = summarize(all, R, { today, eff: D.eff, recurrings: rec });
   if (cur.count < 5) return [TOO_LITTLE];
-  const prev = summarize(all, { from: R.prevFrom, to: R.prevTo }, { today, eff: D.eff });
+  // so sánh hạng mục: bỏ khoản chia đều (học phí kỳ, bảo hiểm năm) để không báo tăng/giảm ảo; kỳ đang chạy so cùng số ngày
+  const PR = prevCompareRange(R, today);
+  const noSpread = all.filter((t) => !(isConsume(t) && spreadMonthsOf(t, rec) > 1));
+  const curC = summarize(noSpread, R, { today, eff: D.eff });
+  const prev = summarize(noSpread, { from: PR.from, to: PR.to }, { today, eff: D.eff });
   const out = [];
   const add = (x) => out.push(x);
   const months = R.months || 1;
   const isCurrent = today >= R.from && today <= R.to;
-  const exp = inRange(all, R.from, R.to).filter((t) => t.type === 'chi');
-  const spend = exp.filter(isSpend);
+  const exp = inRange(all, R.from, R.to).filter(isConsume);
+  const savList = inRange(all, R.from, R.to).filter(isSaving);
+  const spend = exp;
   const dimLeft = daysInMonth(now.getFullYear(), now.getMonth()) - now.getDate();
 
   // Hũ vượt / sắp vượt hạn mức (kỳ tháng)
   if (period === 'month') {
     for (const u of bucketUsage(D, R)) {
-      if (!u.limit || (u.bucket.categoryIds || []).includes(SAVING)) continue; // hũ để dành: vượt là tốt, không cảnh báo
+      if (!u.limit || u.saving || (u.bucket.categoryIds || []).includes(SAVING)) continue; // hũ để dành: vượt là tốt, không cảnh báo
       const nm = u.bucket.name;
       if (u.spent > u.limit) add({ id: 'bucket-over:' + u.bucket.id, priority: 80, kind: 'warn', icon: '🚨', title: `Hũ ${nm} đã vượt hạn mức ${moneyShort(u.spent - u.limit)}`, body: `Đã chi ${moneyShort(u.spent)} / hạn mức ${moneyShort(u.limit)} trong ${R.label.toLowerCase()}.`, amount: u.spent - u.limit });
       else if (isCurrent && u.ratio >= 0.85 && dimLeft > 0) add({ id: 'bucket-near:' + u.bucket.id, priority: 72, kind: 'warn', icon: '⚠️', title: `Hũ ${nm} sắp chạm ngưỡng`, body: `Đã dùng ${Math.round(u.ratio * 100)}% hạn mức, chỉ còn ${moneyShort(u.limit - u.spent)} cho ${dimLeft} ngày còn lại.`, amount: u.limit - u.spent });
@@ -737,14 +906,14 @@ export function insights({ store, now = new Date(), period = 'month' } = {}) {
   // Hạng mục tăng / giảm mạnh so với kỳ trước (chỉ khi kỳ trước được ghi đầy đủ)
   if (prev.count >= 3 && covers(all, R.prevFrom)) {
     // kỳ đang chạy: bỏ hạng mục cố định (tiền nhà, điện nước… có thể chưa tới hạn) để không báo tăng/giảm ảo
-    const cmp = compare(cur, prev).byCategory.filter((c) => c.id !== SAVING && !(isCurrent && FIXED_CATS.includes(c.id)));
-    const minDiff = Math.max(200000 * months, cur.expense * 0.05);
+    const cmp = compare(curC, prev).byCategory.filter((c) => c.id !== SAVING && !(isCurrent && FIXED_CATS.includes(c.id)));
+    const minDiff = Math.max(200000 * months, curC.expense * 0.05);
     cmp.filter((c) => c.prev > 0 && c.pct >= 20 && c.diff >= minDiff).slice(0, 2).forEach((c) => {
-      add({ id: 'cat-up:' + c.id, priority: 58, kind: 'warn', icon: '📈', title: `${H.cat(c.id).name} tăng ${c.pct}% so với ${R.prevLabel} (+${moneyShort(c.diff)})`, body: `Từ ${moneyShort(c.prev)} lên ${moneyShort(c.cur)}. Xem lại vài khoản lớn nhất trong mục này nhé.`, amount: c.diff,
+      add({ id: 'cat-up:' + c.id, priority: 58, kind: 'warn', icon: '📈', title: `${H.cat(c.id).name} tăng ${c.pct}% so với ${PR.label} (+${moneyShort(c.diff)})`, body: `Từ ${moneyShort(c.prev)} lên ${moneyShort(c.cur)}. Xem lại vài khoản lớn nhất trong mục này nhé.`, amount: c.diff,
         action: { label: 'Xem các khoản', href: `#/history?cat=${encodeURIComponent(c.id)}&month=${R.from.slice(0, 7)}` } });
     });
     const down = [...cmp].reverse().find((c) => c.prev > 0 && c.pct <= -20 && -c.diff >= minDiff);
-    if (down) add({ id: 'cat-down:' + down.id, priority: 30, kind: 'good', icon: '👏', title: `${H.cat(down.id).name} giảm ${-down.pct}% so với ${R.prevLabel}`, body: `Bớt được ${moneyShort(-down.diff)} (từ ${moneyShort(down.prev)} còn ${moneyShort(down.cur)}). Giữ nhịp này nhé!`, amount: -down.diff });
+    if (down) add({ id: 'cat-down:' + down.id, priority: 30, kind: 'good', icon: '👏', title: `${H.cat(down.id).name} giảm ${-down.pct}% so với ${PR.label}`, body: `Bớt được ${moneyShort(-down.diff)} (từ ${moneyShort(down.prev)} còn ${moneyShort(down.cur)}). Giữ nhịp này nhé!`, amount: -down.diff });
   }
 
   // I-11 Nơi chi & thói quen nhỏ
@@ -756,18 +925,29 @@ export function insights({ store, now = new Date(), period = 'month' } = {}) {
   }
 
   // Tỉ lệ tiết kiệm
+  // Tỉ lệ giữ lại: thu nhập thật (bỏ tiền chia được trả lại) − chi tiêu đã chia đều. Để dành KHÔNG phải chi.
   if (cur.income > 0 && (!isCurrent || cur.elapsedDays >= Math.min(cur.days, 10))) {
     const r = Math.round(cur.savingRate * 100);
-    if (cur.consume > cur.income) add({ id: 'over-income', priority: 80, kind: 'warn', icon: '🔻', title: `Chi tiêu vượt thu nhập ${moneyShort(cur.consume - cur.income)}`, body: `Thu ${moneyShort(cur.income)}, đã tiêu ${moneyShort(cur.consume)}. Nên rà lại các khoản không thiết yếu.`, amount: cur.consume - cur.income });
-    else if (r >= 20) add({ id: 'saving-good', priority: 30, kind: 'good', icon: '🐷', title: `Bạn giữ lại được ${r}% thu nhập`, body: `Tương đương ${moneyShort(cur.income - cur.consume)}, đạt mức thường được khuyên (từ 20%).`, amount: cur.income - cur.consume });
-    else add({ id: 'saving-low', priority: 36, kind: 'tip', icon: '🐷', title: `Mới giữ lại được ${r}% thu nhập`, body: `Mức thường được khuyên là 20%. Cần để dành thêm khoảng ${moneyShort(cur.income * 0.2 - (cur.income - cur.consume))} để chạm mốc đó.`, amount: Math.round(cur.income * 0.2 - (cur.income - cur.consume)) });
+    const keptS = cur.income - cur.consumeSpread;
+    const savedTxt = cur.saved > 0 ? ` (kể cả ${moneyShort(cur.saved)} đã để dành)` : '';
+    const spreadTxt = cur.consumeSpread !== cur.consume ? ' Khoản đóng theo kỳ, năm đã được tính đều theo tháng.' : '';
+    // "để dành thêm" không bao giờ vượt phần thu còn lại sau chi thiết yếu (đã chia đều)
+    const essential = sum(spendSpreadIn(D, R.from, R.to).filter((x) => isEssentialTx(x.t) || x.n > 1), (x) => x.v);
+    const room = Math.max(0, cur.income - essential - Math.max(0, keptS));
+    if (cur.consumeSpread > cur.income) add({ id: 'over-income', priority: 80, kind: 'warn', icon: '🔻', title: `Chi tiêu vượt thu nhập ${moneyShort(cur.consumeSpread - cur.income)}`, body: `Thu ${moneyShort(cur.income)}, đã tiêu ${moneyShort(cur.consumeSpread)}.${spreadTxt} Nên rà lại các khoản không thiết yếu.`, amount: cur.consumeSpread - cur.income });
+    else if (r >= 20) add({ id: 'saving-good', priority: 30, kind: 'good', icon: '🐷', title: `Bạn giữ lại được ${r}% thu nhập${savedTxt}`, body: `Tương đương ${moneyShort(keptS)}, đạt mức thường được khuyên (từ 20%).${spreadTxt}`, amount: keptS });
+    else {
+      const need = Math.round(Math.min(cur.income * 0.2 - keptS, room));
+      if (need >= 50000) add({ id: 'saving-low', priority: 36, kind: 'tip', icon: '🐷', title: `Mới giữ lại được ${r}% thu nhập${savedTxt}`, body: `Mức thường được khuyên là 20%. Bớt chi linh hoạt khoảng ${moneyShort(need)} là chạm mốc đó.${spreadTxt}`, amount: need });
+      else add({ id: 'saving-low', priority: 30, kind: 'tip', icon: '🐷', title: `Mới giữ lại được ${r}% thu nhập${savedTxt}`, body: `Phần lớn thu nhập đang dành cho khoản thiết yếu, khó bớt thêm. Giữ nhịp hiện tại là ổn.${spreadTxt}` });
+    }
   }
 
   // Ngày trong tuần tiêu nhiều nhất (cần ≥ 14 ngày, ≥ 7 ngày có chi)
   const spentDays = cur.byDay.filter((d) => d.date <= today);
   if (spentDays.length >= 14 && spentDays.filter((d) => d.expense > 0).length >= 7) {
     const consumeByDay = new Map(spentDays.map((d) => [d.date, 0]));
-    for (const t of exp) if (t.categoryId !== SAVING && !FIXED.includes(t.categoryId) && consumeByDay.has(t.date)) consumeByDay.set(t.date, consumeByDay.get(t.date) + D.eff(t));
+    for (const t of exp) if (!FIXED.includes(t.categoryId) && spreadMonthsOf(t, rec) <= 1 && consumeByDay.has(t.date)) consumeByDay.set(t.date, consumeByDay.get(t.date) + D.eff(t));
     const median = (a) => { const v = [...a].sort((x, y) => x - y); const k = v.length >> 1; return v.length % 2 ? v[k] : (v[k - 1] + v[k]) / 2; };
     const acc = Array.from({ length: 7 }, () => []);
     for (const [d, v] of consumeByDay) acc[toDate(d).getDay()].push(v);
@@ -782,9 +962,11 @@ export function insights({ store, now = new Date(), period = 'month' } = {}) {
   // Dự báo cuối tháng theo nhịp hiện tại (tháng đang diễn ra, đã qua ≥ 5 ngày)
   if (period === 'month' && isCurrent && now.getDate() >= 5 && dimLeft > 0) {
     const dim = daysInMonth(now.getFullYear(), now.getMonth());
-    const soFar = exp.filter((t) => t.date <= today && t.categoryId !== SAVING);
+    const soFar = exp.filter((t) => t.date <= today && spreadMonthsOf(t, rec) <= 1);
     const fixedP = (t) => FIXED.includes(t.categoryId) || t.fixed === true;
-    const fixed = sum(soFar.filter(fixedP), D.eff);
+    // khoản chia đều (kể cả của tháng trước) chỉ tính phần của tháng này, coi như cố định
+    const spreadShare = sum(spendSpreadIn(D, R.from, R.to).filter((x) => x.n > 1), (x) => x.v);
+    const fixed = sum(soFar.filter(fixedP), D.eff) + spreadShare;
     const varTx = soFar.filter((t) => !fixedP(t));
     const sorted = varTx.map(D.eff).sort((x, y) => x - y);
     const med = sorted.length ? sorted[sorted.length >> 1] : 0;
@@ -793,7 +975,7 @@ export function insights({ store, now = new Date(), period = 'month' } = {}) {
     const regular = sum(varTx.filter((t) => !isBig(t)), D.eff);
     const variable = oneOff + regular;
     const projected = Math.round(fixed + oneOff + (regular / now.getDate()) * dim);
-    const spendLimit = sum(H.buckets.filter((b) => !(b.categoryIds || []).includes(SAVING)), (b) => H.limitOf(b));
+    const spendLimit = sum(H.buckets.filter((b) => !isSavingBucket(b) && !(b.categoryIds || []).includes(SAVING)), (b) => H.limitOf(b));
     const cap = spendLimit || cur.income;
     const title = `Với nhịp này, tháng sẽ chi khoảng ${moneyShort(projected)}`;
     if (cap > 0 && projected > cap) add({ id: 'forecast', priority: 75, kind: 'warn', icon: '🔮', title, body: `Vượt ${spendLimit ? 'hạn mức chi tiêu' : 'thu nhập'} ${moneyShort(projected - cap)}. ${cap - fixed - variable > 0 ? `Mỗi ngày còn lại nên tiêu dưới ${moneyShort((cap - fixed - variable) / (dim - now.getDate()))} để kịp cân lại.` : 'Đã chạm hạn mức, những ngày còn lại chỉ nên chi khoản thiết yếu.'}`, amount: projected - cap });
@@ -805,8 +987,7 @@ export function insights({ store, now = new Date(), period = 'month' } = {}) {
   const goal = D.settings.goal;
   const target = Number(goal?.monthlySaving) || 0;
   if (target > 0 && period === 'month' && !D.goals.length) {
-    const saveBucket = H.bucketOf(SAVING);
-    const actual = saveBucket ? sum(exp.filter((t) => saveBucket.categoryIds.includes(t.categoryId)), D.eff) : cur.saved;
+    const actual = cur.saved;
     const p = Math.round((actual / target) * 100);
     const title = goal.title || 'mục tiêu';
     if (actual >= target) add({ id: 'goal-v1', priority: 30, kind: 'good', icon: '🏁', title: `Đã để dành đủ cho "${title}" tháng này`, body: `${moneyShort(actual)} / ${moneyShort(target)} (${p}%). Tuyệt vời!`, amount: actual });
@@ -891,7 +1072,7 @@ export function insights({ store, now = new Date(), period = 'month' } = {}) {
   const em = emergencyMonths({ store: D, now });
   if (em && em.marked) {
     const t = em.target, short = Math.max(0, em.monthlyEssential * t - em.fund);
-    const save3 = sum(inRange(all, ymd(addDays(now, -89)), today).filter((x) => x.type === 'chi' && x.categoryId === SAVING), D.eff) / 3;
+    const save3 = sum(inRange(all, ymd(addDays(now, -89)), today).filter(isSaving), (x) => x.amount) / 3;
     const eta = short > 0 && save3 > 0 ? ` Để dành ${moneyShort(save3)}/tháng như 3 tháng qua thì khoảng ${Math.ceil(short / save3)} tháng.` : '';
     if (em.months >= t) add({ id: 'emergency', priority: 28, kind: 'good', icon: '🛟', title: `Quỹ dự phòng đủ ${dec1(em.months)} tháng chi thiết yếu`, body: `Đã đạt mốc ${t} tháng (${moneyShort(em.fund)}).` });
     else add({ id: 'emergency', priority: em.months < 1 ? 56 : 46, kind: em.months < 1 ? 'warn' : 'tip', icon: '🛟', title: `Quỹ dự phòng đủ ${dec1(em.months)} tháng chi thiết yếu`,
@@ -908,7 +1089,8 @@ export function insights({ store, now = new Date(), period = 'month' } = {}) {
     const avgTxt = p.avgMonthly > 0 ? `3 tháng qua trung bình ${moneyShort(p.avgMonthly)}` : 'chưa ghi khoản góp nào trong 3 tháng qua';
     if (p.onTrack) add({ id: 'goal:' + g.id, priority: 30, kind: 'good', icon: '🏁', title: `${name}: ${head}, đúng nhịp`, body: `Cần ${moneyShort(p.needMonthly)}/tháng, ${avgTxt}.` });
     else {
-      const delay = p.avgMonthly <= 0 ? `hạn ${my(g.targetDate)}` : p.delayMonths === Infinity ? 'chưa thể kịp hạn với nhịp này' : p.delayMonths >= 1 ? `chậm khoảng ${p.delayMonths} tháng so với hạn ${my(g.targetDate)}` : 'cần tăng nhịp góp';
+      const due = validDate(g.targetDate) ? my(g.targetDate) : null;
+      const delay = p.avgMonthly <= 0 ? (due ? `hạn ${due}` : 'chưa đặt hạn') : p.delayMonths === Infinity ? 'nhịp hiện tại không kịp hạn' : p.delayMonths >= 1 && due ? `chậm khoảng ${p.delayMonths} tháng so với hạn ${due}` : 'cần tăng nhịp góp';
       add({ id: 'goal:' + g.id, priority: i === 0 ? 70 : 45, kind: i === 0 ? 'warn' : 'tip', icon: '🏁', title: `${name}: ${head}`,
         body: `Cần ${moneyShort(p.needMonthly)}/tháng, ${avgTxt}, ${delay}.`, action: { label: 'Xem mục tiêu', href: '#/goals' } });
     }
@@ -988,12 +1170,17 @@ export function insights({ store, now = new Date(), period = 'month' } = {}) {
 }
 
 // ---------------------------------------------------------------- Nên giảm khoản nào
-const FLEX = { 'an-uong': 0.15, 'mua-sam': 0.25, 'giai-tri': 0.25, 'khac-chi': 0.2, 'hieu-hi': 0.15, 'di-lai': 0.1, 'di-cho': 0.1 };
-const FLEX_CATS = ['an-uong', 'mua-sam', 'giai-tri', 'khac-chi'];
+const FLEX = { 'an-uong': 0.15, 'mua-sam': 0.25, 'giai-tri': 0.25, 'khac-chi': 0.2, 'hieu-hi': 0.15, 'di-lai': 0.1, 'di-cho': 0.1, 'lam-dep': 0.2 };
+const FLEX_CATS = ['an-uong', 'mua-sam', 'giai-tri', 'khac-chi', 'lam-dep'];
+
+/** Khoản chi linh hoạt (cắt được): không cố định, không định kỳ, không chia đều, không phải để dành (H2, NT-32). */
+export const isFlexibleTx = (t, recurrings = []) => isConsume(t) && !isFixedTx(t) && !t.recurringId
+  && spreadMonthsOf(t, recurrings) <= 1 && !FIXED_CATS.includes(t.categoryId);
 
 /**
  * suggestCuts({ store, now }) → [{ id, icon, title, body, action, saving (đ/tháng), categoryId?, flexible }]
  * Căn cứ: tháng của `now` (và tháng trước để so sánh). Sắp theo số tiền tiết kiệm được.
+ * Chỉ xét chi linh hoạt (isFlexibleTx): không bao giờ đề xuất cắt khoản cố định, định kỳ, chia đều, để dành hay cả một hũ.
  * flexible=true: gợi ý chỉ đụng khoản mong muốn/bốc đồng hoặc hạng mục linh hoạt (dùng cho I-9).
  */
 export function suggestCuts({ store, now = new Date() } = {}) {
@@ -1001,24 +1188,20 @@ export function suggestCuts({ store, now = new Date() } = {}) {
   const R = periodRange('month', now);
   const today = ymd(now);
   const all = flows(D);
-  const cur = summarize(all, R, { today, eff: D.eff });
-  if (cur.count < 5) return [];
-  const prev = summarize(all, { from: R.prevFrom, to: R.prevTo }, { today, eff: D.eff });
+  const cur0 = summarize(all, R, { today, eff: D.eff, recurrings: D.recurrings });
+  if (cur0.count < 5) return [];
+  const flexAll = all.filter((t) => isFlexibleTx(t, D.recurrings));
+  const cur = summarize(flexAll, R, { today, eff: D.eff });
+  const prev = summarize(flexAll, { from: R.prevFrom, to: R.prevTo }, { today, eff: D.eff });
   const isCurrent = today <= R.to;
-  const dim = cur.days, el = Math.max(1, Math.min(cur.elapsedDays, dim));
+  const dim = cur.days, el = Math.max(1, Math.min(cur0.elapsedDays, dim));
   const scale = isCurrent && el >= 7 ? dim / el : 1;
   const list = new Map();
   const put = (key, s) => { if (s.saving >= 20000 && (!list.has(key) || list.get(key).saving < s.saving)) list.set(key, { id: key, ...s }); };
 
-  for (const u of bucketUsage(D, R)) {
-    if (!u.limit || u.spent <= u.limit || (u.bucket.categoryIds || []).includes(SAVING)) continue;
-    put('bucket:' + u.bucket.id, { icon: u.bucket.icon || '🚨', saving: round10k(u.spent - u.limit), flexible: false,
-      title: `Kéo hũ ${u.bucket.name} về dưới hạn mức`, body: `Tháng này đã chi ${moneyShort(u.spent)}, vượt ${moneyShort(u.spent - u.limit)} so với hạn mức ${moneyShort(u.limit)}.`,
-      action: `Giữ ${u.bucket.name} dưới ${moneyShort(u.limit)}/tháng` });
-  }
-  const scaleOf = (id) => (FIXED.includes(id) || (cur.byCategory.find((c) => c.id === id)?.count || 0) < 4 ? 1 : scale);
+  const scaleOf = (id) => ((cur.byCategory.find((c) => c.id === id)?.count || 0) < 4 ? 1 : scale);
   // Khi đã gắn mức cần thiết đủ nhiều (≥ 60%), chỉ gợi ý cắt phần mong muốn/bốc đồng của hạng mục
-  const exp = inRange(all, R.from, R.to).filter((t) => t.type === 'chi');
+  const exp = inRange(flexAll, R.from, R.to);
   const nec = byNecessity({ store: D, from: R.from, to: R.to });
   const useNec = nec.coverage >= 0.6;
   for (const c of cur.byCategory) {
@@ -1034,7 +1217,7 @@ export function suggestCuts({ store, now = new Date() } = {}) {
   }
   if (prev.count >= 3 && covers(all, R.prevFrom)) {
     for (const c of compare(cur, prev).byCategory) {
-      if (c.id === SAVING || !c.prev || FIXED_CATS.includes(c.id)) continue;
+      if (c.id === SAVING || !c.prev || FIXED_CATS.includes(c.id) || ESSENTIAL.includes(c.id) && !FLEX[c.id]) continue;
       const sc = scaleOf(c.id);
       const diff = c.cur * sc - c.prev;
       if (diff < 200000 || diff / c.prev < 0.2) continue;
@@ -1076,22 +1259,26 @@ export function benchmarks({ store, now = new Date() } = {}) {
   let R = periodRange('month', now);
   const prevCount = inRange(all, R.prevFrom, R.prevTo).length;
   if (now.getDate() < 10 && prevCount >= 5) R = { ...periodRange('month', shiftAnchor('month', now, -1)) };
-  const s = summarize(all, R, { today, eff: D.eff });
+  const s = summarize(all, R, { today, eff: D.eff, recurrings: D.recurrings });
   const basis = R.label;
   const nec = byNecessity({ store: D, from: R.from, to: R.to });
   const splitBasis = nec.coverage >= 0.6 ? 'necessity' : 'category';
-  const amt = (ids) => sum(s.byCategory.filter((c) => ids.includes(c.id)), (c) => c.amount);
-  const saveCat = amt([SAVING]);
+  // H2: so với chuẩn dùng số đã chia đều (học phí kỳ 48tr → 8tr/tháng)
+  const sp = spendSpreadIn(D, R.from, R.to);
+  const spCat = new Map(); for (const x of sp) spCat.set(x.t.categoryId, (spCat.get(x.t.categoryId) || 0) + x.v);
+  const amt = (ids) => sum(ids, (id) => spCat.get(id) || 0);
+  const saveCat = s.saved;
+  const totalSpend = sum(sp, (x) => x.v);
   let needs, wants;
   if (splitBasis === 'necessity') {
     // khoản chưa gắn: chia theo hạng mục để tổng vẫn khớp
-    const unl = spendIn(D, R.from, R.to).filter((t) => !NECESSITY_IDS.includes(t.necessity));
-    const unlNeeds = sum(unl.filter((t) => ESSENTIAL.includes(t.categoryId)), D.eff);
-    needs = nec['thiet-yeu'] + nec['nen-co'] + unlNeeds;
-    wants = nec['mong-muon'] + nec['boc-dong'] + (sum(unl, D.eff) - unlNeeds);
-  } else { needs = amt(ESSENTIAL); wants = s.expense - needs - saveCat; }
+    const isNeed = (t) => (NECESSITY_IDS.includes(t.necessity) ? ['thiet-yeu', 'nen-co'].includes(t.necessity) : ESSENTIAL.includes(t.categoryId));
+    needs = sum(sp.filter((x) => isNeed(x.t)), (x) => x.v);
+    wants = totalSpend - needs;
+  } else { needs = sum(sp.filter((x) => ESSENTIAL.includes(x.t.categoryId)), (x) => x.v); wants = totalSpend - needs; }
+  needs = Math.round(needs); wants = Math.round(wants);
   const hasIncome = s.income > 0;
-  const base = hasIncome ? s.income : s.expense;
+  const base = hasIncome ? s.income : totalSpend + saveCat;
   const savings = hasIncome ? Math.max(0, s.income - needs - wants) : saveCat;
   const split = base ? { needs: needs / base, wants: wants / base, savings: savings / base } : { needs: 0, wants: 0, savings: 0 };
   const items = [];
@@ -1103,24 +1290,17 @@ export function benchmarks({ store, now = new Date() } = {}) {
   items.push({ id: 'wants', icon: '🎈', title: 'Mong muốn', actual: split.wants, target: 0.3, unit: '%', status: split.wants <= 0.3 ? 'ok' : split.wants <= 0.4 ? 'warn' : 'over',
     body: `${P(split.wants)} ${baseTxt} (${moneyShort(wants)}), khuyên ≤ 30%.${byTxt}` });
   items.push({ id: 'savings', icon: '🐷', title: hasIncome ? 'Tiết kiệm (phần giữ lại)' : 'Tiết kiệm', actual: split.savings, target: 0.2, unit: '%', status: !hasIncome && !saveCat ? 'na' : split.savings >= 0.2 ? 'ok' : split.savings >= 0.1 ? 'warn' : 'over',
-    body: hasIncome ? `Giữ lại ${P(split.savings)} thu nhập (${moneyShort(savings)}), khuyên ≥ 20%.` : 'Ghi khoản thu để biết tỉ lệ tiết kiệm thật, khuyên ≥ 20% thu nhập.' });
+    body: hasIncome ? `Giữ lại ${P(split.savings)} thu nhập (${moneyShort(savings)}${saveCat ? `, kể cả ${moneyShort(saveCat)} đã để dành` : ''}), khuyên ≥ 20%.` : 'Ghi khoản thu để biết tỉ lệ tiết kiệm thật, khuyên ≥ 20% thu nhập.' });
 
-  // Quỹ dự phòng 3–6 tháng: dùng I-7 khi đã đánh dấu quỹ, ngược lại ước như bản 1
+  // Quỹ dự phòng 3–6 tháng: MỘT cách tính duy nhất (NT-31) = ví đánh dấu quỹ dự phòng + tài sản dự phòng (emergencyMonths)
   const em = emergencyMonths({ store: D, now });
   if (em && em.marked) {
     items.push({ id: 'emergency', icon: '🛟', title: 'Quỹ dự phòng 3–6 tháng', actual: em.months, target: em.target, unit: 'tháng',
       status: em.months >= em.target ? 'ok' : em.months >= 1 ? 'warn' : 'over',
       body: `Quỹ ${moneyShort(em.fund)} ≈ ${dec1(em.months)} tháng chi thiết yếu (${moneyShort(em.monthlyEssential)}/tháng). Nên có ${em.target} tháng.` });
-  } else {
-    const allSaved = sum(all.filter((t) => t.type === 'chi' && t.categoryId === SAVING && t.date <= today), D.eff);
-    const monthlyNeeds = needs * (R.to >= today && s.elapsedDays >= 7 ? s.days / s.elapsedDays : 1);
-    if (monthlyNeeds > 0) {
-      const lo = monthlyNeeds * 3, hi = monthlyNeeds * 6;
-      items.push({ id: 'emergency', icon: '🛟', title: 'Quỹ dự phòng 3–6 tháng', actual: allSaved, target: lo, unit: 'đ',
-        status: allSaved ? (allSaved >= lo ? 'ok' : allSaved >= monthlyNeeds ? 'warn' : 'over') : 'na',
-        body: allSaved ? `Đã ghi để dành ${moneyShort(allSaved)} ≈ ${dec1(allSaved / monthlyNeeds)} tháng chi thiết yếu. Nên có ${moneyShort(lo)}–${moneyShort(hi)}.`
-          : `Nên có ${moneyShort(lo)}–${moneyShort(hi)} (3–6 tháng chi thiết yếu). Đánh dấu ví "quỹ dự phòng" để theo dõi.` });
-    }
+  } else if (em) {
+    items.push({ id: 'emergency', icon: '🛟', title: 'Quỹ dự phòng 3–6 tháng', actual: 0, target: em.target, unit: 'tháng', status: 'na',
+      body: `Nên có ${moneyShort(em.monthlyEssential * 3)}–${moneyShort(em.monthlyEssential * 6)} (3–6 tháng chi thiết yếu). Đánh dấu ví "quỹ dự phòng" trong Ví để Jingle theo dõi.` });
   }
   const housing = amt(HOUSING);
   if (hasIncome && housing > 0) {

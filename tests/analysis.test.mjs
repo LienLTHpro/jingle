@@ -5,7 +5,8 @@ import { readFileSync, existsSync } from 'node:fs';
 import { DEFAULT_CATEGORIES, PRESET_FORMULAS } from '../js/data/presets.js';
 import { covers, periodRange, shiftAnchor, summarize, compare, insights, suggestCuts, benchmarks, review, bucketUsage, _internal,
   byMember, byNecessity, fixedFlex, byPlace, cashflow, emergencyMonths, goalProgress, whatIf, detectRecurring, moodStats, coverage, childCosts,
-  duesBetween, netWorth, budgetStatus, toData, monthsToReach } from '../js/analysis.js';
+  duesBetween, netWorth, budgetStatus, toData, monthsToReach,
+  isSaving, isRealIncome, spreadIn, monthShare, prevCompareRange, bucketOfTx, isFlexibleTx, otherShare } from '../js/analysis.js';
 
 let pass = 0, fail = 0;
 function test(name, fn) {
@@ -72,7 +73,8 @@ test('tổng thu/chi, tiết kiệm', () => {
   const s = summarize(D.transactions, periodRange('month', NOW), { today: '2026-12-20' });
   assert.equal(s.income, 20000000);
   assert.equal(s.saved, 1000000);
-  assert.equal(s.expense, s.consume + 1000000);
+  // H1 (đổi có chủ đích, đợt 2.1): để dành không bao giờ nằm trong expense/consume
+  assert.equal(s.expense, s.consume);
   assert.ok(s.savingRate < 1 && s.savingRate > -1);
   assert.equal(s.byDay.length, 31);
   assert.equal(s.elapsedDays, 20);
@@ -112,7 +114,8 @@ test('có căn cứ: tăng so với tháng trước, khoản lặp lại, dự b
   const ins = insights({ store: D, now: NOW, period: 'month' });
   const titles = ins.map((i) => i.title).join('\n');
   assert.ok(ins.length >= 3, titles);
-  assert.match(titles, /Ăn uống tăng \d+% so với tháng trước \(\+[\d,]+tr\)/);
+  // NT-32 (đổi có chủ đích): tháng chưa hết thì so cùng số ngày của tháng trước
+  assert.match(titles, /Ăn uống tăng \d+% so với cùng kỳ tháng trước \(tới ngày 20\) \(\+[\d,]+tr\)/);
   assert.match(titles, /Cà phê 20 lần, tổng 900k/);
   assert.ok(!/Nhà cửa/.test(titles));
   assert.match(titles, /Với nhịp này, tháng sẽ chi khoảng/);
@@ -420,6 +423,174 @@ test('store thật (giả lập API v2) được feature-detect', () => {
   assert.ok(insights({ store: v1, now: NOW }).length > 2);
 });
 
+
+console.log('đợt 2.1: H1 để dành, NT-07 tiền chia trả lại, H2 chia đều, NT-15/31/32');
+const D26 = new Date(2026, 11, 26, 20, 0);
+const lanBase = () => {
+  const t = [];
+  let k = 0; const T = (o) => ({ id: 'l' + (++k), time: '09:00', ...o });
+  t.push(T({ type: 'thu', amount: 45e6, categoryId: 'luong', date: '2026-12-01', note: 'Lương' }));
+  for (let d = 2; d <= 21; d++) t.push(T({ type: 'chi', amount: 1e6, categoryId: d % 2 ? 'an-uong' : 'di-cho', date: `2026-12-${String(d).padStart(2, '0')}`, note: d % 2 ? 'Ăn uống' : 'Đi chợ' }));
+  t.push(T({ type: 'de-danh', amount: 25e6, categoryId: 'tiet-kiem', date: '2026-12-05', goalId: 'g1', note: 'Chuyển vào quỹ du học' }));
+  return t;
+};
+const lanFormula = { id: 'f', name: 'Nhà mình', buckets: [
+  { id: 'need', name: 'Thiết yếu', mode: 'percent', value: 50, categoryIds: ['an-uong', 'di-cho', 'nha-cua', 'hoa-don', 'con-cai', 'hoc-tap', 'bao-hiem'] },
+  { id: 'want', name: 'Hưởng thụ', mode: 'percent', value: 20, categoryIds: ['mua-sam', 'giai-tri', 'khac-chi'] },
+  { id: 'edu', name: 'Quỹ du học', mode: 'percent', value: 20, categoryIds: [], goalIds: ['g1'] },
+  { id: 'ret', name: 'Quỹ nghỉ hưu', mode: 'percent', value: 10, categoryIds: ['tiet-kiem'], goalIds: ['g3'] },
+] };
+test('NT-04: thu 45tr, chi 20tr, để dành 25tr → consume 20tr, saved 25tr, tỉ lệ ≈ 0,556, không "vượt thu"', () => {
+  const txs = lanBase();
+  const s = summarize(txs, periodRange('month', D26), { today: '2026-12-26' });
+  assert.equal(s.consume, 20e6); assert.equal(s.expense, 20e6); assert.equal(s.saved, 25e6);
+  assert.ok(Math.abs(s.savingRate - 0.5556) < 0.001, String(s.savingRate));
+  assert.ok(!s.byCategory.some((c) => c.id === 'tiet-kiem'));
+  assert.deepEqual(s.savedByGoal, [{ goalId: 'g1', amount: 25e6 }]);
+  const ins = insights({ store: { transactions: txs, categories: DEFAULT_CATEGORIES, settings: { monthlyIncome: 45e6 } }, now: D26 });
+  assert.ok(!ins.some((i) => /vượt thu/.test(i.title)), ins.map((i) => i.title).join('|'));
+  assert.ok(ins.some((i) => /giữ lại được 56% thu nhập \(kể cả 25tr đã để dành\)/.test(i.title)), ins.map((i) => i.title).join('|'));
+});
+test('H1: dữ liệu cũ chi + tiet-kiem vẫn là để dành (không phải chi)', () => {
+  const txs = lanBase().map((t) => (t.type === 'de-danh' ? { ...t, type: 'chi' } : t));
+  const s = summarize(txs, periodRange('month', D26), { today: '2026-12-26' });
+  assert.equal(s.consume, 20e6); assert.equal(s.saved, 25e6);
+  assert.ok(isSaving({ type: 'chi', categoryId: 'tiet-kiem' }) && isSaving({ type: 'de-danh' }) && !isSaving({ type: 'chi', categoryId: 'an-uong' }));
+});
+test('NT-07: tiền chia được trả lại (settlesTxId) không phải thu nhập, tỉ lệ không đổi', () => {
+  const base = lanBase();
+  const R = periodRange('month', D26);
+  const before = summarize(base, R, { today: '2026-12-26' });
+  const withSplit = [...base, { id: 's1', type: 'chi', amount: 300000, split: { mine: 100000, people: [{ name: 'Lan', amount: 200000 }] }, categoryId: 'an-uong', date: '2026-12-22' },
+    { id: 's2', type: 'thu', amount: 100000, categoryId: 'khac-thu', settlesTxId: 's1', date: '2026-12-23' }];
+  const after = summarize(withSplit, R, { today: '2026-12-26' });
+  assert.equal(after.income, before.income);
+  assert.equal(after.refunds, 100000);
+  assert.equal(after.consume, before.consume + 100000);
+  assert.ok(!isRealIncome({ type: 'thu', settlesTxId: 's1' }));
+  const D2 = { transactions: withSplit, categories: DEFAULT_CATEGORIES };
+  assert.equal(fixedFlex({ store: D2, from: R.from, to: R.to }).income, 45e6);
+});
+test('H2: học phí kỳ 48tr (spreadMonths 6) → 8tr/tháng × 6 tháng, tháng 7 bằng 0; tiền mặt tháng đóng vẫn 48tr', () => {
+  const t = { id: 'hp', type: 'chi', amount: 48e6, categoryId: 'hoc-tap', date: '2026-12-10', spreadMonths: 6 };
+  assert.equal(monthShare(t, '2026-12'), 8e6); assert.equal(monthShare(t, '2027-05'), 8e6); assert.equal(monthShare(t, '2027-06'), 0);
+  const s = summarize([t], periodRange('month', D26), { today: '2026-12-26' });
+  assert.equal(s.expense, 48e6); assert.equal(s.consumeSpread, 8e6);
+  assert.equal(s.spread.length, 1); assert.equal(s.spread[0].perMonth, 8e6);
+  const may = summarize([t], periodRange('month', new Date(2027, 4, 15)), { today: '2027-05-31' });
+  assert.equal(may.expense, 0); assert.equal(may.consumeSpread, 8e6);
+  const jun = summarize([t], periodRange('month', new Date(2027, 5, 15)), { today: '2027-06-30' });
+  assert.equal(jun.consumeSpread, 0);
+  // tuần: theo tỉ lệ ngày
+  const w = periodRange('week', D26);
+  assert.ok(Math.abs(spreadIn(t, w.from, w.to) - 8e6 * 7 / 31) < 1);
+});
+test('H2: bảo hiểm năm qua recurringId (freq year) → chia 12; hũ Thiết yếu không vượt chỉ vì khoản kỳ/năm', () => {
+  const rec = [{ id: 'bh', name: 'Bảo hiểm', type: 'chi', freq: 'year', amount: 24e6, day: 5, month: 12, categoryId: 'bao-hiem' }];
+  const txs = [...lanBase(), { id: 'b1', type: 'chi', amount: 24e6, categoryId: 'bao-hiem', recurringId: 'bh', date: '2026-12-05' },
+    { id: 'h1', type: 'chi', amount: 48e6, categoryId: 'hoc-tap', spreadMonths: 6, date: '2026-12-10' }];
+  const f70 = { ...lanFormula, buckets: lanFormula.buckets.map((b) => (b.id === 'need' ? { ...b, value: 70 } : b)) }; // 31,5tr
+  const S2 = { transactions: txs, recurrings: rec, formula: f70, categories: DEFAULT_CATEGORIES, settings: { monthlyIncome: 45e6 } };
+  const need = bucketUsage(S2, periodRange('month', D26)).find((u) => u.bucket.id === 'need');
+  assert.equal(need.spent, 20e6 + 2e6 + 8e6);
+  assert.ok(need.spent <= need.limit, `${need.spent} > ${need.limit}`);
+  const ins = insights({ store: S2, now: D26 });
+  assert.ok(!ins.some((i) => /Thiết yếu đã vượt/.test(i.title)), ins.map((i) => i.title).join('|'));
+  assert.ok(!ins.some((i) => /vượt thu nhập/.test(i.title)));
+  for (const i of ins) assert.ok(!/NaN|undefined|Infinity/.test(i.title + i.body), i.title + i.body);
+});
+test('H1.5/NT-29: để dành có goalId vào đúng hũ quỹ; "mua sách cho Bin" không vào quỹ nghỉ hưu', () => {
+  const B = lanFormula.buckets;
+  assert.equal(bucketOfTx({ type: 'de-danh', categoryId: 'tiet-kiem', goalId: 'g3' }, B).id, 'ret');
+  assert.equal(bucketOfTx({ type: 'de-danh', categoryId: 'tiet-kiem', goalId: 'g1' }, B).id, 'edu');
+  assert.equal(bucketOfTx({ type: 'de-danh', categoryId: 'tiet-kiem' }, B).id, 'ret');
+  assert.equal(bucketOfTx({ type: 'chi', categoryId: 'hoc-tap', note: 'mua sách cho Bin' }, B).id, 'need');
+  const txs = [...lanBase(), { id: 'r1', type: 'de-danh', amount: 15e6, categoryId: 'tiet-kiem', goalId: 'g3', date: '2026-12-20' }];
+  const u = bucketUsage({ transactions: txs, formula: lanFormula, settings: { monthlyIncome: 45e6 } }, periodRange('month', D26));
+  assert.equal(u.find((x) => x.bucket.id === 'ret').spent, 15e6);
+  assert.equal(u.find((x) => x.bucket.id === 'edu').spent, 25e6);
+  assert.ok(u.find((x) => x.bucket.id === 'ret').saving && u.find((x) => x.bucket.id === 'edu').saving && !u.find((x) => x.bucket.id === 'need').saving);
+});
+test('NT-06(5)/NT-32: suggestCuts không bao giờ nhắm khoản cố định, định kỳ, chia đều, để dành, hay cả hũ', () => {
+  const t = []; let k = 0; const T = (o) => t.push({ id: 'c' + (++k), time: '10:00', ...o });
+  T({ type: 'thu', amount: 20e6, categoryId: 'luong', date: '2026-12-01' });
+  T({ type: 'chi', amount: 15e6, categoryId: 'nha-cua', date: '2026-12-02', note: 'Tiền nhà', fixed: true });
+  T({ type: 'chi', amount: 6e6, categoryId: 'mua-sam', date: '2026-12-03', note: 'Trả góp', recurringId: 'tg' });
+  T({ type: 'chi', amount: 12e6, categoryId: 'giai-tri', date: '2026-12-04', note: 'Gói gym năm', spreadMonths: 12 });
+  T({ type: 'de-danh', amount: 5e6, categoryId: 'tiet-kiem', date: '2026-12-05' });
+  for (let d = 6; d <= 12; d++) T({ type: 'chi', amount: 50000, categoryId: 'hoa-don', date: `2026-12-${String(d).padStart(2, '0')}`, note: 'Điện' });
+  const cuts = suggestCuts({ store: { transactions: t, formula, categories: DEFAULT_CATEGORIES, settings: { monthlyIncome: 20e6 } }, now: D26 });
+  assert.ok(!cuts.some((c) => /^bucket:/.test(c.id) || /hũ|Nhu cầu/.test(c.title)), JSON.stringify(cuts));
+  assert.ok(!cuts.some((c) => ['nha-cua', 'hoa-don', 'mua-sam', 'giai-tri', 'tiet-kiem'].includes(c.categoryId)), JSON.stringify(cuts.map((c) => c.title)));
+  assert.ok(!isFlexibleTx({ type: 'chi', categoryId: 'an-uong', spreadMonths: 3, amount: 1, date: '2026-12-01' }));
+  assert.ok(isFlexibleTx({ type: 'chi', categoryId: 'an-uong', amount: 1, date: '2026-12-01' }));
+});
+test('NT-32: kỳ chưa hết thì so cùng số ngày, nhãn "tới ngày 26"', () => {
+  const R = periodRange('month', D26);
+  const p = prevCompareRange(R, '2026-12-26');
+  assert.deepEqual([p.from, p.to, p.partial], ['2026-11-01', '2026-11-26', true]);
+  assert.match(p.label, /tới ngày 26/);
+  const full = prevCompareRange(R, '2027-01-05');
+  assert.deepEqual([full.to, full.partial], ['2026-11-30', false]);
+  // 31/3 → tháng 2 không có ngày 31: dừng ở cuối tháng 2
+  const m = periodRange('month', new Date(2027, 2, 30));
+  assert.equal(prevCompareRange(m, '2027-03-30').to, '2027-02-28');
+});
+test('NT-32: "để dành thêm" không vượt thu − chi thiết yếu đã chia đều', () => {
+  const t = []; let k = 0; const T = (o) => t.push({ id: 'e' + (++k), time: '10:00', ...o });
+  T({ type: 'thu', amount: 10e6, categoryId: 'luong', date: '2026-12-01' });
+  T({ type: 'chi', amount: 8e6, categoryId: 'nha-cua', date: '2026-12-02', fixed: true });
+  for (let d = 3; d <= 20; d++) T({ type: 'chi', amount: 100000, categoryId: 'giai-tri', date: `2026-12-${String(d).padStart(2, '0')}`, note: 'Xem phim' });
+  const ins = insights({ store: { transactions: t, categories: DEFAULT_CATEGORIES }, now: D26 });
+  const low = ins.find((i) => i.id === 'saving-low');
+  assert.ok(low, ins.map((i) => i.title).join('|'));
+  assert.ok(!low.amount || low.amount <= 10e6 - 8e6, String(low.amount));
+});
+test('NT-15: goalProgress delayMonths null khi chưa góp, Infinity khi không kịp; không bao giờ "Cần 0đ"; whatIf null khi không có nhịp', () => {
+  const goals = [{ id: 'g1', title: 'Du học', targetAmount: 500e6, targetDate: '2027-09-01', status: 'active', priority: 1 }];
+  const S0 = { transactions: lanBase().filter((t) => t.type !== 'de-danh'), goals, categories: DEFAULT_CATEGORIES };
+  const p0 = goalProgress({ store: S0, now: D26 })[0];
+  assert.equal(p0.delayMonths, null); assert.equal(p0.avgMonthly, 0); assert.ok(p0.needMonthly > 0);
+  const S1 = { ...S0, transactions: [...S0.transactions, { id: 'x', type: 'de-danh', amount: 1000, categoryId: 'tiet-kiem', goalId: 'g1', date: '2026-12-02' }] };
+  const p1 = goalProgress({ store: S1, now: D26 })[0];
+  assert.equal(p1.saved, 1000);
+  assert.ok(p1.delayMonths >= 1, String(p1.delayMonths));
+  // không có hạn và không có monthlyNeed → needMonthly null, whatIf null, insight không có chữ lạ
+  const S2 = { ...S0, goals: [{ id: 'g2', title: 'Mua xe', targetAmount: 100e6, status: 'active' }] };
+  const p2 = goalProgress({ store: S2, now: D26 })[0];
+  assert.equal(p2.needMonthly, null);
+  assert.equal(whatIf({ store: S2, now: D26, cutMonthly: 500000 }), null);
+  for (const i of insights({ store: S1, now: D26 })) assert.ok(!/NaN|undefined|Infinity|Cần 0đ/.test(i.title + i.body), i.title + i.body);
+  // có phases (H6) thì trả lại cho UI
+  const S3 = { ...S0, goals: [{ ...goals[0], plan: { phases: [{ year: 1, date: '2027-09-01', amount: 1.5e9 }, { year: 2, date: '2028-09-01', amount: 1.5e9 }] } }] };
+  assert.equal(goalProgress({ store: S3, now: D26 })[0].phases.length, 2);
+});
+test('NT-13 nhãn "Người khác"; số dư: để dành trừ ví nguồn, cộng ví nhận', () => {
+  const t = [{ id: 'a', type: 'chi', amount: 500000, categoryId: 'hieu-hi', forWho: 'khac', date: '2026-12-02' }];
+  assert.equal(byMember({ store: { transactions: t }, now: D26 })[0].name, 'Người khác');
+  const accs = [{ id: 'cash', name: 'Tiền mặt', openingBalance: 10e6 }, { id: 'sav', name: 'Sổ', openingBalance: 0 }];
+  const tx2 = [{ id: 'd', type: 'de-danh', amount: 3e6, categoryId: 'tiet-kiem', accountId: 'cash', toAccountId: 'sav', date: '2026-12-03' }];
+  assert.equal(_internal.balanceOf({ transactions: tx2, accounts: accs }, accs[0]), 7e6);
+  assert.equal(_internal.balanceOf({ transactions: tx2, accounts: accs }, accs[1]), 3e6);
+});
+test('NT-08: dữ liệu hỏng (null, thiếu ngày, số tiền chữ) không làm vỡ phân tích', () => {
+  const bad = { transactions: [null, 'x', { id: 1 }, { id: 2, type: 'chi', amount: 'abc', date: '2026-12-01' }, { id: 3, type: 'chi', amount: 1000, date: null }, ...lanBase()], accounts: 'abc', goals: [null] };
+  const ins = insights({ store: bad, now: D26 });
+  assert.ok(ins.length >= 1);
+  assert.doesNotThrow(() => suggestCuts({ store: bad, now: D26 }));
+  assert.doesNotThrow(() => benchmarks({ store: bad, now: D26 }));
+  assert.doesNotThrow(() => summarize(toData(bad).transactions, periodRange('month', D26)));
+});
+test('NT-31: tỉ lệ "Chi khác" + chưa có hạng mục', () => {
+  const t = [...lanBase(), { id: 'o1', type: 'chi', amount: 3e6, categoryId: 'khac-chi', date: '2026-12-10' }, { id: 'o2', type: 'chi', amount: 1e6, categoryId: null, date: '2026-12-11' }];
+  const o = otherShare({ store: { transactions: t }, now: D26 });
+  assert.equal(o.count, 2); assert.equal(o.amount, 4e6);
+  assert.ok(Math.abs(o.share - 4 / 24) < 1e-9);
+});
+test('NT-18: kỳ trước (offset −1) của tuần/tháng', () => {
+  assert.equal(periodRange('week', shiftAnchor('week', D26, -1)).from, '2026-12-14');
+  assert.equal(periodRange('month', shiftAnchor('month', D26, -1)).label, 'Tháng 11/2026');
+});
 
 console.log('v2: fixture Gói A (nếu có)');
 const FX = new URL('./fixtures/state-v2.json', import.meta.url);
