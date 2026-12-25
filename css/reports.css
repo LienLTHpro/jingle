@@ -15,10 +15,12 @@
 .hi-active[hidden] { display: none; }
 .hi-months { margin-bottom: var(--sp-4); }
 .hi-months .chip { border-color: transparent; background: transparent; }
-.hi-months .chip[aria-pressed="true"], .hi-months .chip.is-active { background: var(--primary-50); }
+.hi-months .chip[aria-pressed="true"], .hi-months .chip.is-active { background: var(--select-bg); color: var(--select-ink); }
 
 .hi-totals { margin: 0 var(--sp-1) var(--sp-2); }
 .hi-totals .kpi__value { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hi-totals:has(.kpi:nth-child(3)) { gap: var(--sp-2); }
+.hi-totals:has(.kpi:nth-child(3)) .kpi__value { font-size: var(--fs-sm); }
 .hi-review-cta { margin: var(--sp-3) 0 0; }
 
 .hi-day { margin-top: var(--sp-5); }
