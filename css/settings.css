@@ -839,3 +839,56 @@ html.fx-lock, html.fx-lock body { overflow: hidden; }
 .pf-inc-link a, .pf-inc-link a:hover { text-decoration: none; color: inherit; }
 .ob-fx__grp .row__sub b, .pf-grp__head .row__sub b { color: var(--ink); font-weight: var(--fw-semibold); }
 .ob-fx__grp .row__title, .pf-grp__head .row__title { white-space: normal; }
+
+/* ===================== Thu nhập V2 (INCOME_V2_CB_SPEC §2.5, §3): thẻ tổng "Thu nhập nền", lưới 4 nhóm, thẻ mở Thưởng, sổ tiết kiệm */
+.pf-isum { padding: var(--sp-4); display: grid; gap: var(--sp-1); }
+.pf-isum--sheet { margin-bottom: var(--sp-4); }
+.ob-inc-sum.pf-isum { margin-top: var(--sp-3); }
+.pf-isum__label { margin: 0; font-size: var(--fs-sm); color: var(--ink-3); }
+.pf-isum__big { margin: 0; font-size: var(--fs-3xl); font-weight: var(--fw-semibold); letter-spacing: -.03em; font-variant-numeric: tabular-nums; line-height: 1.15; }
+.pf-isum__big small { font-size: var(--fs-md); font-weight: var(--fw-regular); color: var(--ink-3); letter-spacing: 0; margin-left: 2px; }
+.pf-isum__extra { margin: var(--sp-1) 0 0; font-size: var(--fs-sm); color: var(--ink-2); line-height: 1.45; }
+.pf-isum__note { margin: 0; font-size: var(--fs-xs); color: var(--ink-3); line-height: 1.45; }
+.pf-isum .pf-strip { margin: var(--sp-2) 0 var(--sp-1); }
+.pf-strip--in .pf-strip__cell.is-on { background: var(--income-50, var(--primary-a10)); }
+.pf-strip--in .pf-strip__cell.is-on b, .pf-strip--in .pf-strip__cell.is-on i { color: var(--income-ink); }
+
+/* lưới loại thu nhập chia 4 nhóm */
+.pf-kgrid { display: grid; gap: var(--sp-3); }
+.pf-kgrid__g { display: grid; gap: 6px; }
+.pf-kgrid__t { margin: 0; font-size: var(--fs-sm); font-weight: var(--fw-medium); color: var(--ink-3); }
+.pf-kgrid .chips { gap: 6px; }
+.ob-inc-kinds .pf-kgrid { width: 100%; }
+
+/* mức chắc chắn bằng chữ, không màu */
+.pf-cert { color: var(--ink-3); }
+.pf-sub-hint { color: var(--ink-3); font-style: italic; }
+.pf-mt2 { margin-top: var(--sp-2); }
+.pf-avg { margin: 0 0 var(--sp-2); }
+.pf-floor { margin: 0 0 var(--sp-3); padding: var(--sp-3); border-radius: var(--r-md); background: var(--surface-tint); font-size: var(--fs-sm); color: var(--ink-2); display: grid; gap: var(--sp-2); justify-items: start; line-height: 1.45; }
+.pf-switch-row.is-off .row__title { color: var(--ink-3); }
+.pf-switch-row .switch[disabled] { opacity: .45; cursor: not-allowed; }
+.pf-ro { padding: var(--sp-4); display: grid; gap: var(--sp-2); justify-items: start; margin-bottom: var(--sp-3); }
+.pf-ro__t { margin: 0; font-size: var(--fs-md); font-weight: var(--fw-medium); }
+.pf-ro__v { margin: 0; font-size: var(--fs-xl); font-weight: var(--fw-semibold); font-variant-numeric: tabular-nums; }
+.pf-ro__v small { font-size: var(--fs-sm); font-weight: var(--fw-regular); color: var(--ink-3); }
+.pf-sav-prev, .ob-sav-prev { margin: 0 0 var(--sp-2); font-size: var(--fs-md); font-weight: var(--fw-medium); color: var(--income-ink); font-variant-numeric: tabular-nums; }
+.pf-cert-ask .chips { gap: 6px; }
+
+/* thẻ mở Thưởng ở khởi tạo */
+.ob-bkind { flex-wrap: nowrap; overflow-x: auto; gap: 6px; margin: 0 calc(-1 * var(--sp-4)) var(--sp-1); padding: 2px var(--sp-4) 6px; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+.ob-bkind::-webkit-scrollbar { display: none; }
+.ob-bkind .chip { flex: none; }
+.ob-sal { gap: 6px; }
+.ob-bamt { margin-top: var(--sp-1); }
+.ob-fx__hint { margin: var(--sp-1) 0 0; font-size: var(--fs-xs); color: var(--ink-3); line-height: 1.45; }
+.ob-inc-m12 { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; }
+.ob-inc-m12 .chip { justify-content: center; padding-left: 0; padding-right: 0; }
+[data-imonth].is-hl { outline: 2px solid var(--warn); outline-offset: 4px; border-radius: var(--r-sm); }
+.ob-fx__item.is-open .pf-2col > div { min-width: 0; }
+.ob-bamt, .ob-fx__item.is-open .pf-2col > div { display: grid; gap: var(--sp-2); }
+.ob-bamt .pf-money, .ob-fx__item.is-open .pf-2col .pf-money { width: 100%; }
+.ob-fx__item.is-open .pf-2col .ob-fx__money .input { font-size: var(--fs-md); }
+.ob-fx__item.is-open .pf-money .input { flex: 1; min-width: 0; width: 100%; }
+.ob-bamt { width: 100%; grid-column: 1 / -1; justify-self: stretch; }
+.ob-fx__item.is-open .pf-2col .input { width: 100%; min-width: 0; box-sizing: border-box; }
