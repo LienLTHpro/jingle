@@ -1105,7 +1105,7 @@ export function insights({ store, now = new Date(), period = 'month' } = {}) {
     const avgTxt = p.avgMonthly > 0 ? `3 tháng qua trung bình ${moneyShort(p.avgMonthly)}` : 'chưa ghi khoản góp nào trong 3 tháng qua';
     if (p.onTrack) add({ id: 'goal:' + g.id, priority: 30, kind: 'good', icon: '🏁', title: `${name}: ${head}, đúng nhịp`, body: `Cần ${moneyShort(p.needMonthly)}/tháng, ${avgTxt}.` });
     else {
-      const due = validDate(g.targetDate) ? my(g.targetDate) : null;
+      const due = /^\d{4}-\d{2}/.test(g.targetDate || '') ? my(g.targetDate) : null; // nhận cả 'YYYY-MM'
       const delay = p.avgMonthly <= 0 ? (due ? `hạn ${due}` : 'chưa đặt hạn') : p.delayMonths === Infinity ? 'nhịp hiện tại không kịp hạn' : p.delayMonths >= 1 && due ? `chậm khoảng ${p.delayMonths} tháng so với hạn ${due}` : 'cần tăng nhịp góp';
       add({ id: 'goal:' + g.id, priority: i === 0 ? 70 : 45, kind: i === 0 ? 'warn' : 'tip', icon: '🏁', title: `${name}: ${head}`,
         body: `Cần ${moneyShort(p.needMonthly)}/tháng, ${avgTxt}, ${delay}.`, action: { label: 'Xem mục tiêu', href: '#/goals' } });
@@ -1124,7 +1124,7 @@ export function insights({ store, now = new Date(), period = 'month' } = {}) {
     if (c && p) {
       const w = whatIf({ store: D, now, cutMonthly: c.saving, goalId: p.goal.id });
       if (w && w.useful) {
-        const due = validDate(w.targetDate) ? `, hạn ${my(w.targetDate)}` : '';
+        const due = /^\d{4}-\d{2}/.test(w.targetDate || '') ? `, hạn ${my(w.targetDate)}` : '';
         const when = Number.isFinite(w.months0) ? ` (xong khoảng ${addMonthsStr(now, w.months1)} thay vì ${addMonthsStr(now, w.months0)}${due})` : ` (xong khoảng ${addMonthsStr(now, w.months1)}${due})`;
         add({ id: 'what-if', priority: 50, kind: 'tip', icon: '✨', title: `${c.title.replace(/^Bớt/, 'Bớt')} (~${moneyShort(c.saving)}/tháng) thì ${p.goal.title} xong sớm ${w.saved === Infinity ? 'hơn hẳn' : w.saved + ' tháng'}`,
           body: `Căn cứ: ${c.body}${when}.`, amount: c.saving });

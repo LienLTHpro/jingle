@@ -481,6 +481,11 @@ check('R2/NT-05: công thức 50/30/20 (hũ "Tiết kiệm & trả nợ" gộp) 
   const p = store.spendPlan('2026-12', new Date(2026, 11, 26));
   assert.equal(p.limit, 36e6); assert.equal(p.perDay, 6e6); assert.notEqual(p.perDay, 7.5e6);
 });
+check('R2/NT-15: saveSettings({goal}) với hạn YYYY-MM (bản 1) → goals lưu YYYY-MM-01', () => {
+  store.importJSON(MIN());
+  store.saveSettings({ goal: { type: 'quy-du-phong', title: 'Quỹ dự phòng', targetAmount: 30e6, monthlySaving: 2.5e6, targetDate: '2027-12' } });
+  assert.equal(store.goals()[0].targetDate, '2027-12-01');
+});
 check('H3: spendPlan trừ định kỳ chưa trả; khoản kỳ 6 tháng chỉ tính 1 tháng', () => {
   store.importJSON(MIN({ profile: { incomes: [{ id: 'i', name: 'Lương', amount: 45e6 }] } }));
   store.saveRecurring({ name: 'Internet', amount: 300000, categoryId: 'hoa-don', freq: 'month', day: 28, startDate: '2026-01-28' });

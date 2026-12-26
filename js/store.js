@@ -130,7 +130,7 @@ export class ImportError extends Error {
 function goalFromV1(g, createdAt) {
   return {
     ...clone(g), id: g.id || uid(), type: g.type || 'tu-do', title: g.title || 'Mục tiêu', icon: g.icon || '🎯',
-    priority: 1, targetAmount: Number(g.targetAmount) || 0, targetDate: g.targetDate || null,
+    priority: 1, targetAmount: Number(g.targetAmount) || 0, targetDate: /^\d{4}-\d{2}$/.test(g.targetDate || '') ? `${g.targetDate}-01` : g.targetDate || null,
     monthlyNeed: Number(g.monthlySaving || g.monthlyNeed) || 0, startAmount: Number(g.startAmount) || 0,
     linkedAccountIds: g.linkedAccountIds || [], linkedAssetIds: g.linkedAssetIds || [],
     inputs: g.inputs || {}, assumptions: g.assumptions || {}, plan: g.plan || g.result || null,
