@@ -2,16 +2,15 @@
 // thói quen, khẩu vị rủi ro là sheet ngay trong màn này; thành viên, ví, định kỳ, mục tiêu có màn riêng.
 import {
   data, esc, money, moneyShort, icon, pageHead, ring, moneyField, textField, chipGroup, bindChips, switchHTML, moneyIn,
-  COMPLETION_ITEMS, rid, ymd, monthlyOf,
+  COMPLETION_ITEMS, ymd, monthlyOf, sched, INCOME_KINDS, incomeKind, kindShort, normIncome, mountSchedulePicker, pickSchedule, toSchedule,
+  monthStripHTML, whoName, templateOf, incomeAutoName,
 } from './pf-kit.js';
+import { editRecurring, splitAskHTML, runSplit, INS_KINDS, prefillFromTemplate, dismissSplit } from './recurring.js';
 
-const INCOME_KINDS = [{ id: 'luong', name: 'Lương' }, { id: 'kinh-doanh', name: 'Kinh doanh' }, { id: 'thu-them', name: 'Thu thêm' }, { id: 'cho-thue', name: 'Cho thuê' }, { id: 'luong-huu', name: 'Lương hưu' }, { id: 'khac', name: 'Khác' }];
 const AREAS = [{ id: 'ha-noi', name: 'Hà Nội' }, { id: 'tp-hcm', name: 'TP.HCM' }, { id: 'do-thi-khac', name: 'Đô thị khác' }, { id: 'nong-thon', name: 'Nông thôn' }];
 const HOUSING = [{ id: 'thue', name: 'Thuê nhà' }, { id: 'so-huu', name: 'Nhà của mình' }, { id: 'tra-gop', name: 'Đang trả góp' }, { id: 'o-cung-gia-dinh', name: 'Ở cùng gia đình' }];
 const DEBT_KINDS = [{ id: 'vay-ngan-hang', name: 'Vay ngân hàng' }, { id: 'tra-gop', name: 'Trả góp' }, { id: 'vay-the-chap', name: 'Thế chấp' }, { id: 'vay-nguoi-than', name: 'Vay người thân' }, { id: 'khac', name: 'Khác' }];
 const ASSET_KINDS = [{ id: 'vang', name: 'Vàng', icon: '🪙' }, { id: 'chung-khoan', name: 'Chứng khoán', icon: '📈' }, { id: 'chung-chi-quy', name: 'Chứng chỉ quỹ', icon: '📊' }, { id: 'tien-gui-co-ky-han', name: 'Tiền gửi kỳ hạn', icon: '🏦' }, { id: 'bat-dong-san', name: 'Bất động sản', icon: '🏡' }, { id: 'xe', name: 'Xe', icon: '🚗' }, { id: 'bao-hiem-tich-luy', name: 'BH tích lũy', icon: '🛡️' }, { id: 'khac', name: 'Khác', icon: '💎' }];
-const INS_KINDS = [{ id: 'bhyt', name: 'BHYT' }, { id: 'bhxh', name: 'BHXH' }, { id: 'nhan-tho', name: 'Nhân thọ' }, { id: 'suc-khoe', name: 'Sức khỏe' }, { id: 'xe', name: 'Xe' }, { id: 'nha', name: 'Nhà' }, { id: 'khac', name: 'Khác' }];
-const PAY_FREQ = [{ id: 'month', name: 'Tháng' }, { id: 'quarter', name: 'Quý' }, { id: 'year', name: 'Năm' }];
 const RISK = [
   { id: 'than-trong', name: 'Thận trọng', desc: 'Ưu tiên an toàn: gửi tiết kiệm, trái phiếu. Giả định ~5%/năm.' },
   { id: 'can-bang', name: 'Cân bằng', desc: 'Kết hợp tiết kiệm và chứng chỉ quỹ. Giả định ~7%/năm.' },
@@ -27,6 +26,85 @@ export const HABIT_QS = [
 const ICONS = { members: '👨‍👩‍👧', home: '🏠', incomes: '💼', accounts: '👛', recurring: '🔁', debts: '🧾', assets: '💎', insurance: '🛡️', goals: '🎯', habits: '☕', risk: '🧭' };
 const num = (v) => Number(v) || 0;
 
+const AUTOLOG_IN = [{ id: 'ask', name: 'Hỏi tôi' }, { id: 'auto', name: 'Tự ghi' }, { id: 'off', name: 'Chỉ để dự báo' }];
+/**
+ * Form nguồn thu đầy đủ (sheet), dùng ở Hồ sơ và khởi tạo ("Thêm chi tiết").
+ * Thứ tự: Loại → Của ai → Tên → Số tiền (+ Dao động) → Lịch → Ví nhận → Thêm chi tiết.
+ * opts: { preset, onDone(income), onDelete }
+ */
+export function openIncomeForm(ctx, inc, { preset = null, onDone, onDelete } = {}) {
+  const { store, ui } = ctx;
+  const D = data(store);
+  const x = normIncome(inc ? { ...inc } : { incomeKind: 'luong', memberId: 'me', amount: 0, ...(preset || {}) });
+  if (!inc && !preset?.freq) Object.assign(x, toSchedule(incomeKind(x.incomeKind).sched.freq === 'months' ? 'months' : incomeKind(x.incomeKind).sched.freq, { day: incomeKind(x.incomeKind).sched.day, months: incomeKind(x.incomeKind).sched.months }));
+  if (!inc && !preset?.name) x.name = incomeAutoName(x.incomeKind, x.memberId, D, x.months);
+  let autoName = !inc || x.name === incomeAutoName(x.incomeKind, x.memberId, D, x.months);
+  if (!inc) x.variable = !!(incomeKind(x.incomeKind).variable ?? incomeKind(x.incomeKind).varies);
+  const mems = D.members();
+  const accs = D.accounts();
+  const sh = ui.sheet({ title: inc ? 'Sửa nguồn thu' : 'Nguồn thu mới', content: '<form class="pf-form" novalidate></form>' });
+  const form = sh.body.querySelector('form');
+  let picker = null, getAmt = () => x.amount, getMin = () => x.amountMin, getMax = () => x.amountMax, getGross = () => x.gross;
+  const read = () => {
+    x.name = form.querySelector('#inc-name')?.value.trim() || x.name;
+    x.amount = getAmt() || 0;
+    if (x.variable) { x.amountMin = getMin() || null; x.amountMax = getMax() || null; }
+    x.gross = getGross() || null;
+    if (picker) Object.assign(x, picker.get());
+    const sd = form.querySelector('#inc-start')?.value; const ed = form.querySelector('#inc-end')?.value;
+    if (sd) x.startDate = sd; if (form.querySelector('#inc-end')) x.endDate = ed || null;
+  };
+  const draw = () => {
+    if (picker) Object.assign(x, picker.get());
+    form.innerHTML = `${chipGroup('kind', INCOME_KINDS.map((k) => ({ id: k.id, name: k.id === 'thuong' ? 'Thưởng' : k.name, icon: k.icon })), x.incomeKind, { label: 'Loại' })}
+      ${mems.length > 1 ? chipGroup('who', [...mems.map((m) => ({ id: m.id, name: m.isSelf ? 'Tôi' : m.name, icon: m.icon })), { id: 'ca-nha', name: 'Chung cả nhà', icon: '🏠' }], x.memberId, { label: 'Của ai' }) : ''}
+      ${textField('inc-name', 'Tên', x.name, { placeholder: 'VD: Lương công ty', max: 50 })}
+      ${moneyField('inc-amt', x.variable ? 'Thường khoảng (thực nhận)' : 'Số tiền thực nhận mỗi lần', x.amount, { hint: 'Số tiền về tài khoản, gần đúng là được.' })}
+      <div class="row pf-switch-row"><span class="row__main"><span class="row__title">Số tiền dao động</span><span class="row__sub">Thưởng, hoa hồng, kinh doanh</span></span>${switchHTML('variable', x.variable, 'Số tiền dao động')}</div>
+      ${x.variable ? `<div class="pf-2col">${moneyField('inc-min', 'Thấp nhất', x.amountMin || 0)}${moneyField('inc-max', 'Cao nhất', x.amountMax || 0)}</div>` : ''}
+      <div class="field"><span class="field-label">Nhận</span><div data-sched></div></div>
+      ${accs.length ? chipGroup('acc', accs.map((a) => ({ id: a.id, name: a.name, icon: a.icon })), x.accountId, { label: 'Nhận vào ví' }) : ''}
+      <details class="collapse pf-more"><summary>Thêm chi tiết</summary>
+        <div class="pf-2col"><div class="field"><label for="inc-start">Bắt đầu</label><input id="inc-start" class="input" type="date" value="${esc(x.startDate || '')}"></div>
+          <div class="field"><label for="inc-end">Kết thúc (nếu có)</label><input id="inc-end" class="input" type="date" value="${esc(x.endDate || '')}"></div></div>
+        ${chipGroup('autolog', AUTOLOG_IN, x.autoLog || 'ask', { label: 'Khi đến ngày nhận' })}
+        ${chipGroup('remind', [0, 1, 2, 3].map((d) => ({ id: String(d), name: d ? `${d} ngày` : 'Đúng ngày' })), String(x.remindDaysBefore ?? 0), { label: 'Báo trước' })}
+        ${moneyField('inc-gross', 'Số trước thuế (chỉ ghi chú)', x.gross || 0)}
+      </details>
+      <div class="sheet__actions"><button class="btn btn--primary btn--block" type="submit">Lưu</button>
+        ${inc ? '<button class="btn btn--danger btn--block" type="button" data-del>Xoá nguồn thu</button>' : ''}</div>`;
+    getAmt = moneyIn(form, '#inc-amt'); getGross = moneyIn(form, '#inc-gross');
+    if (x.variable) { getMin = moneyIn(form, '#inc-min'); getMax = moneyIn(form, '#inc-max'); }
+    picker = mountSchedulePicker(form.querySelector('[data-sched]'), x, { type: 'thu', name: x.name, keepStart: !!inc, dayChips: x.freq === 'month' ? [1, 5, 10, 15, 20, 25] : null,
+      onChange: (s) => { if (autoName && x.incomeKind === 'thuong') { x.months = s.months; const n = incomeAutoName(x.incomeKind, x.memberId, D, s.months); form.querySelector('#inc-name').value = n; x.name = n; } } });
+    bindChips(form, 'kind', (v) => {
+      read(); x.incomeKind = v; const k = incomeKind(v);
+      x.categoryId = k.categoryId; x.kind = k.legacy || x.kind;
+      if (!inc) { Object.assign(x, toSchedule(k.sched.freq === 'months' ? 'months' : k.sched.freq, { day: k.sched.day, months: k.sched.months })); x.variable = !!(k.variable ?? k.varies); }
+      if (autoName) x.name = incomeAutoName(v, x.memberId, D, x.months);
+      draw();
+    });
+    bindChips(form, 'who', (v) => { x.memberId = v; if (autoName) { x.name = incomeAutoName(x.incomeKind, v, D, x.months); form.querySelector('#inc-name').value = x.name; } });
+    bindChips(form, 'acc', (v) => { x.accountId = v; });
+    bindChips(form, 'autolog', (v) => { x.autoLog = v; });
+    bindChips(form, 'remind', (v) => { x.remindDaysBefore = Number(v); });
+    form.querySelector('#inc-name').addEventListener('input', () => { autoName = false; });
+    form.querySelector('[data-switch="variable"]').addEventListener('click', () => { read(); x.variable = !x.variable; draw(); });
+    form.querySelector('[data-del]')?.addEventListener('click', async () => {
+      sh.close(); if (await ui.confirm({ title: 'Xoá nguồn thu?', message: 'Khoản thu đã ghi vẫn được giữ.', okText: 'Xoá', danger: true })) { D.deleteIncome(x.id); ui.toast('Đã xoá'); onDelete?.(x); }
+    });
+  };
+  form.addEventListener('submit', (e) => {
+    e.preventDefault(); read();
+    if (!x.name) x.name = incomeAutoName(x.incomeKind, x.memberId, D, x.months);
+    const saved = D.saveIncome({ ...x, variable: !!x.variable, amountVaries: !!x.variable });
+    if (x.memberId && x.memberId !== 'me' && D.profile().singleEarner) D.saveProfile({ singleEarner: false });
+    sh.close(); ui.toast('Đã lưu', { type: 'ok' }); onDone?.(saved);
+  });
+  draw();
+  return sh;
+}
+
 export function render(root, ctx) {
   const { store, ui, navigate, params } = ctx;
   const D = data(store);
@@ -36,12 +114,12 @@ export function render(root, ctx) {
     switch (key) {
       case 'members': { const m = D.members().filter((x) => !x.isSelf); return m.length ? m.map((x) => x.name).slice(0, 3).join(', ') + (m.length > 3 ? '…' : '') : p.livesAlone ? 'Sống một mình' : ''; }
       case 'home': { const h = p.housing || {}; const st = HOUSING.find((x) => x.id === h.status); return st ? `${st.name}${h.monthlyCost ? ` · ${moneyShort(h.monthlyCost)}/tháng` : ''}${p.area ? ` · ${AREAS.find((a) => a.id === p.area)?.name || ''}` : ''}` : ''; }
-      case 'incomes': { const inc = p.incomes || []; return inc.length ? `${inc.length} nguồn · ${moneyShort(D.monthlyIncome())}/tháng` : ''; }
+      case 'incomes': { const inc = D.incomes(); const ppl = new Set(inc.map((x) => x.memberId)).size; return inc.length ? `${ppl > 1 ? `${ppl} người · ` : ''}${inc.length} nguồn · ~${moneyShort(D.monthlyIncome())}/tháng` : ''; }
       case 'accounts': { const a = D.accounts(); return a.length ? `${a.length} ví · có thể tiêu ${moneyShort(D.spendableTotal())}` : ''; }
-      case 'recurring': { const r = D.recurrings({ active: true }); return r.length ? `${r.length} khoản · ~${moneyShort(r.filter((x) => x.type !== 'thu').reduce((s, x) => s + monthlyOf(x), 0))}/tháng` : ''; }
+      case 'recurring': { const r = D.recurrings({ active: true }).filter((x) => x.type !== 'thu'); return r.length ? `${r.length} khoản · ~${moneyShort(r.reduce((s, x) => s + monthlyOf(x), 0))}/tháng` : ''; }
       case 'debts': { const d = D.debts().filter((x) => x.direction !== 'cho-vay'); return d.length ? `${d.length} khoản · dư nợ ${moneyShort(d.reduce((s, x) => s + num(x.balance), 0))}` : p.noDebt ? 'Không có khoản nợ' : ''; }
       case 'assets': { const a = D.assets(); return a.length ? `${a.length} tài sản · ${moneyShort(a.reduce((s, x) => s + num(x.value), 0))}` : p.noAssets ? 'Chưa có tài sản' : ''; }
-      case 'insurance': { const i = p.insurances || []; return i.length ? `${i.length} hợp đồng` : p.noInsurance ? 'Chưa có bảo hiểm' : ''; }
+      case 'insurance': { const i = insList(); return i.length ? `${i.length} hợp đồng · ~${moneyShort(i.reduce((s, x) => s + monthlyOf(x), 0))}/tháng` : p.noInsurance ? 'Chưa có bảo hiểm' : ''; }
       case 'goals': { const g = D.goals({ status: 'active' }); return g.length ? `${g.length} mục tiêu · ưu tiên 1: ${g[0].title}` : ''; }
       case 'habits': { const n = Object.values(p.habits || {}).filter((v) => v != null).length; return n ? `Đã trả lời ${n}/5 câu` : ''; }
       case 'risk': return RISK.find((r) => r.id === p.riskProfile)?.name || '';
@@ -124,39 +202,43 @@ export function render(root, ctx) {
   const val = (form, sel) => form.querySelector(sel)?.value.trim() ?? '';
   const intVal = (form, sel) => { const n = parseInt(val(form, sel), 10); return Number.isFinite(n) ? n : null; };
 
-  // --- thu nhập
+  // --- thu nhập (INCOME_SCHEDULE_SPEC 2.6): thẻ tổng quy đều, nhóm theo người, form đầy đủ
   function incomesSheet() {
+    const all = D.incomes({ active: null });
+    const live = all.filter((x) => x.active !== false && !(x.endDate && x.endDate < ymd(new Date())));
+    const ended = all.filter((x) => !live.includes(x));
+    const avg = D.monthlyIncome();
+    const reg = live.filter((x) => x.freq === 'month' && (Number(x.interval) || 1) === 1).reduce((s, x) => s + sched.perMonth(x), 0);
+    const yearly = live.filter((x) => !(x.freq === 'month' && (Number(x.interval) || 1) === 1)).reduce((s, x) => s + sched.perMonth(x) * 12, 0);
+    const mems = D.members();
+    const spouse = mems.find((m) => m.relation === 'vo-chong');
     const p = D.profile() || {};
-    listSheet({
-      title: 'Thu nhập', items: p.incomes || [], addLabel: 'Thêm nguồn thu', empty: 'Chưa có nguồn thu nào. Thêm lương kèm ngày nhận để Kipi dự báo dòng tiền.',
-      rowHTML: (x) => `<span class="row__icon set-ic">💼</span><span class="row__main"><span class="row__title">${esc(x.name)}</span><span class="row__sub">${x.day ? `Nhận ngày ${x.day}` : 'Chưa có ngày nhận'}${x.variable ? ' · dao động' : ''}</span></span><span class="row__end money">${esc(moneyShort(x.amount))}</span>`,
-      onAdd: () => incomeForm(null), onOpen: (x) => incomeForm(x),
+    const askSpouse = spouse && !p.singleEarner && live.length && !live.some((x) => x.memberId === spouse.id);
+    const people = [...new Set(live.map((x) => x.memberId))];
+    const personName = (id) => (id === 'me' ? (whoName(D, 'me') === 'Tôi' ? 'Tôi' : whoName(D, 'me')) : whoName(D, id) || 'Người khác');
+    const rowHTML = (x) => `<button class="row row--tap set-row${ended.includes(x) ? ' pf-archived' : ''}" data-inc="${esc(x.id)}"><span class="row__icon set-ic">${incomeKind(x.incomeKind).icon}</span>
+      <span class="row__main"><span class="row__title">${esc(x.name)}</span><span class="row__sub">${esc(sched.label(x))}${x.variable ? ' · dao động' : ''}${ended.includes(x) ? ' · đã kết thúc' : ''}</span></span>
+      <span class="row__end money amt-thu">${esc(moneyShort(x.amount))}</span><span class="set-chev">${icon('chevron', 18)}</span></button>`;
+    const sh = ui.sheet({
+      title: 'Thu nhập',
+      content: `${live.length ? `<div class="card pf-inc-sum"><p class="pf-inc-sum__label">Thu nhập nhà mình</p><p class="pf-inc-sum__big money">~${esc(moneyShort(avg))}<small>/tháng</small></p>
+          <p class="pf-inc-sum__sub">Hằng tháng ${esc(moneyShort(reg))}${yearly ? ` · Thưởng, khoản theo năm ${esc(moneyShort(yearly))}/năm` : ''}${yearly ? '<br>Đã chia đều ra 12 tháng.' : ''}</p></div>` : ''}
+        ${askSpouse ? `<div class="pf-split pf-inc-ask"><p class="pf-split__q"><b>Thêm thu nhập của ${esc(spouse.name)}?</b> Nhập đủ các nguồn để Kipi tính đúng thu chi tháng.</p>
+          <div class="pf-split__acts"><button type="button" class="btn btn--soft btn--sm" data-add-spouse>Thêm</button><button type="button" class="btn btn--ghost btn--sm" data-single>Chỉ mình tôi có thu nhập</button></div></div>` : ''}
+        ${people.map((pid) => { const xs = live.filter((x) => x.memberId === pid); return `<section class="pf-inc-grp"><h3 class="pf-inc-grp__t">${esc(personName(pid))} · ${xs.length} nguồn · ~${esc(moneyShort(xs.reduce((s, x) => s + sched.perMonth(x), 0)))}/tháng</h3>
+          <div class="card card--flush set-group">${xs.map(rowHTML).join('')}</div></section>`; }).join('')}
+        ${ended.length ? `<section class="pf-inc-grp"><h3 class="pf-inc-grp__t">Đã kết thúc</h3><div class="card card--flush set-group">${ended.map(rowHTML).join('')}</div></section>` : ''}
+        ${!all.length ? '<p class="hint pf-empty">Chưa có nguồn thu nào. Thêm lương kèm ngày nhận, cả lương của vợ/chồng và thưởng Tết, để Kipi tính đúng thu nhập tháng.</p>' : ''}
+        <div class="sheet__actions"><button class="btn btn--soft btn--block" data-add>${icon('plus', 18)} Thêm nguồn thu</button></div>`,
+    });
+    sh.body.addEventListener('click', (e) => {
+      const r = e.target.closest('[data-inc]'); if (r) { sh.close(); setTimeout(() => incomeForm(D.income(r.dataset.inc)), 120); return; }
+      if (e.target.closest('[data-add]')) { sh.close(); setTimeout(() => incomeForm(null), 120); return; }
+      if (e.target.closest('[data-add-spouse]')) { sh.close(); setTimeout(() => incomeForm(null, { preset: { memberId: spouse.id, incomeKind: 'luong' } }), 120); return; }
+      if (e.target.closest('[data-single]')) { D.saveProfile({ singleEarner: true }); sh.close(); ui.toast('Đã ghi nhận', { type: 'ok' }); }
     });
   }
-  function incomeForm(inc, { onDone } = {}) {
-    const x = inc ? { ...inc } : { id: rid('inc'), name: 'Lương', kind: 'luong', amount: 0, day: 5, variable: false, accountId: null, recurringId: null };
-    const accs = D.accounts();
-    const { form } = formSheet({
-      title: inc ? 'Sửa nguồn thu' : 'Nguồn thu mới',
-      html: `${textField('inc-name', 'Tên', x.name, { placeholder: 'VD: Lương công ty' })}
-        ${chipGroup('kind', INCOME_KINDS, x.kind, { label: 'Loại' })}
-        ${moneyField('inc-amt', 'Số tiền mỗi tháng', x.amount)}
-        ${textField('inc-day', 'Nhận vào ngày (1–31)', x.day ?? '', { inputmode: 'numeric', max: 2, placeholder: 'VD: 5' })}
-        <div class="row pf-switch-row"><span class="row__main"><span class="row__title">Số tiền dao động</span><span class="row__sub">Thưởng, hoa hồng, kinh doanh</span></span>${switchHTML('variable', x.variable, 'Số tiền dao động')}</div>
-        ${accs.length ? chipGroup('acc', accs.map((a) => ({ id: a.id, name: a.name, icon: a.icon })), x.accountId, { label: 'Nhận vào ví' }) : ''}`,
-      onSave: (f) => {
-        x.name = val(f, '#inc-name') || 'Thu nhập'; x.amount = getAmt(); const d = intVal(f, '#inc-day'); x.day = d && d >= 1 && d <= 31 ? d : null;
-        const list = [...(D.profile().incomes || [])]; const i = list.findIndex((y) => y.id === x.id);
-        if (i >= 0) list[i] = x; else list.push(x);
-        D.saveProfile({ incomes: list }); onDone?.(); return true;
-      },
-      onDelete: inc ? () => D.saveProfile({ incomes: (D.profile().incomes || []).filter((y) => y.id !== x.id) }) : null, deleteLabel: 'Xoá nguồn thu',
-    });
-    const getAmt = moneyIn(form, '#inc-amt');
-    bindChips(form, 'kind', (v) => { x.kind = v; });
-    bindChips(form, 'acc', (v) => { x.accountId = v; });
-    form.querySelector('[data-switch]').addEventListener('click', (e) => { x.variable = !x.variable; e.currentTarget.setAttribute('aria-checked', String(x.variable)); });
-  }
+  function incomeForm(inc, opts = {}) { return openIncomeForm(ctx, inc, { ...opts, onDone: () => { opts.onDone?.(); } }); }
 
   // --- nơi sống
   function homeSheet() {
@@ -270,49 +352,44 @@ export function render(root, ctx) {
     form.querySelectorAll('[data-switch]').forEach((sw) => sw.addEventListener('click', () => { const k = sw.dataset.switch; a[k] = !a[k]; sw.setAttribute('aria-checked', String(a[k])); }));
   }
 
-  // --- bảo hiểm
+  // --- bảo hiểm (3.4): chỉ còn một nơi lưu là Recurring kind 'insurance'; Hồ sơ là góc nhìn lên các khoản đó
+  function insList() { return D.recurrings().filter((r) => r.kind === 'insurance' || templateOf(r) === 'bao-hiem'); }
   function insuranceSheet() {
     const p = D.profile() || {};
-    listSheet({
-      title: 'Bảo hiểm', items: p.insurances || [], addLabel: 'Thêm hợp đồng', empty: 'Thêm bảo hiểm đang có để Kipi nhắc ngày tái tục và xem ai trong nhà chưa có bảo hiểm.',
-      noneKey: 'noInsurance', noneLabel: 'Nhà mình chưa có bảo hiểm',
-      rowHTML: (x) => `<span class="row__icon set-ic">🛡️</span><span class="row__main"><span class="row__title">${esc(x.name)}</span><span class="row__sub">${(x.memberIds || []).map((id) => D.member(id)?.name).filter(Boolean).join(', ') || INS_KINDS.find((k) => k.id === x.kind)?.name || ''}${x.renewDate ? ` · tái tục ${x.renewDate.slice(8, 10)}/${x.renewDate.slice(5, 7)}` : ''}</span></span><span class="row__end money">${esc(moneyShort(x.premium))}</span>`,
-      onAdd: () => insuranceForm(null), onOpen: (x) => insuranceForm(x),
+    const list = insList();
+    const live = list.filter((r) => r.active !== false);
+    const monthly = live.reduce((s, r) => s + monthlyOf(r), 0);
+    const sugg = new Set((D.suggestSplits() || []).map((x) => x.recurringId));
+    const mems = D.members();
+    const ins = (r) => (r.insuredIds?.length ? r.insuredIds : r.forWho ? [r.forWho] : []);
+    const byWho = [...mems.map((m) => m.id), 'ca-nha', '']
+      .map((id) => ({ id, items: live.filter((r) => (id ? ins(r)[0] === id : !ins(r).length)) })).filter((g) => g.items.length);
+    const legacy = (p.insurances || []).filter((x) => !x.recurringId || !D.recurring(x.recurringId));
+    const sh = ui.sheet({
+      title: 'Bảo hiểm',
+      content: `${live.length ? `<div class="card pf-inc-sum"><p class="pf-inc-sum__label">Phí bảo hiểm tính đều</p><p class="pf-inc-sum__big money">~${esc(moneyShort(monthly))}<small>/tháng</small></p>
+          <p class="pf-inc-sum__sub">${live.length} hợp đồng · cả năm ${esc(moneyShort(monthly * 12))}</p>${monthStripHTML(live)}</div>` : ''}
+        ${byWho.map((g) => `<section class="pf-inc-grp">${byWho.length > 1 || g.id ? `<h3 class="pf-inc-grp__t">${esc(g.id ? whoName(D, g.id) : 'Chưa chọn người được bảo hiểm')}</h3>` : ''}
+          <div class="card card--flush set-group">${g.items.map((r) => `<button class="row row--tap set-row" data-ins="${esc(r.id)}"><span class="row__icon set-ic">🛡️</span>
+            <span class="row__main"><span class="row__title">${esc(r.name)}</span><span class="row__sub">${esc(sched.label(r))}${r.provider ? ` · ${esc(r.provider)}` : ''}${ins(r).length > 1 ? ` · ${ins(r).length} người` : ''}</span></span>
+            <span class="row__end money">${esc(moneyShort(r.amount))}</span><span class="set-chev">${icon('chevron', 18)}</span></button>${sugg.has(r.id) ? splitAskHTML(r) : ''}`).join('')}</div></section>`).join('')}
+        ${legacy.length ? `<p class="hint">${legacy.length} hợp đồng nhập ở bản cũ đang được chuyển sang Khoản định kỳ.</p>` : ''}
+        ${!list.length ? '<p class="hint pf-empty">Thêm từng hợp đồng bảo hiểm (nhân thọ, sức khỏe, xe…) để Kipi nhắc đúng ngày đóng phí của từng cái.</p>' : ''}
+        <div class="sheet__actions"><button class="btn btn--soft btn--block" data-add>${icon('plus', 18)} Thêm hợp đồng</button>
+        ${list.length ? '<a class="btn btn--ghost btn--block" href="#/recurring?tab=all&group=bao-hiem">Xem trong Khoản định kỳ</a>' : ''}
+        ${!list.length ? `<button class="btn btn--ghost btn--block" data-none aria-pressed="${!!p.noInsurance}">${p.noInsurance ? '✓ ' : ''}Nhà mình chưa có bảo hiểm</button>` : ''}</div>`,
+    });
+    sh.body.addEventListener('click', (e) => {
+      const r = e.target.closest('[data-ins]'); if (r) { sh.close(); setTimeout(() => insuranceForm(D.recurring(r.dataset.ins)), 120); return; }
+      if (e.target.closest('[data-add]')) { sh.close(); setTimeout(() => insuranceForm(null), 120); return; }
+      const sp = e.target.closest('[data-split]'); if (sp) { sh.close(); setTimeout(() => runSplit(ctx, sp.dataset.split, {}), 120); return; }
+      const no = e.target.closest('[data-split-no]'); if (no) { dismissSplit(store, D, no.dataset.splitNo); no.closest('[data-split-box]')?.remove(); return; }
+      if (e.target.closest('[data-none]')) { D.saveProfile({ noInsurance: !p.noInsurance }); sh.close(); ui.toast('Đã ghi nhận', { type: 'ok' }); }
     });
   }
-  function insuranceForm(ins) {
-    const x = ins ? { ...ins } : { id: rid('ins'), name: '', kind: 'nhan-tho', memberIds: ['me'], premium: 0, freq: 'year', renewDate: null, coverage: null, recurringId: null };
-    let remind = !ins;
-    const mems = D.members();
-    const { form } = formSheet({
-      title: ins ? 'Sửa bảo hiểm' : 'Bảo hiểm mới',
-      html: `${chipGroup('kind', INS_KINDS, x.kind, { label: 'Loại' })}
-        ${textField('i-name', 'Tên hợp đồng', x.name, { placeholder: 'VD: Nhân thọ Prudential' })}
-        ${mems.length > 1 ? chipGroup('mem', mems.map((m) => ({ id: m.id, name: m.name, icon: m.icon })), x.memberIds, { multi: true, label: 'Người được bảo hiểm' }) : ''}
-        ${moneyField('i-prem', 'Phí mỗi kỳ', x.premium)}
-        ${chipGroup('freq', PAY_FREQ, x.freq, { label: 'Đóng theo' })}
-        <div class="field"><label for="i-renew">Ngày đóng phí / tái tục tiếp theo</label><input id="i-renew" class="input" type="date" value="${esc(x.renewDate || '')}"></div>
-        ${!x.recurringId ? `<div class="row pf-switch-row"><span class="row__main"><span class="row__title">Nhắc đóng phí</span><span class="row__sub">Tạo khoản định kỳ</span></span>${switchHTML('remind', remind, 'Nhắc đóng phí')}</div>` : ''}`,
-      onSave: (f) => {
-        x.name = val(f, '#i-name') || `Bảo hiểm ${INS_KINDS.find((k) => k.id === x.kind)?.name || ''}`.trim(); x.premium = getPrem(); x.renewDate = val(f, '#i-renew') || null;
-        if (remind && !x.recurringId && x.premium && x.renewDate) {
-          const rd = x.renewDate;
-          const r = D.saveRecurring({ type: 'chi', name: x.name, kind: 'insurance', amount: x.premium, amountVaries: false, categoryId: 'bao-hiem', accountId: store.settings().defaultAccountId || store.settings().defaultSourceId || null,
-            forWho: x.memberIds?.length === 1 ? x.memberIds[0] : null, necessity: 'thiet-yeu', freq: x.freq, interval: 1, day: Number(rd.slice(8, 10)), month: Number(rd.slice(5, 7)), startDate: ymd(new Date()), endDate: null,
-            remindDaysBefore: Math.max(7, store.settings().reminders?.daysBefore ?? 2), autoLog: 'ask', lastLoggedDue: null, skipped: [], usage: null, usageAskedAt: null, active: true });
-          x.recurringId = r?.id || null;
-        }
-        const list = [...(D.profile().insurances || [])]; const i = list.findIndex((y) => y.id === x.id);
-        if (i >= 0) list[i] = x; else list.push(x);
-        D.saveProfile({ insurances: list, noInsurance: false }); return true;
-      },
-      onDelete: ins ? () => D.saveProfile({ insurances: (D.profile().insurances || []).filter((y) => y.id !== x.id) }) : null, deleteLabel: 'Xoá hợp đồng',
-    });
-    const getPrem = moneyIn(form, '#i-prem');
-    bindChips(form, 'kind', (v) => { x.kind = v; });
-    bindChips(form, 'freq', (v) => { x.freq = v; });
-    bindChips(form, 'mem', (v) => { x.memberIds = v; });
-    form.querySelector('[data-switch="remind"]')?.addEventListener('click', (e) => { remind = !remind; e.currentTarget.setAttribute('aria-checked', String(remind)); });
+  function insuranceForm(r) {
+    const pre = r ? null : { ...prefillFromTemplate(store, 'bao-hiem'), name: '', kind: 'insurance', categoryId: 'bao-hiem' };
+    editRecurring(ctx, r, pre, { insurance: true, onSaved: () => { if (D.profile().noInsurance) D.saveProfile({ noInsurance: false }); } });
   }
 
   // --- thói quen
