@@ -1297,7 +1297,8 @@ export function spendPlan(ym = todayStr().slice(0, 7), now = new Date()) {
   const total = state.budgets.find((b) => b.scope === 'total' && Number(b.amount) > 0);
   if (total) { limit = Number(total.amount); source = 'budget'; }
   else if (base > 0) {
-    const jars = (f?.buckets || []).filter((b) => !isSavingBucket(b)).reduce((a, b) => a + budgetFor(b, base), 0);
+    // hũ có 'tiet-kiem' (kể cả hũ gộp như 50/30/20 'Tiết kiệm & trả nợ') không tính là tiền tiêu được
+    const jars = (f?.buckets || []).filter((b) => !isSavingBucket(b) && !(b.categoryIds || []).includes('tiet-kiem')).reduce((a, b) => a + budgetFor(b, base), 0);
     if (jars > 0) { limit = jars; source = 'jars'; }
     else {
       const need = goals({ status: 'active' }).reduce((a, g) => a + (Number(g.monthlyNeed) || 0), 0);

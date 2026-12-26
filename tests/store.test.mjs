@@ -476,6 +476,11 @@ check('H3/NT-05: spendPlan thu 45tr, hũ tiết kiệm 20%, 26/12 → perDay = 4
   assert.equal(p.perDay, Math.round((45e6 * 0.8 - p.unpaid) / 6));
   assert.notEqual(p.perDay, 7.5e6); assert.equal(p.over, false); assert.equal(p.enoughData, true);
 });
+check('R2/NT-05: công thức 50/30/20 (hũ "Tiết kiệm & trả nợ" gộp) → có thể tiêu = 80% thu nhập', () => {
+  store.importJSON(MIN({ settings: { activeFormulaId: 'preset-50-30-20', onboarded: true }, profile: { incomes: [{ id: 'i', name: 'Lương', amount: 45e6 }] } }));
+  const p = store.spendPlan('2026-12', new Date(2026, 11, 26));
+  assert.equal(p.limit, 36e6); assert.equal(p.perDay, 6e6); assert.notEqual(p.perDay, 7.5e6);
+});
 check('H3: spendPlan trừ định kỳ chưa trả; khoản kỳ 6 tháng chỉ tính 1 tháng', () => {
   store.importJSON(MIN({ profile: { incomes: [{ id: 'i', name: 'Lương', amount: 45e6 }] } }));
   store.saveRecurring({ name: 'Internet', amount: 300000, categoryId: 'hoa-don', freq: 'month', day: 28, startDate: '2026-01-28' });
