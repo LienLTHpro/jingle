@@ -4,6 +4,9 @@ import { escapeHTML, money, moneyShort } from '../format.js';
 import { icon } from '../ui.js';
 import { GOAL_TYPES, BUCKET_COLORS } from '../data/presets.js';
 import { parseAmount } from '../parser.js';
+import { attachMoneyInput, setParser } from '../money-input.js';
+
+setParser(parseAmount);
 
 const esc = escapeHTML;
 const rid = (p = 'b') => p + '-' + Math.random().toString(36).slice(2, 8) + Date.now().toString(36).slice(-3);
@@ -56,46 +59,11 @@ const nf = new Intl.NumberFormat('vi-VN');
 export function fmtMoneyInput(n) { return n ? nf.format(n) : ''; }
 
 /**
- * Gắn định dạng tiền cho ô nhập: tự chèn dấu chấm khi gõ số, gọi onChange(số).
- * Gõ kèm chữ ("45tr") thì giữ nguyên chữ người dùng gõ, hiện xem trước "= 45.000.000đ" ngay dưới ô,
- * rời ô thì đổi thành số đã định dạng.
+ * Gắn ô tiền dùng chung (js/money-input.js, 2.2): định dạng nghìn khi gõ mà vẫn giữ con trỏ đúng chỗ,
+ * hiểu "45tr", "3tr5", "500k", thanh phụ "000 · ×1.000 · ×1 triệu" và dòng đọc số. Gọi onChange(số).
  */
-export function bindMoneyInput(input, onChange) {
-  input.setAttribute('inputmode', 'numeric');
-  input.setAttribute('autocomplete', 'off');
-  let pv = null;
-  const preview = (txt, bad) => {
-    if (!pv) {
-      pv = document.createElement('p');
-      pv.className = 'money-preview';
-      pv.setAttribute('aria-live', 'polite');
-      const host = input.closest('.pf-money, .ob-money, .ob-q__box, .fx-value__box, .pf-ob-money') || input;
-      host.insertAdjacentElement('afterend', pv);
-    }
-    pv.textContent = txt; pv.hidden = !txt; pv.classList.toggle('is-bad', !!bad);
-  };
-  input.addEventListener('input', () => {
-    const raw = input.value;
-    if (HAS_WORD.test(raw)) {
-      const n = parseMoney(raw);
-      preview(n ? `= ${nf.format(n)}đ` : 'Chưa hiểu số tiền, VD: 45tr, 3tr5, 500k', !n);
-      onChange?.(n);
-      return;
-    }
-    if (pv) preview('');
-    const fromEnd = raw.length - (input.selectionEnd ?? raw.length);
-    const n = parseMoney(raw);
-    input.value = fmtMoneyInput(n);
-    const pos = Math.max(0, input.value.length - fromEnd);
-    try { input.setSelectionRange(pos, pos); } catch { /* bỏ qua */ }
-    onChange?.(n);
-  });
-  input.addEventListener('blur', () => {
-    if (!HAS_WORD.test(input.value)) return;
-    const n = parseMoney(input.value);
-    // giữ dòng xem trước khi rời ô: ẩn đi sẽ làm bố cục nhảy lên và chạm kế tiếp (VD chip chu kỳ) trượt sang chỗ khác
-    if (n) input.value = fmtMoneyInput(n);
-  });
+export function bindMoneyInput(input, onChange, opts = {}) {
+  return attachMoneyInput(input, { onChange, ...opts });
 }
 
 // ---------------------------------------------------------------- mã hóa chia sẻ
@@ -317,6 +285,11 @@ export function mountEditor(host, ctx, initial, opts = {}) {
           <button class="btn btn--primary" data-act="use">${icon('check', 20)} Lưu và dùng ngay</button>
         </div>
       </div>`;
+    // 2.2: ô số tiền của hũ dùng ô tiền chung (giữ con trỏ khi sửa giữa chuỗi)
+    host.querySelectorAll('[data-b]').forEach((card) => {
+      const b = bucketById(card.dataset.b); const inp = card.querySelector('[data-f="value"]');
+      if (b && inp && b.mode === 'amount') attachMoneyInput(inp, { tools: false });
+    });
     window.scrollTo(0, y);
   }
 
@@ -411,7 +384,7 @@ export function mountEditor(host, ctx, initial, opts = {}) {
       box.value = b.mode === 'amount' ? fmtMoneyInput(b.value) : b.value;
     } else if (f === 'value') {
       if (b.mode === 'amount') {
-        const n = parseMoney(t.value); b.value = n; if (!/[a-zà-ỹđ]/i.test(t.value)) t.value = fmtMoneyInput(n);
+        const n = parseMoney(t.value); b.value = n; // ô tiền chung đã định dạng và đặt con trỏ
         const r = card.querySelector('[data-f="range"]'); if (n > Number(r.max)) r.max = String(amountMax(b)); r.value = n;
       } else {
         let v = parseFloat(String(t.value).replace(',', '.'));

@@ -277,3 +277,20 @@ body.has-sheet .toast-wrap { bottom: calc(var(--safe-bottom) + var(--sheet-foot-
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 1ms !important; transition-duration: 1ms !important; }
 }
+
+/* ---------------------------------------------------------------- 2.2: ô tiền dùng chung (js/money-input.js)
+   Dòng phụ dưới ô: trái là dòng đọc số "= sáu triệu đồng", phải là nút nhập nhanh "000 · ×1.000 · ×1 triệu".
+   Dòng giữ chỗ sau khi rời ô (nút chỉ ẩn bằng visibility) để bố cục không nhảy làm chạm kế tiếp trượt. */
+.money-aid { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); min-height: 36px; margin: 4px 2px 0; flex-wrap: wrap; }
+.money-aid__read { flex: 1 1 140px; min-width: 0; font-size: var(--fs-xs); color: var(--ink-3); line-height: 1.35; }
+.money-aid__read.is-bad { color: var(--warn-ink); }
+.money-aid__tools { display: inline-flex; gap: 6px; visibility: hidden; }
+.money-aid.is-on .money-aid__tools { visibility: visible; }
+.money-aid__btn {
+  position: relative; min-height: 30px; padding: 0 10px; border-radius: var(--r-pill); border: 1px solid var(--line-strong);
+  background: var(--surface-2); color: var(--ink); font-size: var(--fs-sm); font-weight: var(--fw-medium); font-variant-numeric: tabular-nums;
+}
+.money-aid__btn::after { content: ''; position: absolute; left: 50%; top: 50%; width: max(100%, 44px); height: 44px; transform: translate(-50%, -50%); }
+.money-aid__btn:active { background: var(--select-bg); color: var(--select-ink); }
+.cap-amt + .money-aid { justify-content: center; text-align: center; }
+.cap-amt + .money-aid .money-aid__read { flex-basis: 100%; }

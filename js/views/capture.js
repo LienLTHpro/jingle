@@ -4,6 +4,7 @@
 import { money, moneyShort, dateLabel, dateVN, escapeHTML } from '../format.js';
 import { NECESSITY, MOODS, RELATIONS, ASK_WHO_CATS, LIKELY_RECURRING_CATS, VAGUE_NECESSITY_CATS, FREQS, SPREAD_HINT_CATS } from '../data/presets.js';
 import * as voice from '../voice.js';
+import { attachMoneyInput } from '../money-input.js';
 
 const pad = (n) => String(n).padStart(2, '0');
 const today = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -672,7 +673,7 @@ function renderConfirm(ctx, box, { draft, meta, raw, input, photo, missing, edit
   // ---------- Số tiền ----------
   function showAmount() {
     const v = Number(draft.amount) || 0;
-    amt.value = v ? nf.format(v) : '';
+    if (amtCtl) amtCtl.set(v); else amt.value = v ? nf.format(v) : '';
     fitAmount();
   }
   const sizer = $('[data-sizer]');
@@ -688,14 +689,15 @@ function renderConfirm(ctx, box, { draft, meta, raw, input, photo, missing, edit
     if (draft.split) draft.split = resplit(draft.split, Number(draft.amount) || 0);
     renderAmtChips(); renderPills(); refresh();
   }
-  amt.addEventListener('input', () => {
-    const d = digits(amt.value).replace(/^0+/, '').slice(0, 13);
-    draft.amount = d ? Number(d) : null;
-    amt.value = d ? nf.format(Number(d)) : '';
-    try { amt.setSelectionRange(amt.value.length, amt.value.length); } catch { /* bỏ qua */ }
-    fitAmount();
-    if (draft.amount) answered.add('amount');
-    amountChanged();
+  // 2.2: ô tiền dùng chung — sửa được ở chữ số bất kỳ, con trỏ không nhảy về cuối
+  const amtCtl = attachMoneyInput(amt, {
+    host: amtWrap,
+    onChange: (n) => {
+      draft.amount = n || null;
+      fitAmount();
+      if (draft.amount) answered.add('amount');
+      amountChanged();
+    },
   });
   amt.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); amt.blur(); } });
   amt.addEventListener('focus', () => amtWrap.classList.add('is-focus'));
