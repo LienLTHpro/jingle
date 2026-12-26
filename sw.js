@@ -1,13 +1,13 @@
-// Service worker Jingle — offline-first cho khung app.
+// Service worker Kipi — offline-first cho khung app.
 // Đổi VERSION mỗi lần phát hành để máy người dùng tải bản mới và xóa cache cũ.
-const VERSION = 'jingle-v2.2.0';
+const VERSION = 'kipi-v2.3.0';
 const SHELL_CACHE = `${VERSION}-shell`;
 const RUNTIME_CACHE = `${VERSION}-runtime`;
-const FONT_CACHE = 'jingle-fonts-v1';   // font ít đổi, giữ qua các phiên bản
-const CDN_CACHE = 'jingle-cdn-v1';      // tesseract.js + dữ liệu ngôn ngữ (~10MB), giữ qua các phiên bản
+const FONT_CACHE = 'kipi-fonts-v1';    // font ít đổi, giữ qua các phiên bản
+const CDN_CACHE = 'kipi-cdn-v1';       // tesseract.js + dữ liệu ngôn ngữ (~10MB), giữ qua các phiên bản
 const KEEP = new Set([SHELL_CACHE, RUNTIME_CACHE, FONT_CACHE, CDN_CACHE]);
 
-// Đường dẫn tương đối theo vị trí sw.js (chạy dưới /jingle/ trên GitHub Pages).
+// Đường dẫn tương đối theo vị trí sw.js (chạy dưới /jingle/ trên GitHub Pages: đường dẫn kho giữ tên cũ để app đã cài không mất).
 // Toàn bộ file khung (kiểm bằng `ls icons css js js/data js/views data`). KHÔNG cache tests/ (NT-17).
 const SHELL = [
   './',
@@ -27,6 +27,7 @@ const SHELL = [
   './css/settings.css',
   './css/tokens.css',
   './js/analysis.js',
+  './js/brand.js',
   './js/app.js',
   './js/charts.js',
   './js/format.js',
@@ -77,7 +78,7 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil((async () => {
     const names = await caches.keys();
-    await Promise.all(names.filter((n) => n.startsWith('jingle') && !KEEP.has(n)).map((n) => caches.delete(n)));
+    await Promise.all(names.filter((n) => (n.startsWith('kipi') || n.startsWith('jingle')) && !KEEP.has(n)).map((n) => caches.delete(n)));
     if (self.registration.navigationPreload) { try { await self.registration.navigationPreload.enable(); } catch { /* bỏ qua */ } }
     await self.clients.claim();
   })());
@@ -118,7 +119,7 @@ async function networkFirstPage(event) {
   } catch {
     const c = await caches.open(SHELL_CACHE);
     return (await c.match('./index.html')) || (await c.match('./')) ||
-      new Response('<meta charset="utf-8"><p style="font-family:sans-serif;padding:24px">Jingle đang ngoại tuyến. Bạn kết nối mạng rồi mở lại nhé.</p>',
+      new Response('<meta charset="utf-8"><p style="font-family:sans-serif;padding:24px">Kipi đang ngoại tuyến. Bạn kết nối mạng rồi mở lại nhé.</p>',
         { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
   }
 }
