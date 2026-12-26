@@ -944,6 +944,8 @@ function buildTx(p, { guessed } = {}) {
     ...rest, accountId: rest.accountId || rest.sourceId || s.defaultAccountId, createdAt: new Date().toISOString(),
   }, s);
   tx.amount = amount;
+  // ghi chú chỉ là con số ("10000000", "10 000 000đ") không phải ghi chú: để trống, không làm khóa học thói quen
+  if (typeof tx.note === 'string' && /^[\s\d.,]*\d[\s\d.,]*(k|đ|d|tr|vnd|vnđ|đồng)?\s*$/i.test(tx.note)) tx.note = '';
   tx.tags = [...new Set((tx.tags || []).map((x) => String(x).toLowerCase().replace(/^#/, '')).filter(Boolean))];
   if (s.activeTag && tx.type === 'chi' && !explicit.has('tags') && !tx.tags.includes(s.activeTag)) { tx.tags.push(s.activeTag); tx.auto.push('tags'); }
   if (tx.type === 'chi' || tx.type === 'thu') {

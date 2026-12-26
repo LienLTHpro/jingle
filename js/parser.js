@@ -434,6 +434,19 @@ function extractAmount(ctx) {
   const reTok = /\d+(?:[.,]\d+)*|[a-z]+|\$/g;
   let m;
   while ((m = reTok.exec(text))) toks.push({ s: m.index, e: m.index + m[0].length, f: m[0] });
+  // Số tách nhóm bằng dấu cách: "10 000 000" = 10.000.000 (không phải "10" và ghi chú "000 000").
+  // Chỉ gộp khi có ≥ 2 nhóm 3 chữ số, hoặc 1 nhóm "000"; nhóm cuối không có đơn vị k/tr/nghìn… theo sau ("2 700k" vẫn là 2 cụm).
+  for (let i = 0; i < toks.length; i++) {
+    if (!/^\d{1,3}$/.test(toks[i].f)) continue;
+    let j = i;
+    while (j + 1 < toks.length && /^\d{3}$/.test(toks[j + 1].f) && text.slice(toks[j].e, toks[j + 1].s) === ' ') j++;
+    const groups = j - i;
+    if (!groups || !(groups >= 2 || toks[j].f === '000')) continue;
+    const nxt = toks[j + 1];
+    if (nxt && /^[a-z]+$/.test(nxt.f) && BIG[nxt.f] && /^\s*$/.test(text.slice(toks[j].e, nxt.s))) continue;
+    const merged = { s: toks[i].s, e: toks[j].e, f: toks.slice(i, j + 1).map((t) => t.f).join('.') };
+    toks.splice(i, j - i + 1, merged);
+  }
 
   // Gom các token liền nhau thành cụm số tiền
   const runs = [];
@@ -739,6 +752,7 @@ function buildNote(R, F, start, end, holes) {
   if (note && !/[a-zà-ỹđ]/.test(note)) note = note.toLowerCase(); // nội dung VIẾT HOA toàn bộ (tin ngân hàng)
   note = note.split(' ').map((w) => (ACRONYMS.has(w.toLowerCase()) || /^t\d{1,2}$/i.test(w) ? w.toUpperCase() : w)).join(' ');
   if (note) note = note[0].toUpperCase() + note.slice(1);
+  if (/^[\d\s.,:;+\-–]*$/.test(note)) note = ''; // chỉ còn con số (số dài bị coi là số tài khoản…) → không phải ghi chú
   return note;
 }
 
@@ -859,6 +873,36 @@ const ACCOUNT_CUES = [ // [cụm, loại ví, có bỏ khỏi ghi chú không]
 
 const GIVE_BEFORE = /(?:^|[^a-z0-9])(cho|bieu|tang|bieu cho|mua cho|cua|dua)\s+$/;
 const OUTSIDERS = ['bạn', 'bạn bè', 'đồng nghiệp', 'sếp', 'hàng xóm', 'người ta', 'khách'];
+
+/** Các cụm chỉ người (tên, biệt danh, quan hệ) → id thành viên. */
+function whoCands(members) {
+  const mem = (members || []).filter((m) => m && !m.archived);
+  const cands = [];
+  for (const m of mem) {
+    const names = new Set([m.name, ...(m.aliases || [])].map((x) => String(x || '').toLowerCase().trim()).filter(Boolean));
+    for (const n of names) cands.push({ phrase: n, who: m.isSelf ? 'me' : m.id });
+  }
+  for (const rel of RELATIONS) {
+    if (rel.id === 'khac') continue;
+    const same = rel.id === 'ban-than' ? [{ id: 'me', isSelf: true }] : mem.filter((m) => m.relation === rel.id);
+    let who = same.length === 1 ? (same[0].isSelf ? 'me' : same[0].id) : null;
+    if (rel.id === 'con' && same.length !== 1) who = 'child?';
+    for (const w of rel.words) cands.push({ phrase: w, who, rel: rel.id });
+  }
+  return cands.sort((a, b) => b.phrase.length - a.phrase.length);
+}
+// Người NHẬN khoản thu (INCOME_SCHEDULE_SPEC 2.7): "lương (của) anh Tuấn", "thưởng của vợ", "chồng nhận thưởng", "vợ được thưởng".
+const INCOME_BEFORE = /(?:^|\s)(?:luong|tien luong|thuong|thuong tet|phu cap|luong huu|luong thang \d{1,2})(?: cua)?\s+$/;
+const INCOME_AFTER = /^\s+(?:nhan|duoc nhan|duoc thuong|duoc tra luong|linh|ve luong)(?![a-z])/;
+function incomeRecipient(F, R, members) {
+  for (const c of whoCands(members)) {
+    if (!c.who) continue;
+    for (const h of findPhrase(F, R, c.phrase)) {
+      if (INCOME_BEFORE.test(F.slice(0, h.s)) || INCOME_AFTER.test(F.slice(h.e))) return { forWho: c.who, phrase: R.slice(h.s, h.e) };
+    }
+  }
+  return null;
+}
 
 // Chi cho ai: "cho bé Na", "biếu mẹ", "cả nhà", "cho mình". Trả { forWho, phrase, mask: [s,e][] }.
 function extractForWho(F, R, members) {
@@ -1205,12 +1249,16 @@ export function parseEntry(text, opts = {}) {
   confidence = Math.round(Math.min(1, confidence) * 100) / 100;
 
   const necessityHint = nec ? 'boc-dong' : null;
+  const recv = type === 'thu' && !giver && !fromWho ? incomeRecipient(TF, R, members) : null;
   const out = {
     type, amount, date, time, categoryId, note, purpose, missing, confidence,
     // --- đợt 2.1
     typeGuessed, typeStrength, fromWho, spreadHint,
     // --- bản 2
-    forWho: type === 'thu' || type === 'de-danh' ? null : who.forWho, forWhoPhrase: type === 'thu' || type === 'de-danh' ? null : who.phrase,
+    // khoản thu: giữ NGƯỜI NHẬN ("lương anh Tuấn về 20tr", "chồng nhận thưởng") để khớp nguồn thu (INCOME_SCHEDULE_SPEC 2.7);
+    // người cho/gửi tiền (fromWho) không phải người nhận → null
+    forWho: type === 'de-danh' || (type === 'thu' && (giver || fromWho)) ? null : type === 'thu' ? (recv ? recv.forWho : who.forWho) : who.forWho,
+    forWhoPhrase: type === 'de-danh' || (type === 'thu' && (giver || fromWho)) ? null : type === 'thu' ? (recv ? recv.phrase : who.phrase) : who.phrase,
     place: plc.place, repeat, tags,
     necessityHint, planned: necessityHint ? false : plan ? plan.value : null, mood: mood ? mood.value : null,
     split: spl ? spl.split : null, accountHint: acc ? acc.value : null, goalId: gl.goalId,

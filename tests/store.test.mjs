@@ -942,5 +942,16 @@ check('spreadMonthsOf: học phí theo tháng [8,1] — kỳ T8 chia 5 tháng, k
   const b = store.logRecurring('r-hp', { due: '2027-08-10', date: '2027-08-10' });
   assert.equal(b.spreadMonths, 5);
 });
+check('chỉ con số: học thói quen không áp khi không có ghi chú; ghi chú là con số thì để trống', () => {
+  store.importJSON(MIN());
+  for (let i = 0; i < 3; i++) store.addTransaction({ type: 'chi', amount: 50000, categoryId: 'an-uong', note: 'Phở', date: '2026-12-1' + i });
+  assert.equal(store.suggestFor({ type: 'chi', note: 'Phở' }).patch.categoryId, 'an-uong');
+  assert.equal(store.suggestFor({ type: 'chi', note: '', amount: 1e7 }).patch.categoryId, undefined);
+  assert.equal(store.suggestFor({ type: 'chi', note: '10000000', amount: 1e7 }).patch.categoryId, undefined);
+  const t = store.addTransaction({ type: 'chi', amount: 1e7, note: '10000000', date: '2026-12-20' });
+  assert.equal(t.note, ''); assert.equal(t.categoryId, 'khac-chi');
+  const t2 = store.addTransaction({ type: 'chi', amount: 1e7, note: '10 000 000đ', date: '2026-12-20' });
+  assert.equal(t2.note, '');
+});
 console.log(`\nstore: ${pass} đạt, ${fail} lỗi`);
 if (fail) process.exit(1);

@@ -336,5 +336,39 @@ check('2.2: hạng mục ẩn không được đoán (cắt tóc → không vào
   assert.equal(parseEntry('mua cát mèo 120k', { now: NOW, categories: pet }).categoryId, 'thu-cung');
 });
 
+
+/* ---------- Nhiều nguồn thu (INCOME_SCHEDULE_SPEC 2.7): giữ người nhận khoản thu ---------- */
+const MI = [{ id: 'me', name: 'Li', relation: 'ban-than', isSelf: true, aliases: [] }, { id: 'h', name: 'anh Tuấn', relation: 'vo-chong', aliases: ['tuấn', 'anh tuấn'] }, { id: 'c1', name: 'Uyên', relation: 'con', aliases: ['uyên'] }];
+const inc = (text, exp) => check(`thu: parseEntry("${text}")`, () => {
+  const r = parseEntry(text, { now: NOW, members: MI });
+  for (const [k, v] of Object.entries(exp)) assert.deepEqual(r[k], v, `${k}: nhận ${JSON.stringify(r[k])}, cần ${JSON.stringify(v)}`);
+});
+inc('lương anh Tuấn về 20tr', { type: 'thu', categoryId: 'luong', amount: 20000000, forWho: 'h' });
+inc('chồng nhận thưởng 20 triệu', { type: 'thu', categoryId: 'luong', forWho: 'h' });
+inc('lương của chồng 20tr', { type: 'thu', forWho: 'h' });
+inc('thưởng tết của anh Tuấn 20 triệu', { type: 'thu', categoryId: 'luong', forWho: 'h' });
+inc('lương tôi về 25tr', { type: 'thu', forWho: 'me' });
+inc('nhận lương 20 triệu', { type: 'thu', forWho: null });
+// người cho/gửi không phải người nhận (giữ hành vi cũ)
+inc('anh Tuấn chuyển cho 10 triệu tiền chợ', { type: 'thu', forWho: null, fromWho: 'h' });
+inc('Uyên gửi 1 triệu', { type: 'thu', forWho: null, fromWho: 'c1' });
+inc('mẹ cho 2 triệu', { type: 'thu', forWho: null });
+
+/* ---------- Gõ chỉ một con số: không lấy số làm ghi chú, không đoán hạng mục ---------- */
+for (const t of ['10000000', '10.000.000', '10 000 000', '10000000đ', '  2500000 ', '200']) {
+  check(`chỉ con số "${t}" → note rỗng, categoryId null, missing có category`, () => {
+    const r = parseEntry(t, { now: NOW });
+    assert.equal(r.note, ''); assert.equal(r.categoryId, null); assert.ok(r.missing.includes('category'), JSON.stringify(r.missing));
+    assert.deepEqual(r.categoryCandidates, []);
+  });
+}
+check('"10 000 000" là 10 triệu; "2 700k" vẫn là 700k (không gộp khi có đơn vị)', () => {
+  assert.equal(parseEntry('10 000 000', { now: NOW }).amount, 10000000);
+  assert.equal(parseEntry('tiền nhà 6 500 000', { now: NOW }).amount, 6500000);
+  assert.equal(parseEntry('mua 2 700k', { now: NOW }).amount, 700000);
+});
+check('số rất dài (bị coi là số tài khoản) không thành ghi chú', () => {
+  assert.equal(parseEntry('1000000000', { now: NOW }).note, '');
+});
 console.log(`\nParser: ${pass} đạt, ${fail} trượt (tổng ${pass + fail})`);
 process.exit(fail ? 1 : 0);
