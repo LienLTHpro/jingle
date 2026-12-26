@@ -5,6 +5,7 @@ import { money, moneyShort, dateLabel, dateVN, escapeHTML } from '../format.js';
 import { NECESSITY, MOODS, RELATIONS, ASK_WHO_CATS, LIKELY_RECURRING_CATS, VAGUE_NECESSITY_CATS, FREQS, SPREAD_HINT_CATS } from '../data/presets.js';
 import * as voice from '../voice.js';
 import { attachMoneyInput } from '../money-input.js';
+import { duesOf } from './reports.js';
 
 const pad = (n) => String(n).padStart(2, '0');
 const today = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -350,12 +351,12 @@ function resplit(sp, total) {
 }
 
 /** Điền các trường còn trống từ store.suggestFor; trả về { conf, src } cho từng trường được điền. */
-function applySuggest(store, draft, conf, src) {
+function applySuggest(store, draft, conf, src, skip = []) {
   if (typeof store.suggestFor !== 'function') return;
   let sg;
   try { sg = store.suggestFor(draft); } catch (e) { console.warn(e); return; }
   for (const [f, v] of Object.entries(sg.patch || {})) {
-    if (!isEmpty(draft[f])) continue;
+    if (!isEmpty(draft[f]) || skip.includes(f)) continue;
     if (f === 'categoryId') { const c = store.category(v); if (!c || (draft.type && c.kind !== draft.type)) continue; if (!draft.type) draft.type = c.kind; }
     draft[f] = v;
     if (!draft.auto.includes(f)) draft.auto.push(f);
@@ -363,11 +364,19 @@ function applySuggest(store, draft, conf, src) {
   }
 }
 
+/** Chỉ một con số, không tín hiệu gì khác ("50000", "50k", "2tr"): không tự gán hạng mục, ghi chú để trống. */
+function isBareAmount(r, text) {
+  if (!r || !r.amount || r.categoryId || (r.categoryCandidates || []).length || r.place || r.forWho || r.goalId || r.repeat) return false;
+  if (r.note && digits(r.note).length !== r.note.replace(/\s/g, '').length) return false;
+  return !strip(String(text || '')).replace(/[\d.,\s]+/g, ' ').replace(/\b(k|ng(h|a)in|ngan|tr|trieu|cu|ty|d|dong|vnd|chi|thu|tien)\b/g, ' ').trim();
+}
+
 function draftFromParse(store, r, text, input) {
   const s = store.settings();
+  const bare = isBareAmount(r, text);
   const draft = {
     type: r.type || null, amount: r.amount || null, categoryId: r.categoryId || null,
-    note: r.note || (input === 'photo' ? '' : text.slice(0, 80)), purpose: r.purpose || null,
+    note: bare ? '' : r.note || (input === 'photo' ? '' : text.slice(0, 80)), purpose: r.purpose || null,
     date: r.date || today(), time: r.time || nowHM(),
     accountId: null, toAccountId: null, forWho: null, necessity: null, fixed: null, planned: r.planned ?? null,
     place: r.place || null, tags: [...(r.tags || [])], mood: r.mood || null, split: null, goalId: r.goalId || null,
@@ -379,7 +388,7 @@ function draftFromParse(store, r, text, input) {
   if (draft.type === 'de-danh') draft.categoryId = 'tiet-kiem';
   // NT-25: loại đã học (người dùng từng sửa chi ↔ thu cho câu này) — chỉ khi parser không chắc (không ±, tín hiệu < 3)
   const parserType = draft.type;
-  if (typeof store.learnedType === 'function' && !(r.typeStrength >= 3)) {
+  if (typeof store.learnedType === 'function' && !(r.typeStrength >= 3) && !bare) {
     try {
       const lt = store.learnedType(r.note || text);
       if (lt && lt !== draft.type) {
@@ -404,14 +413,77 @@ function draftFromParse(store, r, text, input) {
       if (recMatch) { draft.recurringId = recMatch.recurring.id; draft.auto.push('recurringId'); }
     } catch { /* bỏ qua */ }
   }
-  applySuggest(store, draft, conf, src);
+  applySuggest(store, draft, conf, src, bare ? ['categoryId'] : []);
+  // Khoản thu: khớp nguồn thu (Gói A store.matchIncomeDue; hòa điểm → hỏi "Lương của ai?")
+  let incMatch = null, incTie = null;
+  if (draft.type === 'thu' && draft.amount) {
+    try { ({ match: incMatch, tie: incTie } = findIncome(store, draft)); } catch (e) { console.warn('matchIncome', e); }
+    if (incMatch) { draft.incomeId = incMatch.income.id; draft.incomeDue = incMatch.due; }
+  }
   if (draft.type === 'de-danh') { draft.forWho = null; draft.necessity = null; draft.auto = draft.auto.filter((f) => !['forWho', 'necessity', 'categoryId'].includes(f)); }
   if (!draft.accountId) draft.accountId = s.defaultAccountId || s.defaultSourceId || s.sources?.[0]?.id || null;
   const guessed = {};
   draft.auto.forEach((f) => { guessed[f] = draft[f]; });
   if (parserType) guessed.type = parserType; // để store học khi người dùng đổi loại (NT-25)
   return { draft, meta: { conf, src, guessed, parsed, childAmbiguous: r.forWho === 'child?', cands: r.categoryCandidates || [], forWhoPhrase: r.forWhoPhrase || null,
-    typeGuessed: !!r.typeGuessed, spreadHint: r.spreadHint || null, recMatch } };
+    typeGuessed: !!r.typeGuessed, spreadHint: r.spreadHint || null, recMatch, incMatch, incTie, noCatGuess: bare } };
+}
+
+// ---------- Khớp khoản thu với nguồn thu (đặc tả 2.7) ----------
+const foldTxt = (t) => strip(String(t || '')).replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+function incomeList(store) {
+  try { if (typeof store.incomes === 'function') return store.incomes({ active: true }) || []; } catch { /* bỏ qua */ }
+  return ((store.profile?.() || {}).incomes || []).filter((x) => x.active !== false && Number(x.amount) > 0);
+}
+/** Ứng viên chấm điểm: số tiền +3 · tên +3 · hạng mục +2 · ví +2 · người nhận +2; cửa sổ ±10 ngày (thưởng, theo tháng, một lần ±30). */
+function incomeCandidates(store, draft) {
+  const date = draft.date || today();
+  const amt = Number(draft.amount) || 0;
+  const nk = foldTxt(draft.note);
+  // người nhận: parser (forWho) hoặc tên/biệt danh thành viên trong ghi chú ("lương anh Tuấn về 20tr")
+  let who = draft.forWho || null;
+  if (!who && nk) {
+    for (const m of (store.members?.() || [])) {
+      if (m.isSelf || m.archived) continue;
+      const names = [m.name, ...(m.aliases || [])].map(foldTxt).filter((x) => x.length >= 2);
+      if (names.some((n) => ` ${nk} `.includes(` ${n} `))) { who = m.id; break; }
+    }
+  }
+  const out = [];
+  for (const inc of incomeList(store)) {
+    const w = (inc.freq || 'month') === 'month' && Math.max(1, Number(inc.interval) || 1) === 1 && !['thuong', 'luong-13'].includes(inc.incomeKind) ? 10 : 30;
+    const d0 = new Date(date); const lo = new Date(d0); lo.setDate(lo.getDate() - w); const hi = new Date(d0); hi.setDate(hi.getDate() + w);
+    const dues = duesOf(inc, today(lo), today(hi), 'in').filter((d) => !((inc.lastLoggedDue && d <= inc.lastLoggedDue) || (inc.skipped || []).includes(d)));
+    if (!dues.length) continue;
+    const due = dues.sort((a, b) => Math.abs(new Date(a) - d0) - Math.abs(new Date(b) - d0))[0];
+    let score = 0;
+    const a = Number(inc.amount) || 0;
+    if ((a > 0 && Math.abs(amt - a) <= a * 0.2) || (inc.amountMin != null && inc.amountMax != null && amt >= inc.amountMin && amt <= inc.amountMax)) score += 3;
+    const toks = foldTxt(inc.name).split(' ').filter((t) => t && !['cua', 'toi', 'chi', 'anh', 'em', 'nha'].includes(t));
+    const nks = new Set(nk.split(' '));
+    if (nk && toks.length && toks.filter((t) => nks.has(t)).length / toks.length >= 0.6 && toks.filter((t) => nks.has(t)).length >= Math.min(2, toks.length)) score += 3;
+    if (draft.categoryId && inc.categoryId === draft.categoryId) score += 2;
+    if (draft.accountId && inc.accountId && inc.accountId === draft.accountId) score += 2;
+    if (inc.memberId && who === inc.memberId) score += 2;
+    out.push({ income: inc, due, score, dist: Math.abs(new Date(due) - d0) });
+  }
+  return out.filter((c) => c.score >= 4).sort((x, y) => y.score - x.score || x.dist - y.dist);
+}
+function findIncome(store, draft) {
+  const api = typeof store.matchIncomeDue === 'function';
+  if (api) {
+    // Gói A: store chấm điểm (2.7); hòa điểm thì store.incomeMatchCandidates trả các nguồn đang hòa
+    const m = store.matchIncomeDue(draft);
+    if (m && m.income) return { match: m, tie: null };
+    const t = typeof store.incomeMatchCandidates === 'function' ? store.incomeMatchCandidates(draft) || [] : [];
+    if (t.length > 1) return { match: null, tie: t.map((c) => ({ income: c.income, due: c.due })) };
+    if (typeof store.incomeMatchCandidates === 'function') return { match: null, tie: null };
+  }
+  const c = incomeCandidates(store, draft);
+  if (!c.length) return { match: null, tie: null };
+  const top = c.filter((x) => x.score === c[0].score && x.dist === c[0].dist);
+  if (top.length > 1) return { match: null, tie: top };
+  return { match: api ? null : { income: c[0].income, due: c[0].due }, tie: null };
 }
 
 // ======================================================================
@@ -426,7 +498,7 @@ export function openEditor(ctx, tx) {
     forWho: tx.forWho ?? null, necessity: tx.necessity ?? null, fixed: tx.fixed ?? null, planned: tx.planned ?? null,
     place: tx.place ?? null, tags: [...(tx.tags || [])], mood: tx.mood ?? null, split: tx.split ? JSON.parse(JSON.stringify(tx.split)) : null,
     goalId: tx.goalId ?? null, recurringId: tx.recurringId ?? null, repeat: null, auto: [...(tx.auto || [])],
-    spreadMonths: tx.spreadMonths ?? null,
+    spreadMonths: tx.spreadMonths ?? null, incomeId: tx.incomeId ?? null, incomeDue: tx.incomeDue ?? null,
   };
   renderConfirm(ctx, shell.box, {
     draft, meta: { conf: {}, src: {}, guessed: {}, parsed: new Set(), cands: [] },
@@ -512,6 +584,7 @@ function renderConfirm(ctx, box, { draft, meta, raw, input, photo, missing, edit
         <span class="cap-amt__sizer" data-sizer aria-hidden="true"></span>
       </div>
       <div class="chips cap-amt__chips" data-amtchips hidden></div>
+      <div class="cap-match" data-match hidden></div>
 
       <button type="button" class="cap-limit" data-limit hidden></button>
 
@@ -560,6 +633,8 @@ function renderConfirm(ctx, box, { draft, meta, raw, input, photo, missing, edit
   const spreadEl = $('[data-spread]');
   const saveBtn = $('[data-save]');
   const againBtn = $('[data-again]');
+  const matchEl = $('[data-match]');
+  let incomeUnlinked = false;
 
   // ---------- tiện ích ----------
   function touch(f) {
@@ -589,7 +664,7 @@ function renderConfirm(ctx, box, { draft, meta, raw, input, photo, missing, edit
       draft.auto = draft.auto.filter((x) => x !== f);
       delete meta.conf[f]; delete meta.src[f];
     }
-    applySuggest(store, draft, meta.conf, meta.src);
+    applySuggest(store, draft, meta.conf, meta.src, meta.noCatGuess && !touched.has('categoryId') ? ['categoryId'] : []);
     draft.auto.forEach((f) => { if (!(f in meta.guessed)) meta.guessed[f] = draft[f]; });
   }
 
@@ -1041,6 +1116,30 @@ function renderConfirm(ctx, box, { draft, meta, raw, input, photo, missing, edit
   noteEl.addEventListener('input', () => { draft.note = noteEl.value; });
   noteEl.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); noteEl.blur(); } });
 
+  // ---------- Khoản thu khớp nguồn thu: "✓ Lương anh Tuấn · kỳ 10/1 · Bỏ khớp" ----------
+  function incomeWho(inc) {
+    const id = inc.memberId || 'me';
+    if (id === 'me') return 'Tôi';
+    if (id === 'ca-nha') return 'Cả nhà';
+    return store.member?.(id)?.name || inc.name || 'Người khác';
+  }
+  function incomeById(id) {
+    if (!id) return null;
+    try { if (typeof store.income === 'function') { const x = store.income(id); if (x) return x; } } catch { /* bỏ qua */ }
+    return ((store.profile?.() || {}).incomes || []).find((x) => x.id === id) || null;
+  }
+  function renderMatch() {
+    const inc = draft.type === 'thu' ? incomeById(draft.incomeId) : null;
+    matchEl.hidden = !inc;
+    if (!inc) { matchEl.innerHTML = ''; return; }
+    const d = draft.incomeDue;
+    matchEl.innerHTML = `<span class="cap-match__chip"><span aria-hidden="true">✓</span><span class="cap-match__t">${escapeHTML(inc.name || 'Nguồn thu')}${d ? ` · kỳ ${Number(d.slice(8, 10))}/${Number(d.slice(5, 7))}` : ''}</span></span>
+      ${editTx ? '' : '<button type="button" class="cap-match__x" data-unmatch>Bỏ khớp</button>'}`;
+    matchEl.querySelector('[data-unmatch]')?.addEventListener('click', () => {
+      draft.incomeId = null; draft.incomeDue = null; incomeUnlinked = true; touch('incomeId'); ui.vibrate(6); renderMatch(); refresh();
+    });
+  }
+
   // ---------- Hạn mức: 1 dòng, lấy hũ / ngân sách nặng nhất ----------
   let limitOpen = false;
   function limitItems() {
@@ -1099,9 +1198,17 @@ function renderConfirm(ctx, box, { draft, meta, raw, input, photo, missing, edit
     if (V2 && !editTx && meta.recMatch && ok('recMatch') && draft.recurringId === meta.recMatch.recurring.id && !touched.has('recurringId')) {
       const r = meta.recMatch.recurring;
       const due = meta.recMatch.due;
-      const when = due ? (r.freq === 'year' ? ` năm ${due.slice(0, 4)}` : r.freq === 'week' ? ` (hạn ${dateLabel(due)})` : ` tháng ${Number(due.slice(5, 7))}`) : ' kỳ này';
-      return { id: 'recMatch', free: true, q: `Đánh dấu đã trả ${r.name}${when}?`, opts: [{ v: true, label: 'Đã trả', ic: '✓' }, { v: false, label: 'Không phải khoản này' }],
+      const monthly = (r.freq || 'month') === 'month' && Math.max(1, Number(r.interval) || 1) === 1 && !(r.days || []).length;
+      const when = due ? (r.freq === 'week' ? ` (hạn ${dateLabel(due)})` : monthly ? ` tháng ${Number(due.slice(5, 7))}` : ` kỳ ${Number(due.slice(8, 10))}/${Number(due.slice(5, 7))}`) : ' kỳ này';
+      return { id: 'recMatch', free: true, q: `Đánh dấu đã đóng ${r.name}${when}?`, opts: [{ v: true, label: 'Đã đóng', ic: '✓' }, { v: false, label: 'Không phải khoản này' }],
         apply: (v) => { if (!v) draft.recurringId = null; touch('recurringId'); renderPills(); } };
+    }
+    // Khoản thu hòa điểm giữa 2 nguồn (cùng số tiền, cùng ngày): hỏi 1 chạm "Lương của ai?"
+    if (!editTx && draft.type === 'thu' && meta.incTie && !draft.incomeId && !incomeUnlinked && ok('incTie')) {
+      const allLuong = meta.incTie.every((c) => ['luong', undefined, null].includes(c.income.incomeKind) && (c.income.categoryId || 'luong') === 'luong');
+      return { id: 'incTie', free: true, q: `${allLuong ? 'Lương' : 'Khoản thu này'} của ai?`,
+        opts: meta.incTie.map((c, i) => ({ v: i, label: incomeWho(c.income), ic: whoIcon(c.income.memberId || 'me') })),
+        apply: (i) => { const c = meta.incTie[i]; draft.incomeId = c.income.id; draft.incomeDue = c.due; if (c.income.memberId) draft.forWho = c.income.memberId; renderMatch(); } };
     }
     if (!V2 || optShown >= qLimit || draft.type !== 'chi' || !draft.categoryId) return null;
     // 1. chi cho ai
@@ -1197,6 +1304,7 @@ function renderConfirm(ctx, box, { draft, meta, raw, input, photo, missing, edit
     return true;
   }
   function refresh() {
+    renderMatch();
     renderAsk();
     renderLimit();
     const ok = canSave();
@@ -1225,6 +1333,7 @@ function renderConfirm(ctx, box, { draft, meta, raw, input, photo, missing, edit
       fixed: draft.fixed ?? null, planned: chi ? draft.planned ?? null : null, place: draft.place || null,
       tags: draft.tags || [], mood: chi ? draft.mood ?? null : null, split: sp, goalId: draft.goalId || null,
       recurringId: draft.recurringId || null, auto: (draft.auto || []).filter((f) => !touched.has(f)),
+      ...(draft.type === 'thu' ? { incomeId: draft.incomeId || null, incomeDue: draft.incomeId ? draft.incomeDue || null : null, ...(incomeUnlinked ? { noIncomeMatch: true } : {}) } : {}),
     };
   }
   /** NT-10: lưu thất bại (bộ nhớ đầy…) thì không báo "Đã ghi" — app.js hiện toast lỗi. */
@@ -1243,6 +1352,8 @@ function renderConfirm(ctx, box, { draft, meta, raw, input, photo, missing, edit
       if (!Number(draft.amount)) { amt.focus(); amtWrap.classList.remove('is-shake'); void amtWrap.offsetWidth; amtWrap.classList.add('is-shake'); }
       return;
     }
+    // khoản chỉ có số tiền: phải chọn hạng mục trước khi lưu (không tự gán)
+    if (meta.noCatGuess && !draft.categoryId && (draft.type === 'chi' || draft.type === 'thu')) { $('[data-allcats]')?.click(); return; }
     const p = payload();
     if (editTx) {
       const patch = {};
@@ -1275,11 +1386,24 @@ function renderConfirm(ctx, box, { draft, meta, raw, input, photo, missing, edit
       console.warn(e); ui.toast('Chưa lưu được: số tiền không hợp lệ', { type: 'danger' }); return;
     }
     const createdRec = V2 && store.recurrings && store.recurrings().length > recBefore ? tx.recurringId : null;
+    // store chưa có matchIncomeDue (trước Gói A): tự đánh dấu kỳ đã nhận của nguồn thu
+    let incPrev;
+    if (p.incomeId && p.incomeDue && typeof store.matchIncomeDue !== 'function') {
+      const inc = incomeById(p.incomeId);
+      if (inc && (!inc.lastLoggedDue || p.incomeDue > inc.lastLoggedDue)) {
+        incPrev = inc.lastLoggedDue ?? null;
+        store.saveProfile({ incomes: (store.profile().incomes || []).map((x) => (x.id === inc.id ? { ...x, lastLoggedDue: p.incomeDue } : x)) });
+      }
+    }
     ui.vibrate(15);
     if (saveFailed()) { onSaved(false); return; }
     ui.toast(toastText(p) + (createdRec ? ' · 🔁 đã đặt lặp lại' : ''), {
       type: 'ok', action: 'Hoàn tác', duration: 4500,
-      onAction: () => { store.deleteTransaction(tx.id); if (createdRec) store.deleteRecurring?.(createdRec); ui.toast('Đã bỏ khoản vừa ghi'); },
+      onAction: () => {
+        store.deleteTransaction(tx.id); if (createdRec) store.deleteRecurring?.(createdRec);
+        if (incPrev !== undefined) store.saveProfile({ incomes: (store.profile().incomes || []).map((x) => (x.id === p.incomeId ? { ...x, lastLoggedDue: incPrev } : x)) });
+        ui.toast('Đã bỏ khoản vừa ghi');
+      },
     });
     if (lim && lim.over) {
       setTimeout(() => ui.toast(`${cap1(lim.name)} đã vượt ${moneyShort(-lim.remaining)} tháng này — mình cùng để ý thêm nhé 🌱`, { duration: 5000 }), 700);
