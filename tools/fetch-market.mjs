@@ -297,7 +297,9 @@ async function main() {
   console.log('Lấy số liệu:');
   const vcb = await attempt('Tỷ giá Vietcombank', async () => parseVcbXml(await get(SOURCES.vcb.url)));
   const coin = await attempt('CoinGecko BTC/ETH', async () => { const c = parseCoinGecko(await get(SOURCES.coingecko.url, { headers: { Accept: 'application/json' } })); return c.btc || c.eth ? c : null; });
-  let gold = await attempt('Giá vàng SJC (JSON)', async () => { const g = parseSjcJson(await get(SOURCES.sjcJson.url, { method: 'POST', body: 'method=GetCurrentGoldPricesByBranch&BranchId=1', headers: { 'Content-Type': 'application/x-www-form-urlencoded' } })); return g?.sjc || g?.ring ? g : null; });
+  // Thử GET trước (trang trả JSON đủ dữ liệu), rồi mới thử POST theo chi nhánh, cuối cùng là XML.
+  let gold = await attempt('Giá vàng SJC (JSON GET)', async () => { const g = parseSjcJson(await get(SOURCES.sjcJson.url, { headers: { Referer: 'https://sjc.com.vn/', Accept: 'application/json, text/plain, */*' } })); return g?.sjc || g?.ring ? g : null; });
+  if (!gold) gold = await attempt('Giá vàng SJC (JSON)', async () => { const g = parseSjcJson(await get(SOURCES.sjcJson.url, { method: 'POST', body: 'method=GetCurrentGoldPricesByBranch&BranchId=1', headers: { 'Content-Type': 'application/x-www-form-urlencoded' } })); return g?.sjc || g?.ring ? g : null; });
   if (!gold) gold = await attempt('Giá vàng SJC (XML)', async () => { const g = parseSjcXml(await get(SOURCES.sjcXml.url)); return g?.sjc || g?.ring ? g : null; });
   console.log('Lấy tin (RSS):');
   const lists = [];
