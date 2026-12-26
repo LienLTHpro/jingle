@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "sample": false,
-  "generatedAt": "2026-12-26T22:40:18+07:00",
+  "generatedAt": "2026-12-26T22:43:02+07:00",
   "date": "2026-12-26",
   "indicators": [
     {
@@ -83,9 +83,9 @@
       "name": "Bitcoin (BTC)",
       "value": 49323,
       "unit": "USD",
-      "change": 39.43,
-      "changePct": 0.08,
-      "asOf": "2026-12-26T22:40:12+07:00",
+      "change": 34.5,
+      "changePct": 0.07,
+      "asOf": "2026-12-26T22:42:59+07:00",
       "source": {
         "name": "CoinGecko",
         "url": "https://www.coingecko.com/"
@@ -95,11 +95,11 @@
     {
       "id": "eth",
       "name": "Ethereum (ETH)",
-      "value": 1573.01,
+      "value": 1573.4,
       "unit": "USD",
-      "change": 4.24,
-      "changePct": 0.27,
-      "asOf": "2026-12-26T22:40:12+07:00",
+      "change": 5.33,
+      "changePct": 0.34,
+      "asOf": "2026-12-26T22:42:59+07:00",
       "source": {
         "name": "CoinGecko",
         "url": "https://www.coingecko.com/"
@@ -108,6 +108,16 @@
     }
   ],
   "news": [
+    {
+      "title": "Chợ Bến Thành thiếu chỗ đậu xe, phường tìm phương án tháo gỡ",
+      "summary": null,
+      "category": "kinh-te",
+      "source": {
+        "name": "Tuổi Trẻ",
+        "url": "https://tuoitre.vn/cho-ben-thanh-thieu-cho-dau-xe-phuong-tim-phuong-an-thao-go-10026122621022926.htm"
+      },
+      "publishedAt": "2026-12-27T04:16:00+07:00"
+    },
     {
       "title": "Nhiều địa phương miền Tây đồng loạt cấm nhân nuôi đuông dừa",
       "summary": null,
@@ -127,16 +137,6 @@
         "url": "https://tuoitre.vn/tu-van-incheon-long-thanh-huong-toi-hanh-trinh-bay-it-giay-to-hon-thu-tuc-nhanh-hon-100261226175014065.htm"
       },
       "publishedAt": "2026-12-27T01:43:00+07:00"
-    },
-    {
-      "title": "Từng có cả nghìn nhân viên đo chỉ số, thu tiền điện đến cuộc cơ cấu, tinh giảm nhân sự ở EVN",
-      "summary": null,
-      "category": "kinh-te",
-      "source": {
-        "name": "Tuổi Trẻ",
-        "url": "https://tuoitre.vn/tung-co-ca-nghin-nhan-vien-do-chi-so-thu-tien-dien-den-cuoc-co-cau-tinh-giam-nhan-su-o-evn-100261225162045081.htm"
-      },
-      "publishedAt": "2026-12-27T01:14:00+07:00"
     },
     {
       "title": "HNX chuyển cổ phiếu sang HOSE: Bạn đã biết về Prime Board và Standard Board?",
