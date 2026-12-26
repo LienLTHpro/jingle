@@ -5,8 +5,11 @@ import { icon } from '../ui.js';
 import { GOAL_TYPES } from '../data/presets.js';
 import { GOAL_QUESTIONS, defaultInputs, planGoal, summarizePlan, suggestFormula, suggestBudgets, DISCLAIMER, withAssumptions, RISK_RETURN, questionChips, adjustInputs } from '../goals.js';
 import { bindMoneyInput, fmtMoneyInput, parseMoney, formulaBarHTML, formulaLegendHTML, openEditorOverlay } from './formulas.js';
-import { data as pfData, COMMON_FIXED, ymd, FIXED_FREQS, fixedFreqOf, fixedSchedule } from './pf-kit.js';
-import { HABIT_QS } from './profile.js';
+import {
+  data as pfData, COMMON_FIXED, ymd, sched, toSchedule, pickSchedule, mountSchedulePicker, defaultScheduleFor, templateOf, slugOf, isMultiTemplate,
+  monthStripHTML, NAME_HINT, INCOME_KINDS, incomeKind, incomeAutoName, whoName,
+} from './pf-kit.js';
+import { HABIT_QS, openIncomeForm } from './profile.js';
 import { aliasSuggest } from './members.js';
 import { openCategoryEditor, openCategoriesManager } from './category-editor.js';
 import * as voice from '../voice.js';
@@ -51,7 +54,6 @@ const FIXED_NOTE = {
   mid: 'Khá ổn, nhưng khoản cố định đã gần một nửa thu nhập. Chi linh hoạt nên dè dặt hơn.',
   heavy: 'Hơi nặng: hơn một nửa thu nhập là khoản cố định. Xem có khoản nào giảm được không nhé.',
 };
-const FREQ_DIV = { month: 1, ky: 6, quarter: 3, year: 12 };
 const FIXED_ICONS = ['📌', '🏠', '💡', '🚰', '🌐', '📱', '🎒', '🛡️', '💳', '🅿️', '🧹', '🧒', '👵', '🏋️', '🎵', '📺', '☁️', '🚗', '⛽', '🐶', '🕯️', '📚', '💊', '🎁'];
 // Tải sẵn màn ghi nhận để nút mic ở màn "Xong" mở được ngay trong cùng lần chạm (NT-35)
 let capMod = null;
@@ -262,6 +264,8 @@ const WALLETS = [
   { id: 'vi-dien-tu', name: 'Ví điện tử', icon: '📱' }, { id: 'the-tin-dung', name: 'Thẻ tín dụng', icon: '💳' }, { id: 'tiet-kiem', name: 'Tiết kiệm', icon: '🐷' },
 ];
 const PAYDAYS = [1, 5, 10, 15, 20, 25];
+const BONUS_MONTHS = [12, 1, 2];
+const isBonusKind = (k) => k === 'thuong' || k === 'luong-13';
 const n0 = (v) => Number(v) || 0;
 
 export function render(root, ctx) {
@@ -271,16 +275,16 @@ export function render(root, ctx) {
   const p0 = D.profile() || {};
   const mems0 = D.members();
   const accs0 = D.accounts({ includeArchived: true });
-  const inc0 = (p0.incomes || []).find((x) => x.kind === 'luong') || (p0.incomes || [])[0] || null;
+  const incs0 = D.incomes();
   const st = {
     name: s0.name || '',
     house: new Set([...(p0.livesAlone ? ['mot-minh'] : []), ...mems0.filter((m) => !m.isSelf).map((m) => (m.relation === 'ong-ba' ? 'bo-me' : ['vo-chong', 'con', 'bo-me'].includes(m.relation) ? m.relation : 'khac'))]),
     spouse: mems0.find((m) => m.relation === 'vo-chong') || null,
     parents: mems0.find((m) => m.relation === 'bo-me') || null,
     kids: mems0.filter((m) => m.relation === 'con').map((m) => ({ id: m.id, name: m.name, year: m.birthYear || '' })),
-    income: inc0 ? n0(inc0.amount) : n0(s0.monthlyIncome), payday: inc0?.day ?? 5, incomeId: inc0?.id || null,
+    income: 0, incomes: [], openInc: null, removedInc: new Set(), incMore: false,
     wallets: new Map(accs0.filter((a) => !a.archived).map((a) => [WALLETS.some((w) => w.id === a.kind) ? a.kind : a.id, { id: a.id, bal: n0(a.openingBalance) }])),
-    fixed: new Map(), openFixed: null,
+    fixed: [], openFixed: null, openGroup: null, customMeta: {}, askedCount: new Set(),
     habits: { ...(p0.habits || {}) },
     goalType: null, goalInputs: null, goalId: null,
     split: 'budgets', presetId: null, budgetRows: null,
@@ -288,16 +292,31 @@ export function render(root, ctx) {
   // dữ liệu mới tinh: chỉ chọn sẵn tiền mặt + ngân hàng
   const fresh = !accs0.some((a) => n0(a.openingBalance)) && !store.transactions({ includeTransfers: true }).length;
   if (fresh || !st.wallets.size) { st.wallets.clear(); WALLETS.slice(0, 2).forEach((w) => { const a = accs0.find((x) => x.kind === w.id); st.wallets.set(w.id, { id: a?.id || null, bal: 0 }); }); }
-  // khoản cố định đã tạo trước (quay lại khởi tạo) → giữ để không tạo trùng
-  // 2.2: khoản tự thêm (không có trong gợi ý) cũng nạp lại, khoá 'r:<id>'; khoản hằng tuần để nguyên ở màn Định kỳ
+  // nguồn thu đã có (quay lại khởi tạo): nạp theo id (2.4 mục 6); chưa có thì mở sẵn "Lương của tôi"
+  let rowSeq = 0;
+  const newKey = (p = 'k') => `${p}${++rowSeq}`;
+  const incRow = (x) => ({ key: newKey('i'), id: x.id || null, memberId: x.memberId || 'me', incomeKind: x.incomeKind || 'luong', name: x.name || '', amount: n0(x.amount),
+    variable: !!x.variable, amountMin: x.amountMin ?? null, amountMax: x.amountMax ?? null, accountId: x.accountId || null, ...pickSchedule(x), type: 'thu', active: true,
+    autoName: !x.name || x.name === incomeAutoName(x.incomeKind || 'luong', x.memberId || 'me', D, x.months), explicit: !!x.id });
+  incs0.forEach((x) => st.incomes.push(incRow(x)));
+  if (!st.incomes.length) st.incomes.push(incRow({ incomeKind: 'luong', memberId: 'me', amount: n0(s0.monthlyIncome), ...toSchedule('month', { day: 5 }) }));
+  if (!incs0.length || st.incomes.length === 1) st.openInc = st.incomes[0].key;
+  st.income = Math.round(st.incomes.reduce((a, r) => a + sched.perMonth(r), 0)) || n0(s0.monthlyIncome);
+
+  // khoản cố định đã tạo trước (quay lại khởi tạo): mỗi Recurring một dòng, nạp theo recId (3.3, AC-I9); khoản hằng tuần để nguyên ở màn Định kỳ
   st.removedRec = new Set();
+  const baseName = (n) => String(n || '').replace(/\s+\d+$/, '');
+  const isAutoName = (n, g) => n === g || (String(n || '').startsWith(`${g} `) && /^\d+$/.test(String(n).slice(g.length + 1)));
   D.recurrings().forEach((r) => {
     if (r.type === 'thu' || r.freq === 'week' || r.active === false) return;
-    const c = COMMON_FIXED.find((x) => x.name === r.name);
-    const m = r.month || (r.startDate ? Number(r.startDate.slice(5, 7)) : null);
-    const v = { amount: n0(r.amount), day: r.day, recId: r.id, freq: fixedFreqOf(r), month: m };
-    if (c) st.fixed.set(c.id, v);
-    else st.fixed.set(`r:${r.id}`, { ...v, custom: true, name: r.name, icon: r.icon || store.category(r.categoryId)?.icon || '📌', categoryId: r.categoryId || 'khac-chi' });
+    let tid = templateOf(r);
+    if (!tid || !COMMON_FIXED.some((c) => c.id === tid)) {
+      tid = tid && String(tid).startsWith('custom:') ? tid : `custom:${slugOf(baseName(r.name))}`;
+      if (!st.customMeta[tid]) st.customMeta[tid] = { name: baseName(r.name) || 'Khoản', icon: r.icon || store.category(r.categoryId)?.icon || '📌', categoryId: r.categoryId || 'khac-chi' };
+    }
+    const gName = COMMON_FIXED.find((c) => c.id === tid)?.name || st.customMeta[tid].name;
+    st.fixed.push({ key: newKey('f'), templateId: tid, recId: r.id, name: isAutoName(r.name, gName) ? '' : r.name, forWho: r.forWho ?? null, amount: n0(r.amount), ...pickSchedule(r),
+      accountId: r.accountId || null, remindDaysBefore: r.remindDaysBefore ?? null, type: 'chi', active: true });
   });
   const g1 = D.goals({ status: 'active' })[0];
   if (g1) { st.goalType = g1.type; st.goalInputs = { ...(g1.inputs || {}) }; st.goalId = g1.id; }
@@ -394,33 +413,17 @@ export function render(root, ctx) {
     }),
 
     income: () => ({
-      html: `${head('💼', `${st.name ? esc(st.name) + ' ơi, thu' : 'Thu'} nhập mỗi tháng khoảng bao nhiêu?`, 'Gồm lương và thu nhập thêm, số gần đúng là được.')}
-        <label class="ob-money"><input class="ob-money__input num" data-income inputmode="numeric" placeholder="0" value="${fmtMoneyInput(st.income)}" enterkeyhint="next" aria-label="Thu nhập mỗi tháng"><span>đ</span></label>
-        <p class="field-label ob-label">Nhận vào ngày</p>
-        ${chipsHTML('payday', PAYDAYS.map((d) => ({ id: String(d), name: `Ngày ${d}` })), PAYDAYS.includes(st.payday) ? String(st.payday) : '')}
-        <div class="ob-inline"><span class="muted small">Ngày khác:</span><input class="input ob-day" data-day inputmode="numeric" maxlength="2" placeholder="1–31" value="${PAYDAYS.includes(st.payday) || !st.payday ? '' : st.payday}" aria-label="Ngày nhận lương khác"></div>
-        <p class="hint ob-hint">Có thêm thu nhập của vợ/chồng, lương hưu…? <a href="#/profile?section=incomes" data-more-income>Thêm sau trong Hồ sơ</a></p>`,
+      html: `${head('💼', 'Nhà mình có những khoản thu nào?', 'Số tiền về tài khoản, gần đúng là được.')}
+        <div class="chips ob-chips ob-inc-sug" data-inc-chips role="group" aria-label="Nguồn thu gợi ý">${incChips()}</div>
+        <div class="ob-fx" data-inc-list>${incList()}</div>`,
       bind: (el) => {
-        bindMoneyInput(el.querySelector('[data-income]'), (n) => { st.income = n; });
-        // rời khởi tạo để thêm nguồn thu: lưu bước này và đánh dấu đã khởi tạo để không bị đưa về màn Chào
-        el.querySelector('[data-more-income]')?.addEventListener('click', () => { try { cur?.next?.(curEl); } catch (err) { console.warn(err); } store.saveSettings({ onboarded: true }); });
-        onChips(el, 'payday', (v) => { st.payday = Number(v); el.querySelector('[data-day]').value = ''; });
-        el.querySelector('[data-day]').addEventListener('input', (e) => {
-          const d = parseInt(e.target.value, 10);
-          if (d >= 1 && d <= 31) { st.payday = d; el.querySelectorAll('[data-chips="payday"] [data-v]').forEach((b) => b.setAttribute('aria-pressed', String(Number(b.dataset.v) === d))); }
-        });
+        el.querySelector('[data-inc-chips]').addEventListener('click', (e) => onIncChip(el, e));
+        el.querySelector('[data-inc-list]').addEventListener('click', (e) => onIncClick(el, e));
+        bindOpenInc(el);
+        setFootSum(incFootText());
       },
-      next: () => {
-        if (!st.income) return;
-        const list = [...(D.profile().incomes || [])];
-        const item = { id: st.incomeId || `inc-${Date.now().toString(36)}`, name: 'Lương', kind: 'luong', amount: st.income, day: st.payday || null, variable: false, accountId: null, recurringId: null };
-        const i = list.findIndex((x) => x.id === item.id);
-        if (i >= 0) list[i] = { ...list[i], amount: item.amount, day: item.day }; else list.unshift(item);
-        st.incomeId = item.id;
-        D.saveProfile({ incomes: list });
-        store.saveSettings({ monthlyIncome: list.reduce((a, x) => a + n0(x.amount), 0) });
-      },
-      focus: '[data-income]',
+      next: (el) => { readOpenInc(el); st.openInc = null; saveIncomes(); },
+      focus: '[data-iamt]',
     }),
 
     accounts: () => ({
@@ -441,7 +444,7 @@ export function render(root, ctx) {
     }),
 
     fixed: () => ({
-      html: `${head('🔁', 'Khoản cố định', 'Chọn khoản nhà mình có, kể cả khoản đóng theo kỳ, quý, năm. Số tiền bỏ trống được, Kipi sẽ nhắc trước hạn.')}
+      html: `${head('🔁', 'Khoản cố định', 'Chọn khoản nhà mình có, kể cả khoản đóng theo kỳ, quý, năm. Nhiều hợp đồng cùng loại thì thêm từng cái để Kipi nhắc đúng ngày.')}
         <div class="chips ob-chips ob-fx-sug" data-fixed role="group" aria-label="Khoản gợi ý">${fixedChips()}</div>
         <div class="ob-fx" data-fixed-list>${fixedList()}</div>`,
       bind: (el) => {
@@ -450,12 +453,14 @@ export function render(root, ctx) {
           if (e.target.closest('[data-fx-more]')) { st.fxMore = true; el.querySelector('[data-fixed]').innerHTML = fixedChips(); return; }
           const b = e.target.closest('[data-f]'); if (!b) return;
           readOpenFixed(el);
-          const c = COMMON_FIXED.find((x) => x.id === b.dataset.f);
-          if (st.fixed.has(c.id)) removeFixed(c.id);
+          const tid = b.dataset.f;
+          const rows = rowsOf(tid);
+          // chạm chip đã chọn: không bỏ chọn nữa mà mở nhóm (3.3, AC-I7)
+          if (rows.length) { st.openGroup = tid; st.openFixed = rows.length === 1 ? rows[0].key : null; }
           else {
-            const fq = c.defaultFreq || 'month';
-            st.fixed.set(c.id, { amount: 0, day: c.defaultDay, recId: null, freq: fq, month: fq === 'month' ? null : (c.id === 'hoc-phi' ? 9 : new Date().getMonth() + 1) });
-            st.openFixed = c.id;
+            const c = COMMON_FIXED.find((x) => x.id === tid);
+            const row = { key: newKey('f'), templateId: tid, recId: null, name: '', forWho: null, amount: 0, ...defaultScheduleFor(c), accountId: null, remindDaysBefore: null, type: 'chi', active: true };
+            st.fixed.push(row); st.openFixed = row.key; st.openGroup = tid;
           }
           redrawFixed(el, st.openFixed);
         });
@@ -586,12 +591,12 @@ export function render(root, ctx) {
   /** Thẻ tổng hợp những gì vừa thiết lập: thu nhập, ví, khoản cố định/tháng, mục tiêu. Mỗi dòng có ✎ để quay lại bước đó. */
   function doneSummaryHTML() {
     const rows = [];
-    rows.push(['income', '💼', 'Thu nhập', st.income ? `${money(st.income)}/tháng` : 'Chưa nhập']);
+    rows.push(['income', '💼', 'Thu nhập', st.income ? incSumText() : 'Chưa nhập']);
     const ws = [...st.wallets.entries()];
     const bal = ws.reduce((a, [k, v]) => a + (k === 'the-tin-dung' ? -n0(v?.bal) : n0(v?.bal)), 0);
     rows.push(['accounts', '👛', `${ws.length || 1} ví`, ws.some(([, v]) => n0(v?.bal)) ? `Đang có ${money(bal)}` : 'Chưa nhập số dư']);
-    const nFx = fxIds().length; const { g, gg, fixed: m, goal } = doneNumbers();
-    rows.push(['fixed', '🔁', nFx ? `${nFx} khoản cố định` : 'Khoản cố định', nFx ? (m ? `≈ ${money(m)}/tháng` : 'Chưa có số tiền') : 'Chưa có']);
+    const nFx = st.fixed.length; const { g, gg, fixed: m, goal } = doneNumbers();
+    rows.push(['fixed', '🔁', nFx ? `${nFx} khoản cố định` : 'Khoản cố định', nFx ? (m ? `Tính đều ~${moneyShort(m)}/tháng` : 'Chưa có số tiền') : 'Chưa có']);
     rows.push(['goal', g?.icon || '🎯', 'Mục tiêu', g ? (gg?.monthlyNeed ? `${g.name} · ${moneyShort(gg.monthlyNeed)}/tháng` : g.name) : 'Chưa đặt']);
     const flex = flexMonthly({ income: st.income, fixedMonthly: m, goalMonthly: goal });
     if (flex != null && (m || goal)) rows.push([null, '✨', 'Còn lại cho chi linh hoạt', `≈ ${money(flex)}/tháng`]);
@@ -681,130 +686,368 @@ export function render(root, ctx) {
     if (first) store.saveSettings({ defaultAccountId: first, defaultSourceId: first });
   }
 
-  // ---------------- khoản cố định dạng danh sách co gọn (2.2): mỗi lúc chỉ 1 khoản mở để nhập
-  const fxMeta = (id) => {
-    const v = st.fixed.get(id); const c = COMMON_FIXED.find((x) => x.id === id);
-    if (v?.custom) return { id, name: v.name, icon: v.icon || '📌', categoryId: v.categoryId || 'khac-chi', kind: 'bill', custom: true };
-    return c ? { ...c, custom: false } : null;
+  // ---------------- nguồn thu dạng danh sách co gọn (INCOME_SCHEDULE_SPEC 2.4): mỗi lúc 1 nguồn mở để nhập
+  const spouseM = () => st.spouse || D.members().find((m) => m.relation === 'vo-chong') || null;
+  const incName = (r) => (r.autoName || !r.name ? incomeAutoName(r.incomeKind, r.memberId, D, r.months) : r.name);
+  const isRegular = (r) => r.freq === 'month' && (Number(r.interval) || 1) === 1;
+  const incHas = (fn) => st.incomes.find(fn) || null;
+  const incTotals = () => {
+    const live = st.incomes.filter((r) => n0(r.amount));
+    const reg = live.filter(isRegular).reduce((a, r) => a + sched.perMonth(r), 0);
+    const yearly = live.filter((r) => !isRegular(r)).reduce((a, r) => a + sched.perMonth(r) * 12, 0);
+    return { n: live.length, reg, yearly, avg: live.reduce((a, r) => a + sched.perMonth(r), 0) };
   };
-  const fxIds = () => [...st.fixed.keys()].filter((id) => fxMeta(id));
-  const monthlyOfFx = (v) => n0(v.amount) / (FREQ_DIV[v.freq || 'month'] || 1);
-  function freqText(v) {
-    const d = v.day || 1; const dd = d >= 31 ? 'cuối tháng' : `ngày ${d}`;
-    const f = v.freq || 'month';
-    if (f === 'year') return `Hằng năm · ${d >= 31 ? 'cuối' : `ngày ${d}`}/${v.month || '?'}`;
-    if (f === 'quarter') return `Hằng quý · ${dd}`;
-    if (f === 'ky') return `Mỗi kỳ · ${v.month && d < 31 ? `ngày ${d}/${v.month}` : dd}`;
-    return `Hằng tháng · ${dd}`;
+  /** "2 nguồn · ≈ 45tr/tháng · +45tr thưởng/năm" (dòng tổng, màn Xong). */
+  function incSumText() {
+    const t = incTotals(); if (!t.n) return '';
+    return `${t.n} nguồn · ≈ ${moneyShort(t.reg)}/tháng${t.yearly ? ` · +${moneyShort(t.yearly)} thưởng/năm` : ''}`;
+  }
+  function incFootText() {
+    const t = incTotals(); if (!t.n) return '';
+    return `<span>${t.n} nguồn</span><b class="money">≈ ${esc(moneyShort(t.reg))}/tháng</b>${t.yearly ? `<span class="ob-foot__pct">+${esc(moneyShort(t.yearly))} thưởng/năm</span>` : ''}`;
+  }
+  function incChips() {
+    const sp = spouseM();
+    const mine = incHas((r) => r.memberId === 'me' && r.incomeKind === 'luong');
+    const his = sp ? incHas((r) => r.memberId === sp.id && r.incomeKind === 'luong') : incHas((r) => r.memberId === 'ca-nha' && r.incomeKind === 'luong');
+    const tet = incHas((r) => r.incomeKind === 'thuong');
+    const nTet = st.incomes.filter((r) => r.incomeKind === 'thuong').length;
+    return `<button type="button" class="chip" data-ichip="me" aria-pressed="${!!mine}">💼 Lương của tôi</button>
+      <button type="button" class="chip" data-ichip="spouse" aria-pressed="${!!his}">${sp ? `💑 Lương của ${esc(sp.name)}` : '👥 Lương người khác'}</button>
+      <button type="button" class="chip" data-ichip="tet" aria-pressed="${!!tet}">🎁 Thưởng Tết${nTet > 1 ? ` · ${nTet}` : ''}</button>
+      <button type="button" class="chip chip--add" data-ichip="more" aria-expanded="${st.incMore}">${icon('plus', 16)} Nguồn khác</button>
+      ${st.incMore ? `<div class="chips ob-inc-kinds" role="group" aria-label="Loại thu nhập">${INCOME_KINDS.filter((k) => k.id !== 'luong').map((k) => `<button type="button" class="chip chip--sm" data-ikind="${k.id}">${k.icon} ${esc(k.id === 'thuong' ? 'Thưởng' : k.name)}</button>`).join('')}</div>` : ''}`;
+  }
+  function incRowHTML(r) {
+    if (st.openInc === r.key) return incOpenHTML(r);
+    const k = incomeKind(r.incomeKind); const nm = incName(r);
+    return `<li class="ob-fx__item"><div class="row ob-fx__row">
+        <button type="button" class="ob-fx__tap" data-inc-open="${esc(r.key)}" aria-label="Sửa ${esc(nm)}: ${r.amount ? esc(money(r.amount)) : 'chưa có số tiền'}, ${esc(sched.label(r))}">
+          <span class="row__icon" aria-hidden="true">${k.icon}</span>
+          <span class="row__main"><span class="row__title">${esc(nm)}</span><span class="row__sub">${esc(sched.label(r))}</span></span>
+          <span class="row__end ob-fx__amt${r.amount ? ' amt-thu' : ' is-empty'}">${r.amount ? esc(moneyShort(r.amount)) : 'Chưa có số tiền'}</span>
+        </button>
+        <button type="button" class="icon-btn ob-fx__del" data-inc-del="${esc(r.key)}" aria-label="Bỏ ${esc(nm)}">${icon('close', 18)}</button>
+      </div></li>`;
+  }
+  function incOpenHTML(r) {
+    const k = incomeKind(r.incomeKind); const nm = incName(r); const sp = spouseM(); const mems = D.members();
+    const bonus = isBonusKind(r.incomeKind);
+    const curM = r.freq === 'months' ? (r.months || [])[0] : r.month;
+    const whoChips = bonus && sp
+      ? [{ id: 'me', name: 'Tôi' }, { id: sp.id, name: sp.name }, { id: 'both', name: 'Cả hai' }]
+      : (!bonus && r.incomeKind !== 'luong' && mems.length > 1 ? [...mems.map((m) => ({ id: m.id, name: m.isSelf ? 'Tôi' : m.name })), { id: 'ca-nha', name: 'Chung' }] : null);
+    return `<li class="ob-fx__item is-open" data-inc="${esc(r.key)}">
+      <div class="ob-fx__head"><span class="row__icon" aria-hidden="true">${k.icon}</span><span class="ob-fx__name">${esc(nm)}</span>
+        <button type="button" class="icon-btn ob-fx__del" data-inc-del="${esc(r.key)}" aria-label="Bỏ ${esc(nm)}">${icon('trash', 18)}</button></div>
+      <label class="field-label" for="inc-amt-${esc(r.key)}">${bonus ? 'Số tiền thưởng thực nhận' : 'Số tiền về tài khoản mỗi lần'}</label>
+      <span class="pf-money ob-fx__money"><input id="inc-amt-${esc(r.key)}" class="input num" data-iamt inputmode="numeric" placeholder="Bỏ trống nếu chưa rõ" value="${r.amount ? fmtMoneyInput(r.amount) : ''}" enterkeyhint="done"><span>đ</span></span>
+      ${bonus ? `<p class="field-label ob-fx__lbl">Nhận tháng</p>
+        <div class="chips ob-inc-days" data-imonth role="group" aria-label="Tháng nhận ${esc(nm)}">${BONUS_MONTHS.map((m) => `<button type="button" class="chip chip--sm" data-m="${m}" aria-pressed="${Number(curM) === m}">T${m}</button>`).join('')}
+          <input class="input ob-fixed__day" data-imonth-other inputmode="numeric" maxlength="2" placeholder="Tháng khác" value="${curM && !BONUS_MONTHS.includes(Number(curM)) ? curM : ''}" aria-label="Tháng nhận khác"></div>`
+      : isRegular(r) && !(r.days || []).length ? `<p class="field-label ob-fx__lbl">Nhận ngày</p>
+        <div class="chips ob-inc-days" data-iday role="group" aria-label="Ngày nhận ${esc(nm)}">${PAYDAYS.map((d) => `<button type="button" class="chip chip--sm" data-d="${d}" aria-pressed="${Number(r.day) === d}">Ngày ${d}</button>`).join('')}
+          <input class="input ob-fixed__day" data-iday-other inputmode="numeric" maxlength="2" placeholder="Khác" value="${r.day && !PAYDAYS.includes(Number(r.day)) ? r.day : ''}" aria-label="Ngày nhận khác"></div>`
+      : `<p class="hint ob-inc-sched">Nhận: <b>${esc(sched.label(r))}</b></p>`}
+      ${whoChips ? `<p class="field-label ob-fx__lbl">Của ai</p><div class="chips" data-iwho role="group" aria-label="Của ai">${whoChips.map((w) => `<button type="button" class="chip chip--sm" data-w="${esc(w.id)}" aria-pressed="${r.memberId === w.id}">${esc(w.name)}</button>`).join('')}</div>` : ''}
+      <div class="ob-fx__acts"><button type="button" class="btn btn--ghost btn--sm" data-inc-more>Thêm chi tiết</button>
+        <button type="button" class="btn btn--soft btn--sm ob-fx__done" data-inc-done>${icon('check', 18)} Xong</button></div>
+    </li>`;
+  }
+  function incSummaryHTML() {
+    const t = incTotals(); if (!t.n) return '';
+    return `<div class="card ob-fx-sum ob-inc-sum" aria-live="polite">
+      <p class="ob-fx-sum__label">Thu nhập tháng (quy đều)</p>
+      <p class="ob-fx-sum__big money">~${esc(moneyShort(t.avg))}</p>
+      <p class="ob-fx-sum__note">Hằng tháng ${esc(moneyShort(t.reg))}${t.yearly ? ` · Thưởng, khoản theo năm ${esc(moneyShort(t.yearly))}/năm, đã chia đều 12 tháng` : ''}.</p>
+    </div>`;
+  }
+  function incList() {
+    if (!st.incomes.length) return '<p class="hint ob-fx__empty">Chạm vào nguồn gợi ý ở trên, hoặc “Nguồn khác”.</p>';
+    return `<ul class="card card--flush ob-fx__list">${st.incomes.map(incRowHTML).join('')}</ul>${incSummaryHTML()}`;
+  }
+  function redrawInc(el, focusAmt = false) {
+    el.querySelector('[data-inc-chips]').innerHTML = incChips();
+    el.querySelector('[data-inc-list]').innerHTML = incList();
+    setFootSum(incFootText());
+    bindOpenInc(el);
+    const it = el.querySelector('[data-inc]');
+    if (it && focusAmt) { try { it.querySelector('[data-iamt]')?.focus({ preventScroll: true }); } catch { /* bỏ qua */ } it.scrollIntoView({ block: 'nearest' }); }
+  }
+  function refreshIncSummary(el) {
+    setFootSum(incFootText());
+    const old = el.querySelector('.ob-inc-sum'); const t = document.createElement('div'); t.innerHTML = incSummaryHTML();
+    if (old && t.firstElementChild) old.replaceWith(t.firstElementChild);
+    else if (!old && t.firstElementChild) el.querySelector('[data-inc-list]').append(t.firstElementChild);
+    else if (old && !t.firstElementChild) old.remove();
+  }
+  function bindOpenInc(el) {
+    const it = el.querySelector('[data-inc]'); if (!it) return;
+    const r = st.incomes.find((x) => x.key === it.dataset.inc); if (!r) return;
+    bindMoneyInput(it.querySelector('[data-iamt]'), (n) => { r.amount = n; r.explicit = true; refreshIncSummary(el); });
+    it.querySelector('[data-iamt]').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopImmediatePropagation(); closeOpenInc(el); } });
+    it.querySelector('[data-iday]')?.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-d]'); if (!b) return;
+      Object.assign(r, toSchedule('month', { day: b.dataset.d, startDate: r.startDate }));
+      it.querySelectorAll('[data-d]').forEach((x) => x.setAttribute('aria-pressed', String(x === b))); it.querySelector('[data-iday-other]').value = '';
+      refreshIncSummary(el);
+    });
+    it.querySelector('[data-iday-other]')?.addEventListener('input', (e) => {
+      const d = parseInt(e.target.value, 10); if (!(d >= 1 && d <= 31)) return;
+      Object.assign(r, toSchedule('month', { day: d, startDate: r.startDate }));
+      it.querySelectorAll('[data-d]').forEach((x) => x.setAttribute('aria-pressed', String(Number(x.dataset.d) === d)));
+    });
+    const setMonth = (m) => { Object.assign(r, toSchedule('months', { day: r.day ?? null, months: [m], startDate: r.startDate })); refreshIncSummary(el); it.querySelector('.ob-fx__name').textContent = incName(r); };
+    it.querySelector('[data-imonth]')?.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-m]'); if (!b) return;
+      setMonth(Number(b.dataset.m)); it.querySelectorAll('[data-m]').forEach((x) => x.setAttribute('aria-pressed', String(x === b))); it.querySelector('[data-imonth-other]').value = '';
+    });
+    it.querySelector('[data-imonth-other]')?.addEventListener('input', (e) => {
+      const m = parseInt(e.target.value, 10); if (!(m >= 1 && m <= 12)) return;
+      setMonth(m); it.querySelectorAll('[data-m]').forEach((x) => x.setAttribute('aria-pressed', String(Number(x.dataset.m) === m)));
+    });
+    it.querySelector('[data-iwho]')?.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-w]'); if (!b) return;
+      const sp = spouseM();
+      if (b.dataset.w === 'both' && sp) {
+        // "Cả hai" → 2 dòng: dòng đang mở là của tôi, thêm dòng cho vợ/chồng cùng tháng nhận (AC-I2)
+        r.memberId = 'me';
+        if (!st.incomes.some((x) => x !== r && x.incomeKind === r.incomeKind && x.memberId === sp.id)) {
+          const twin = { ...r, key: newKey('i'), id: null, memberId: sp.id, amount: 0, autoName: true, explicit: true, name: '' };
+          st.incomes.splice(st.incomes.indexOf(r) + 1, 0, twin);
+        }
+        r.explicit = true; redrawInc(el);
+        ui.toast(`Đã thêm dòng thưởng cho ${sp.name}, nhập số tiền sau nhé`, { duration: 3000 });
+        return;
+      }
+      r.memberId = b.dataset.w; r.explicit = true;
+      it.querySelectorAll('[data-w]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+      it.querySelector('.ob-fx__name').textContent = incName(r);
+    });
+  }
+  function readOpenInc(el) {
+    const it = el?.querySelector?.('[data-inc]'); if (!it) return;
+    const r = st.incomes.find((x) => x.key === it.dataset.inc); if (!r) return;
+    r.amount = parseMoney(it.querySelector('[data-iamt]').value);
+  }
+  function closeOpenInc(el) { readOpenInc(el); st.openInc = null; redrawInc(el); }
+  function openIncRow(el, r) { readOpenInc(el); st.openInc = r.key; redrawInc(el, true); }
+  function addIncRow(el, x) {
+    readOpenInc(el);
+    const k = incomeKind(x.incomeKind);
+    const sch = toSchedule(k.sched.freq || 'month', { day: k.sched.day ?? null, months: k.sched.months || [1], month: ((new Date().getMonth() + 1) % 12) + 1 });
+    const r = { key: newKey('i'), id: null, memberId: 'me', amount: 0, variable: !!(k.variable ?? k.varies), amountMin: null, amountMax: null, accountId: null, type: 'thu', active: true, autoName: true, explicit: true, name: '', ...sch, ...x };
+    st.incomes.push(r); st.openInc = r.key; redrawInc(el, true);
+  }
+  function onIncChip(el, e) {
+    const kb = e.target.closest('[data-ikind]');
+    if (kb) { st.incMore = false; addIncRow(el, { incomeKind: kb.dataset.ikind }); return; }
+    const b = e.target.closest('[data-ichip]'); if (!b) return;
+    const sp = spouseM();
+    switch (b.dataset.ichip) {
+      case 'me': { const r = incHas((x) => x.memberId === 'me' && x.incomeKind === 'luong'); if (r) openIncRow(el, r); else addIncRow(el, { incomeKind: 'luong', memberId: 'me', ...toSchedule('month', { day: 5 }) }); return; }
+      case 'spouse': {
+        const who = sp ? sp.id : 'ca-nha';
+        const r = incHas((x) => x.memberId === who && x.incomeKind === 'luong');
+        if (r) openIncRow(el, r); else addIncRow(el, { incomeKind: 'luong', memberId: who, ...(sp ? {} : { name: 'Lương người thân', autoName: false }), ...toSchedule('month', { day: 5 }) });
+        return;
+      }
+      case 'tet': { const r = incHas((x) => x.incomeKind === 'thuong'); if (r) openIncRow(el, r); else addIncRow(el, { incomeKind: 'thuong', memberId: 'me', ...toSchedule('months', { day: null, months: [1] }) }); return; }
+      case 'more': readOpenInc(el); st.incMore = !st.incMore; el.querySelector('[data-inc-chips]').innerHTML = incChips(); return;
+      default:
+    }
+  }
+  function onIncClick(el, e) {
+    const del = e.target.closest('[data-inc-del]');
+    if (del) {
+      readOpenInc(el);
+      const i = st.incomes.findIndex((x) => x.key === del.dataset.incDel); if (i < 0) return;
+      const [r] = st.incomes.splice(i, 1); if (r.id) st.removedInc.add(r.id); if (st.openInc === r.key) st.openInc = null;
+      redrawInc(el);
+      ui.toast(`Đã bỏ “${incName(r)}”`, { action: 'Hoàn tác', duration: 4000, onAction: () => { if (r.id) st.removedInc.delete(r.id); st.incomes.splice(i, 0, r); redrawInc(el); } });
+      return;
+    }
+    const op = e.target.closest('[data-inc-open]'); if (op) { const r = st.incomes.find((x) => x.key === op.dataset.incOpen); if (r) openIncRow(el, r); return; }
+    if (e.target.closest('[data-inc-done]')) { closeOpenInc(el); return; }
+    if (e.target.closest('[data-inc-more]')) {
+      // "Thêm chi tiết": lưu nguồn này rồi mở form đầy đủ (dao động, ví, lịch khác, bắt đầu/kết thúc)
+      readOpenInc(el);
+      const r = st.incomes.find((x) => x.key === st.openInc); if (!r) return;
+      const saved = saveIncRow(r);
+      openIncomeForm(ctx, D.income(saved.id) || saved, { onDone: (x) => { Object.assign(r, incRow(x), { key: r.key }); st.income = incTotals().avg; redrawInc(el); }, onDelete: () => { st.incomes = st.incomes.filter((y) => y !== r); st.openInc = null; redrawInc(el); } });
+    }
+  }
+  function saveIncRow(r) {
+    const k = incomeKind(r.incomeKind);
+    const prev = r.id ? D.income(r.id) : null;
+    const saved = D.saveIncome({
+      ...(prev || {}), id: r.id || undefined, type: 'thu', incomeKind: r.incomeKind, kind: k.legacy || prev?.kind || 'khac', categoryId: prev?.categoryId || k.categoryId,
+      name: incName(r), memberId: r.memberId || 'me', amount: n0(r.amount), variable: !!r.variable, amountMin: r.amountMin ?? null, amountMax: r.amountMax ?? null,
+      accountId: r.accountId || prev?.accountId || null, ...pickSchedule(r), active: true,
+    });
+    r.id = saved?.id || r.id;
+    return saved || r;
+  }
+  function saveIncomes() {
+    for (const id of st.removedInc) { try { D.deleteIncome(id); } catch (e) { console.warn(e); } }
+    st.removedInc.clear();
+    for (const r of st.incomes) if (n0(r.amount) || r.id || (r.explicit && isBonusKind(r.incomeKind))) saveIncRow(r);
+    st.income = Math.round(incTotals().avg);
+  }
+
+  // ---------------- khoản cố định (3.3): mỗi hợp đồng một dòng; nhóm ≥ 2 dòng co thành 1 dòng nhóm; mỗi lúc 1 dòng mở
+  const tMeta = (tid) => {
+    const c = COMMON_FIXED.find((x) => x.id === tid);
+    if (c) return { ...c, custom: false };
+    const m = st.customMeta[tid]; if (!m) return null;
+    return { id: tid, name: m.name, icon: m.icon || '📌', categoryId: m.categoryId || 'khac-chi', kind: 'bill', custom: true };
+  };
+  const rowsOf = (tid) => st.fixed.filter((r) => r.templateId === tid);
+  const groupIds = () => [...new Set(st.fixed.map((r) => r.templateId))].filter((t) => tMeta(t));
+  const rowByKey = (k) => st.fixed.find((r) => r.key === k) || null;
+  const pm = (r) => sched.perMonth({ ...r, active: true });
+  /** Tên hiển thị của dòng: tên riêng, hoặc "{Nhóm} {i}" khi nhóm nhiều dòng (3.3 saveFixed). */
+  function fxName(r) {
+    if (r.name) return r.name;
+    const rows = rowsOf(r.templateId); const g = tMeta(r.templateId);
+    return rows.length > 1 ? `${g.name} ${rows.indexOf(r) + 1}` : g.name;
   }
   const FX_FIRST = 9; // gợi ý hiện sẵn; còn lại sau nút "Gợi ý khác"
   function fixedChips() {
-    const list = st.fxMore ? COMMON_FIXED : COMMON_FIXED.filter((c, i) => i < FX_FIRST || st.fixed.has(c.id));
+    const list = st.fxMore ? COMMON_FIXED : COMMON_FIXED.filter((c, i) => i < FX_FIRST || rowsOf(c.id).length);
     const rest = COMMON_FIXED.length - list.length;
-    return `${list.map((c) => `<button type="button" class="chip" data-f="${c.id}" aria-pressed="${st.fixed.has(c.id)}">${c.icon} ${esc(c.name)}</button>`).join('')}
+    return `${list.map((c) => { const n = rowsOf(c.id).length; return `<button type="button" class="chip" data-f="${c.id}" aria-pressed="${n > 0}">${c.icon} ${esc(c.name)}${n > 1 ? ` · ${n}` : ''}</button>`; }).join('')}
       ${rest > 0 ? `<button type="button" class="chip chip--ghost" data-fx-more aria-label="Xem ${rest} gợi ý khác">+${rest} gợi ý khác</button>` : ''}
       <button type="button" class="chip chip--add" data-fx-add>${icon('plus', 16)} Thêm khoản khác</button>`;
   }
-  function fixedRowHTML(id) {
-    const m = fxMeta(id); const v = st.fixed.get(id);
-    if (st.openFixed === id) return fixedOpenHTML(id, m, v);
-    return `<li class="ob-fx__item"><div class="row ob-fx__row">
-        <button type="button" class="ob-fx__tap" data-fx-open="${esc(id)}" aria-label="Sửa ${esc(m.name)}: ${v.amount ? esc(money(v.amount)) : 'chưa có số tiền'}, ${esc(freqText(v))}">
-          <span class="row__icon" aria-hidden="true">${esc(m.icon)}</span>
-          <span class="row__main"><span class="row__title">${esc(m.name)}</span><span class="row__sub">${esc(freqText(v))}</span></span>
-          <span class="row__end ob-fx__amt${v.amount ? '' : ' is-empty'}">${v.amount ? esc(money(v.amount)) : 'Chưa có số tiền'}</span>
+  function fixedRowHTML(r, { child = false } = {}) {
+    if (st.openFixed === r.key) return fixedOpenHTML(r);
+    const m = tMeta(r.templateId); const nm = fxName(r); const who = whoName(D, r.forWho);
+    return `<li class="ob-fx__item${child ? ' ob-fx__child' : ''}"><div class="row ob-fx__row">
+        <button type="button" class="ob-fx__tap" data-fx-open="${esc(r.key)}" aria-label="Sửa ${esc(nm)}: ${r.amount ? esc(money(r.amount)) : 'chưa có số tiền'}, ${esc(sched.label(r))}">
+          ${child ? '' : `<span class="row__icon" aria-hidden="true">${esc(m.icon)}</span>`}
+          <span class="row__main"><span class="row__title">${esc(nm)}</span><span class="row__sub">${esc(sched.label(r))}${who && child ? ` · ${esc(who)}` : ''}</span></span>
+          <span class="row__end ob-fx__amt${r.amount ? '' : ' is-empty'}">${r.amount ? esc(moneyShort(r.amount)) : 'Chưa có số tiền'}</span>
         </button>
-        <button type="button" class="icon-btn ob-fx__del" data-fx-del="${esc(id)}" aria-label="Bỏ ${esc(m.name)}">${icon('close', 18)}</button>
+        <button type="button" class="icon-btn ob-fx__del" data-fx-del="${esc(r.key)}" aria-label="Bỏ ${esc(nm)}">${icon('close', 18)}</button>
       </div></li>`;
   }
-  function fixedOpenHTML(id, m, v) {
-    const fq = v.freq || 'month';
-    return `<li class="ob-fx__item is-open" data-fx="${esc(id)}">
-      <div class="ob-fx__head"><span class="row__icon" aria-hidden="true">${esc(m.icon)}</span><span class="ob-fx__name">${esc(m.name)}</span>
-        ${m.custom ? `<button type="button" class="btn btn--ghost btn--sm" data-fx-edit="${esc(id)}">Đổi tên</button>` : ''}
-        <button type="button" class="icon-btn ob-fx__del" data-fx-del="${esc(id)}" aria-label="Bỏ ${esc(m.name)}">${icon('trash', 18)}</button></div>
-      <label class="field-label" for="fx-amt-${esc(id)}">Số tiền mỗi lần đóng</label>
-      <span class="pf-money ob-fx__money"><input id="fx-amt-${esc(id)}" class="input num" data-famt inputmode="numeric" placeholder="Bỏ trống nếu chưa rõ" value="${v.amount ? fmtMoneyInput(v.amount) : ''}"><span>đ</span></span>
+  function fixedOpenHTML(r) {
+    const m = tMeta(r.templateId); const multi = isMultiTemplate(r.templateId); const rows = rowsOf(r.templateId);
+    const mems = D.members(); const accs = D.accounts();
+    const askN = multi && rows.length === 1 && !n0(r.amount) && !st.askedCount.has(r.templateId) && !r.recId;
+    const rem = r.remindDaysBefore ?? (['bao-hiem', 'hoc-phi'].includes(r.templateId) ? 7 : store.settings().reminders?.daysBefore ?? 2);
+    return `<li class="ob-fx__item is-open" data-fx="${esc(r.key)}">
+      <div class="ob-fx__head"><span class="row__icon" aria-hidden="true">${esc(m.icon)}</span><span class="ob-fx__name">${esc(fxName(r))}</span>
+        ${m.custom ? `<button type="button" class="btn btn--ghost btn--sm" data-fx-edit="${esc(r.templateId)}">Đổi tên</button>` : ''}
+        <button type="button" class="icon-btn ob-fx__del" data-fx-del="${esc(r.key)}" aria-label="Bỏ ${esc(fxName(r))}">${icon('trash', 18)}</button></div>
+      ${askN ? `<div class="ob-fx-count" role="group" aria-label="Số hợp đồng"><p class="field-label">Nhà mình có mấy hợp đồng?</p>
+        <div class="chips">${[1, 2, 3, 4, 5].map((n) => `<button type="button" class="chip chip--sm" data-fx-count="${n}">${n === 5 ? '5+' : n}</button>`).join('')}</div></div>` : ''}
+      ${multi ? `<label class="field-label" for="fx-nm-${esc(r.key)}">Tên / ghi chú</label>
+        <input id="fx-nm-${esc(r.key)}" class="input" data-fname maxlength="60" placeholder="${esc(NAME_HINT[r.templateId] || `VD: ${m.name} của ai, ở đâu`)}" value="${esc(r.name || '')}" autocomplete="off">
+        ${mems.length > 1 ? `<div class="chips ob-fx-who" data-fwho role="group" aria-label="Của ai">${[...mems.map((x) => ({ id: x.id, name: x.isSelf ? 'Tôi' : x.name })), { id: 'ca-nha', name: 'Cả nhà' }].map((w) => `<button type="button" class="chip chip--sm" data-w="${esc(w.id)}" aria-pressed="${r.forWho === w.id}">${esc(w.name)}</button>`).join('')}</div>` : ''}` : ''}
+      <label class="field-label" for="fx-amt-${esc(r.key)}">Số tiền mỗi lần đóng</label>
+      <span class="pf-money ob-fx__money"><input id="fx-amt-${esc(r.key)}" class="input num" data-famt inputmode="numeric" placeholder="Bỏ trống nếu chưa rõ" value="${r.amount ? fmtMoneyInput(r.amount) : ''}"><span>đ</span></span>
       <p class="field-label ob-fx__lbl">Đóng</p>
-      <div class="chips ob-fixed__freq" data-ffreq role="group" aria-label="Chu kỳ ${esc(m.name)}">${FIXED_FREQS.map((f) => `<button type="button" class="chip chip--sm" data-fq="${f.id}" aria-pressed="${fq === f.id}">${esc(f.name)}</button>`).join('')}</div>
-      <div class="ob-fixed__when">
-        <label class="ob-fixed__lbl">Ngày<input class="input ob-fixed__day" data-fday inputmode="numeric" maxlength="2" placeholder="1–31" value="${v.day || ''}" aria-label="Ngày đóng ${esc(m.name)}"></label>
-        <label class="ob-fixed__lbl" data-fmonth-box ${fq === 'month' ? 'hidden' : ''}>Tháng<input class="input ob-fixed__day" data-fmonth inputmode="numeric" maxlength="2" placeholder="1–12" value="${v.month || ''}" aria-label="Tháng đóng ${esc(m.name)}"></label>
-      </div>
-      <button type="button" class="btn btn--soft btn--block ob-fx__done" data-fx-done>${icon('check', 18)} Xong</button>
+      <div data-fsched></div>
+      <details class="collapse ob-fx__more"><summary>Thêm chi tiết</summary>
+        <div class="pf-2col"><div class="field"><label for="fx-s-${esc(r.key)}">Bắt đầu</label><input id="fx-s-${esc(r.key)}" class="input" type="date" data-fstart value="${esc(r.startDate || '')}"></div>
+          <div class="field"><label for="fx-e-${esc(r.key)}">${r.templateId === 'bao-hiem' ? 'Hết hạn hợp đồng' : 'Kết thúc'}</label><input id="fx-e-${esc(r.key)}" class="input" type="date" data-fend value="${esc(r.endDate || '')}"></div></div>
+        ${accs.length > 1 ? `<p class="field-label">Trả từ ví</p><div class="chips" data-facc role="group">${accs.map((a) => `<button type="button" class="chip chip--sm" data-a="${esc(a.id)}" aria-pressed="${(r.accountId || defAcc()) === a.id}">${esc(a.icon || '')} ${esc(a.name)}</button>`).join('')}</div>` : ''}
+        <p class="field-label">Nhắc trước</p><div class="chips" data-frem role="group">${[0, 1, 3, 7, 14].map((d) => `<button type="button" class="chip chip--sm" data-rd="${d}" aria-pressed="${Number(rem) === d}">${d ? `${d} ngày` : 'Đúng ngày'}</button>`).join('')}</div>
+      </details>
+      <div class="ob-fx__acts">${multi ? `<button type="button" class="btn btn--ghost btn--sm" data-fx-clone>${icon('plus', 16)} Thêm hợp đồng nữa</button>` : '<span></span>'}
+        <button type="button" class="btn btn--soft btn--sm ob-fx__done" data-fx-done>${icon('check', 18)} Xong</button></div>
+    </li>`;
+  }
+  function groupHTML(tid) {
+    const rows = rowsOf(tid); const m = tMeta(tid);
+    if (rows.length === 1) return fixedRowHTML(rows[0]);
+    const open = st.openGroup === tid || rows.some((r) => r.key === st.openFixed);
+    const monthly = rows.reduce((a, r) => a + pm(r), 0);
+    const unit = tid === 'bao-hiem' || tid === 'tra-gop' ? 'hợp đồng' : 'khoản';
+    return `<li class="ob-fx__item ob-fx__grp${open ? ' is-expanded' : ''}"><div class="row ob-fx__row">
+        <button type="button" class="ob-fx__tap" data-fx-grp="${esc(tid)}" aria-expanded="${open}">
+          <span class="row__icon" aria-hidden="true">${esc(m.icon)}</span>
+          <span class="row__main"><span class="row__title">${esc(m.name)} · ${rows.length} ${unit}</span><span class="row__sub"><b class="money">~${esc(moneyShort(monthly))}/tháng</b> · ${open ? 'chạm để thu gọn' : 'chạm để xem từng ' + unit}</span></span>
+          <span class="ob-fx__chev" aria-hidden="true">${icon('chevron', 18)}</span>
+        </button></div>
+      ${open ? `<ul class="ob-fx__sub">${rows.map((r) => fixedRowHTML(r, { child: true })).join('')}</ul>
+        <div class="ob-fx__strip">${monthStripHTML(rows.map((r) => ({ ...r, active: true })))}</div>
+        ${isMultiTemplate(tid) && !rows.some((r) => r.key === st.openFixed) ? `<button type="button" class="btn btn--ghost btn--sm ob-fx__grp-add" data-fx-clone-last="${esc(tid)}">${icon('plus', 16)} Thêm ${unit} nữa</button>` : ''}` : ''}
     </li>`;
   }
   function fixedSummaryHTML() {
-    const ids = fxIds(); if (!ids.length) return '';
-    const vs = ids.map((id) => st.fixed.get(id));
-    const total = Math.round(vs.reduce((a, v) => a + monthlyOfFx(v), 0));
-    const noAmt = vs.filter((v) => !n0(v.amount)).length;
-    const spread = vs.some((v) => (v.freq || 'month') !== 'month' && n0(v.amount));
+    if (!st.fixed.length) return '';
+    const total = fixedMonthly();
+    const noAmt = st.fixed.filter((r) => !n0(r.amount)).length;
+    const spread = st.fixed.some((r) => !(r.freq === 'month' && (Number(r.interval) || 1) === 1) && n0(r.amount));
     const pct = st.income > 0 ? Math.round((total / st.income) * 100) : null;
     const note = pct == null ? FIXED_NOTE.noIncome : pct > 50 ? FIXED_NOTE.heavy : pct >= 35 ? FIXED_NOTE.mid : FIXED_NOTE.light;
     // kiểm hợp lý (hội đồng R3): tổng > 80% thu nhập → hỏi lại khoản hằng tháng lớn nhất, 1 chạm, không chặn nút Tiếp tục
     const ask = suspectFixed(total);
+    const askR = ask ? rowByKey(ask) : null;
     return `<div class="card ob-fx-sum" aria-live="polite">
-      ${ask ? `<div class="ob-fx-ask" role="group" aria-label="Kiểm tra chu kỳ">
-        <p class="ob-fx-ask__q">Khoản <b>${esc(fxMeta(ask).name)}</b> ${esc(money(st.fixed.get(ask).amount))} có phải đóng <b>hằng tháng</b> không?</p>
-        <div class="chips"><button type="button" class="chip" data-fx-ok="${esc(ask)}">Đúng, hằng tháng</button>${['ky', 'quarter', 'year'].map((f) => `<button type="button" class="chip" data-fx-setfq="${f}" data-id="${esc(ask)}">${esc(FIXED_FREQS.find((x) => x.id === f).name)}</button>`).join('')}</div>
+      ${askR ? `<div class="ob-fx-ask" role="group" aria-label="Kiểm tra chu kỳ">
+        <p class="ob-fx-ask__q">Khoản <b>${esc(fxName(askR))}</b> ${esc(money(askR.amount))} có phải đóng <b>hằng tháng</b> không?</p>
+        <div class="chips"><button type="button" class="chip" data-fx-ok="${esc(ask)}">Đúng, hằng tháng</button>${[['ky', 'Mỗi kỳ (6 tháng)'], ['quarter', 'Hằng quý'], ['year', 'Hằng năm']].map(([f, n]) => `<button type="button" class="chip" data-fx-setfq="${f}" data-id="${esc(ask)}">${n}</button>`).join('')}</div>
       </div>` : ''}
-      <p class="ob-fx-sum__label">Khoản cố định mỗi tháng</p>
+      <p class="ob-fx-sum__label">Khoản cố định mỗi tháng (tính đều)</p>
       <p class="ob-fx-sum__big money">${esc(money(total))}</p>
       <div class="kpi-row ob-fx-sum__kpis">
-        <div class="kpi"><span class="kpi__label">Số khoản</span><span class="kpi__value">${ids.length}</span></div>
+        <div class="kpi"><span class="kpi__label">Số khoản</span><span class="kpi__value">${st.fixed.length}</span></div>
         <div class="kpi"><span class="kpi__label">So với thu nhập</span><span class="kpi__value">${pct == null ? '—' : `${pct}%`}</span></div>
       </div>
       <p class="ob-fx-sum__note">${esc(note)}</p>
       ${spread || noAmt ? `<p class="ob-fx-sum__foot">${[spread ? 'Khoản theo kỳ, quý, năm đã chia đều ra tháng.' : '', noAmt ? `${noAmt} khoản chưa có số tiền, chưa tính vào tổng.` : ''].filter(Boolean).join(' ')}</p>` : ''}
     </div>`;
   }
-  /** Khoản hằng tháng lớn nhất khi tổng cố định quy tháng > 80% thu nhập (có thể nhập nhầm chu kỳ), hoặc null. */
+  /** Dòng hằng tháng lớn nhất khi tổng cố định quy tháng > 80% thu nhập (có thể nhập nhầm chu kỳ), hoặc null. */
   function suspectFixed(total) {
     if (!(st.income > 0) || total <= st.income * 0.8) return null;
     st.fxChecked = st.fxChecked || new Set();
-    const cand = fxIds().filter((id) => (st.fixed.get(id).freq || 'month') === 'month' && n0(st.fixed.get(id).amount) && !st.fxChecked.has(id))
-      .sort((a, b) => n0(st.fixed.get(b).amount) - n0(st.fixed.get(a).amount));
-    return cand[0] || null;
+    const cand = st.fixed.filter((r) => r.freq === 'month' && (Number(r.interval) || 1) === 1 && !(r.days || []).length && n0(r.amount) && !st.fxChecked.has(r.key))
+      .sort((a, b) => n0(b.amount) - n0(a.amount));
+    return cand[0]?.key || null;
   }
   /** Dòng tổng gọn dính trên nút Tiếp tục. */
   function fixedFootText() {
-    const ids = fxIds(); if (!ids.length) return '';
+    if (!st.fixed.length) return '';
     const total = fixedMonthly(); const pct = st.income > 0 ? Math.round((total / st.income) * 100) : null;
-    return `<span>${ids.length} khoản cố định</span><b class="money">≈ ${esc(moneyShort(total))}/tháng</b>${pct != null ? `<span class="ob-foot__pct">${pct}% thu nhập</span>` : ''}`;
+    return `<span>${st.fixed.length} khoản cố định</span><b class="money">≈ ${esc(moneyShort(total))}/tháng</b>${pct != null ? `<span class="ob-foot__pct">${pct}% thu nhập</span>` : ''}`;
   }
   function fixedList() {
-    const ids = fxIds();
+    const ids = groupIds();
     if (!ids.length) return '<p class="hint ob-fx__empty">Chạm vào khoản gợi ý ở trên, hoặc “Thêm khoản khác”.</p>';
-    return `<ul class="card card--flush ob-fx__list">${ids.map(fixedRowHTML).join('')}</ul>${fixedSummaryHTML()}`;
+    return `<ul class="card card--flush ob-fx__list">${ids.map(groupHTML).join('')}</ul>${fixedSummaryHTML()}`;
   }
-  function redrawFixed(el, focusId) {
+  let fxPicker = null;
+  function redrawFixed(el, focusKey, { focusName = false } = {}) {
     el.querySelector('[data-fixed]').innerHTML = fixedChips();
     el.querySelector('[data-fixed-list]').innerHTML = fixedList();
     setFootSum(fixedFootText());
     bindOpenFixed(el);
-    if (focusId) {
-      const it = el.querySelector(`[data-fx="${CSS.escape(focusId)}"]`);
+    if (focusKey) {
+      const it = el.querySelector(`[data-fx="${CSS.escape(focusKey)}"]`);
       if (it) {
         it.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-        if (window.matchMedia('(hover: hover)').matches) setTimeout(() => it.querySelector('[data-famt]')?.focus({ preventScroll: true }), 250);
+        const target = focusName ? it.querySelector('[data-fname]') : it.querySelector('[data-famt]');
+        if (focusName || window.matchMedia('(hover: hover)').matches) { try { target?.focus({ preventScroll: true }); } catch { /* bỏ qua */ } }
       }
-    } else if (focusId === null) { /* không cuộn */ }
+    }
   }
   function bindOpenFixed(el) {
+    fxPicker = null;
     const it = el.querySelector('[data-fx]'); if (!it) return;
-    const v = st.fixed.get(it.dataset.fx); if (!v) return;
-    bindMoneyInput(it.querySelector('[data-famt]'), (n) => { v.amount = n; refreshFixedSummary(el); });
-    it.querySelector('[data-ffreq]').addEventListener('click', (e) => {
-      const b = e.target.closest('[data-fq]'); if (!b) return;
-      v.freq = b.dataset.fq;
-      it.querySelectorAll('[data-fq]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
-      const mb = it.querySelector('[data-fmonth-box]'); mb.hidden = v.freq === 'month';
-      if (v.freq !== 'month' && !v.month) { v.month = new Date().getMonth() + 1; mb.querySelector('input').value = String(v.month); }
-      refreshFixedSummary(el);
-    });
-    it.querySelectorAll('[data-fday], [data-fmonth]').forEach((i) => i.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopImmediatePropagation(); closeOpenFixed(el); } }));
-    it.querySelector('[data-famt]').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopImmediatePropagation(); it.querySelector('[data-fday]')?.focus(); } });
+    const r = rowByKey(it.dataset.fx); if (!r) return;
+    bindMoneyInput(it.querySelector('[data-famt]'), (n) => { r.amount = n; refreshFixedSummary(el); });
+    fxPicker = mountSchedulePicker(it.querySelector('[data-fsched]'), r, { compact: true, type: 'chi', name: fxName(r), onChange: (s) => { Object.assign(r, s); refreshFixedSummary(el); } });
+    it.querySelector('[data-fname]')?.addEventListener('input', (e) => { r.name = e.target.value.trim(); it.querySelector('.ob-fx__name').textContent = fxName(r); });
+    it.querySelector('[data-fwho]')?.addEventListener('click', (e) => { const b = e.target.closest('[data-w]'); if (!b) return; r.forWho = b.dataset.w; it.querySelectorAll('[data-fwho] [data-w]').forEach((x) => x.setAttribute('aria-pressed', String(x === b))); });
+    it.querySelector('[data-facc]')?.addEventListener('click', (e) => { const b = e.target.closest('[data-a]'); if (!b) return; r.accountId = b.dataset.a; it.querySelectorAll('[data-a]').forEach((x) => x.setAttribute('aria-pressed', String(x === b))); });
+    it.querySelector('[data-frem]')?.addEventListener('click', (e) => { const b = e.target.closest('[data-rd]'); if (!b) return; r.remindDaysBefore = Number(b.dataset.rd); it.querySelectorAll('[data-rd]').forEach((x) => x.setAttribute('aria-pressed', String(x === b))); });
+    it.querySelector('[data-famt]').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopImmediatePropagation(); closeOpenFixed(el); } });
+    it.querySelector('[data-fname]')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopImmediatePropagation(); it.querySelector('[data-famt]')?.focus(); } });
   }
   function refreshFixedSummary(el) {
     setFootSum(fixedFootText());
@@ -813,55 +1056,95 @@ export function render(root, ctx) {
     if (t.firstElementChild) old.replaceWith(t.firstElementChild);
   }
   function readOpenFixed(el) {
-    const r = el.querySelector('[data-fx]'); if (!r) return;
-    const v = st.fixed.get(r.dataset.fx); if (!v) return;
-    v.amount = parseMoney(r.querySelector('[data-famt]').value);
-    const d = parseInt(r.querySelector('[data-fday]').value, 10); v.day = d >= 1 && d <= 31 ? d : v.day;
-    const m = parseInt(r.querySelector('[data-fmonth]')?.value, 10); if (m >= 1 && m <= 12) v.month = m;
+    const it = el?.querySelector?.('[data-fx]'); if (!it) return;
+    const r = rowByKey(it.dataset.fx); if (!r) return;
+    r.amount = parseMoney(it.querySelector('[data-famt]').value);
+    const nm = it.querySelector('[data-fname]'); if (nm) r.name = nm.value.trim();
+    if (fxPicker) Object.assign(r, fxPicker.get());
+    const sd = it.querySelector('[data-fstart]')?.value; const ed = it.querySelector('[data-fend]');
+    if (sd) r.startDate = sd; if (ed) r.endDate = ed.value || null;
   }
   function closeOpenFixed(el) { readOpenFixed(el); st.openFixed = null; redrawFixed(el, null); }
-  function removeFixed(id) {
-    const v = st.fixed.get(id);
-    if (v?.recId) st.removedRec.add(v.recId);
-    st.fixed.delete(id);
-    if (st.openFixed === id) st.openFixed = null;
+  function removeFixedRow(r) {
+    if (r.recId) st.removedRec.add(r.recId);
+    st.fixed = st.fixed.filter((x) => x !== r);
+    if (st.openFixed === r.key) st.openFixed = null;
+  }
+  /** Nhân bản dòng: giữ lịch, hạng mục, ví, nhắc; xóa số tiền và tên (AC-I8). Chèn sau dòng cuối của nhóm. */
+  function cloneRow(r) {
+    const c = { ...r, key: newKey('f'), recId: null, name: '', amount: 0, forWho: null };
+    const rows = rowsOf(r.templateId); const last = rows[rows.length - 1];
+    st.fixed.splice(st.fixed.indexOf(last) + 1, 0, c);
+    return c;
   }
   function onFixedClick(el, e) {
     const del = e.target.closest('[data-fx-del]');
     if (del) {
       readOpenFixed(el);
-      const id = del.dataset.fxDel; const m = fxMeta(id); const snap = { ...st.fixed.get(id) };
-      removeFixed(id); redrawFixed(el, null);
-      ui.toast(`Đã bỏ “${m?.name || ''}”`, { action: 'Hoàn tác', duration: 4000, onAction: () => { if (snap.recId) st.removedRec.delete(snap.recId); st.fixed.set(id, snap); redrawFixed(el, null); } });
+      const r = rowByKey(del.dataset.fxDel); if (!r) return;
+      const i = st.fixed.indexOf(r); const nm = fxName(r);
+      removeFixedRow(r); redrawFixed(el, null);
+      ui.toast(`Đã bỏ “${nm}”`, { action: 'Hoàn tác', duration: 4000, onAction: () => { if (r.recId) st.removedRec.delete(r.recId); st.fixed.splice(i, 0, r); redrawFixed(el, null); } });
       return;
     }
+    const grp = e.target.closest('[data-fx-grp]');
+    if (grp) { readOpenFixed(el); const t = grp.dataset.fxGrp; const wasOpen = st.openGroup === t || rowsOf(t).some((r) => r.key === st.openFixed); st.openFixed = null; st.openGroup = wasOpen ? null : t; redrawFixed(el, null); return; }
     const op = e.target.closest('[data-fx-open]');
-    if (op) { readOpenFixed(el); st.openFixed = op.dataset.fxOpen; redrawFixed(el, st.openFixed); return; }
+    if (op) { readOpenFixed(el); st.openFixed = op.dataset.fxOpen; st.openGroup = rowByKey(st.openFixed)?.templateId || null; redrawFixed(el, st.openFixed); return; }
     if (e.target.closest('[data-fx-done]')) { closeOpenFixed(el); return; }
+    const cnt = e.target.closest('[data-fx-count]');
+    if (cnt) {
+      readOpenFixed(el);
+      const r = rowByKey(el.querySelector('[data-fx]')?.dataset.fx); if (!r) return;
+      const n = Number(cnt.dataset.fxCount);
+      st.askedCount.add(r.templateId);
+      for (let i = 1; i < n; i++) cloneRow(r);
+      st.openGroup = r.templateId; st.openFixed = r.key;
+      redrawFixed(el, r.key, { focusName: n > 1 });
+      if (n >= 5) ui.toast('Có hơn 5 hợp đồng thì bấm “Thêm hợp đồng nữa” nhé', { duration: 3500 });
+      return;
+    }
+    const cl = e.target.closest('[data-fx-clone]');
+    if (cl) {
+      readOpenFixed(el);
+      const r = rowByKey(el.querySelector('[data-fx]')?.dataset.fx); if (!r) return;
+      st.askedCount.add(r.templateId);
+      const c = cloneRow(r); st.openFixed = c.key; st.openGroup = r.templateId;
+      redrawFixed(el, c.key, { focusName: true });
+      return;
+    }
+    const cll = e.target.closest('[data-fx-clone-last]');
+    if (cll) {
+      readOpenFixed(el);
+      const rows = rowsOf(cll.dataset.fxCloneLast); if (!rows.length) return;
+      const c = cloneRow(rows[rows.length - 1]); st.openFixed = c.key; st.openGroup = c.templateId;
+      redrawFixed(el, c.key, { focusName: true });
+      return;
+    }
     const okb = e.target.closest('[data-fx-ok]');
     if (okb) { readOpenFixed(el); st.fxChecked.add(okb.dataset.fxOk); redrawFixed(el, null); return; }
     const sf = e.target.closest('[data-fx-setfq]');
     if (sf) {
       readOpenFixed(el);
-      const v = st.fixed.get(sf.dataset.id);
-      if (v) { v.freq = sf.dataset.fxSetfq; if (!v.month) v.month = new Date().getMonth() + 1; st.fxChecked.add(sf.dataset.id); }
+      const r = rowByKey(sf.dataset.id);
+      if (r) { Object.assign(r, toSchedule(sf.dataset.fxSetfq, { day: r.day, month: ((new Date().getMonth() + 1) % 12) + 1, startDate: r.startDate })); st.fxChecked.add(r.key); }
       redrawFixed(el, null);
-      ui.toast(`Đã đổi “${fxMeta(sf.dataset.id)?.name}” sang ${FIXED_FREQS.find((x) => x.id === sf.dataset.fxSetfq).name.toLowerCase()}`, { type: 'ok' });
+      if (r) ui.toast(`Đã đổi “${fxName(r)}” sang ${sched.label(r).split(' · ')[0].toLowerCase()}`, { type: 'ok' });
       return;
     }
     const ed = e.target.closest('[data-fx-edit]');
     if (ed) { readOpenFixed(el); addCustomFixed(el, ed.dataset.fxEdit); }
   }
   /** Sheet thêm/sửa khoản tự đặt: tên (gõ hoặc nói), biểu tượng, hạng mục (hoặc tạo mới). Xong thì mở khoản đó để nhập số tiền, chu kỳ. */
-  function addCustomFixed(el, editId = null) {
-    const cur = editId ? st.fixed.get(editId) : null;
+  function addCustomFixed(el, editTid = null) {
+    const cur = editTid ? st.customMeta[editTid] : null;
     const f = { name: cur?.name || '', icon: cur?.icon || '📌', categoryId: cur?.categoryId || 'khac-chi' };
     const cats = () => store.categories('chi', { visible: true }).filter((c) => c.id !== 'tiet-kiem');
     const catChips = () => `${cats().map((c) => `<button type="button" class="chip" data-cat="${esc(c.id)}" aria-pressed="${c.id === f.categoryId}">${esc(c.icon)} ${esc(c.name)}</button>`).join('')}
       <button type="button" class="chip chip--add" data-newcat>${icon('plus', 16)} Hạng mục mới</button>`;
     const canTalk = voice.isSupported?.();
     const sh = ui.sheet({
-      title: editId ? 'Sửa khoản cố định' : 'Thêm khoản cố định',
+      title: editTid ? 'Sửa khoản cố định' : 'Thêm khoản cố định',
       content: `<div class="field"><label for="fx-name">Tên khoản</label>
           <div class="ob-fx-name"><input id="fx-name" class="input" maxlength="40" placeholder="VD: Tiền học đàn, Phí chung cư" value="${esc(f.name)}" autocomplete="off" enterkeyhint="done">
           ${canTalk ? `<button type="button" class="icon-btn ob-fx-name__mic" data-talk aria-label="Nói tên khoản">${icon('mic', 20)}</button>` : ''}</div></div>
@@ -869,7 +1152,7 @@ export function render(root, ctx) {
         <div class="set-emoji-row set-emoji-row--wrap ob-fx-emoji" role="radiogroup" aria-label="Biểu tượng">${[...new Set([f.icon, ...FIXED_ICONS])].map((e) => `<button type="button" role="radio" data-e="${esc(e)}" aria-pressed="${e === f.icon}" aria-checked="${e === f.icon}">${esc(e)}</button>`).join('')}</div>
         <p class="field-label">Thuộc hạng mục</p>
         <div class="chips ob-fx-cats" data-cats>${catChips()}</div>
-        <div class="sheet__actions"><button type="button" class="btn btn--primary btn--block" data-ok>${editId ? 'Lưu' : 'Thêm và nhập số tiền'}</button></div>`,
+        <div class="sheet__actions"><button type="button" class="btn btn--primary btn--block" data-ok>${editTid ? 'Lưu' : 'Thêm và nhập số tiền'}</button></div>`,
     });
     const b = sh.body; const nameI = b.querySelector('#fx-name');
     b.addEventListener('click', (e) => {
@@ -903,47 +1186,46 @@ export function render(root, ctx) {
     const ok = () => {
       const nm = nameI.value.trim();
       if (!nm) { ui.toast('Nhập tên khoản nhé', { type: 'err' }); nameI.focus(); return; }
-      const same = fxIds().find((id) => id !== editId && fxMeta(id).name.toLowerCase() === nm.toLowerCase());
-      if (same) { ui.toast(`Đã có “${fxMeta(same).name}” trong danh sách`, { type: 'err' }); return; }
+      const same = groupIds().find((t) => t !== editTid && tMeta(t).name.toLowerCase() === nm.toLowerCase());
+      if (same) { ui.toast(`Đã có “${tMeta(same).name}” trong danh sách`, { type: 'err' }); return; }
       stop?.();
-      if (editId) Object.assign(st.fixed.get(editId), { name: nm, icon: f.icon, categoryId: f.categoryId });
+      if (editTid) Object.assign(st.customMeta[editTid], { name: nm, icon: f.icon, categoryId: f.categoryId });
       else {
-        const id = `cx-${Date.now().toString(36)}`;
-        st.fixed.set(id, { custom: true, name: nm, icon: f.icon, categoryId: f.categoryId, amount: 0, day: 5, recId: null, freq: 'month', month: null });
-        st.openFixed = id;
+        let tid = `custom:${slugOf(nm)}`; if (st.customMeta[tid]) tid += `-${Date.now().toString(36)}`;
+        st.customMeta[tid] = { name: nm, icon: f.icon, categoryId: f.categoryId };
+        const r = { key: newKey('f'), templateId: tid, recId: null, name: '', forWho: null, amount: 0, ...toSchedule('month', { day: 5 }), accountId: null, remindDaysBefore: null, type: 'chi', active: true };
+        st.fixed.push(r); st.openFixed = r.key; st.openGroup = tid;
       }
       sh.close();
       redrawFixed(el, st.openFixed);
     };
     b.querySelector('[data-ok]').addEventListener('click', ok);
     nameI.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); ok(); } });
-    if (!editId) setTimeout(() => { try { nameI.focus({ preventScroll: true }); } catch { /* bỏ qua */ } }, 320);
+    if (!editTid) setTimeout(() => { try { nameI.focus({ preventScroll: true }); } catch { /* bỏ qua */ } }, 320);
   }
   function saveFixed() {
     // khoản đã lưu mà giờ bỏ: chưa ghi lần nào thì xoá, đã ghi thì tắt để giữ lịch sử
-    for (const rid of st.removedRec) {
-      const r = D.recurring(rid); if (!r) continue;
-      if (r.lastLoggedDue) D.saveRecurring({ ...r, active: false }); else D.deleteRecurring(rid);
+    for (const id of st.removedRec) {
+      const r = D.recurring(id); if (!r) continue;
+      if (r.lastLoggedDue) D.saveRecurring({ ...r, active: false }); else D.deleteRecurring(id);
     }
     st.removedRec.clear();
     const rem = store.settings().reminders?.daysBefore ?? 2;
-    for (const id of fxIds()) {
-      const v = st.fixed.get(id); const c = fxMeta(id);
-      const prev = v.recId ? D.recurring(v.recId) : null;
-      const sch = fixedSchedule(v.freq || 'month', v.day || c.defaultDay || 1, v.month);
-      const sameSchedule = prev && fixedFreqOf(prev) === (v.freq || 'month') && Number(prev.day) === sch.day && (sch.freq === 'month' && sch.interval === 1 ? true : Number(prev.month || 0) === Number(sch.month || 0));
-      const r = D.saveRecurring({
-        ...(prev || {}), type: 'chi', name: c.name, kind: c.kind || 'bill', amount: v.amount, amountVaries: !!c.amountVaries || !v.amount, categoryId: c.categoryId,
+    for (const r of [...st.fixed]) {
+      const c = tMeta(r.templateId); if (!c) continue;
+      const prev = r.recId ? D.recurring(r.recId) : null;
+      const saved = D.saveRecurring({
+        ...(prev || {}), type: 'chi', templateId: r.templateId, name: fxName(r), kind: c.kind || 'bill', amount: n0(r.amount), amountVaries: !!c.amountVaries || !n0(r.amount), categoryId: c.categoryId,
         ...(c.custom ? { icon: c.icon } : {}),
-        accountId: prev?.accountId || defAcc(), forWho: ['nha-cua', 'hoa-don'].includes(c.categoryId) ? 'ca-nha' : (prev?.forWho ?? null), necessity: 'thiet-yeu',
-        freq: sch.freq, interval: sch.interval, day: sch.day, month: sch.month, startDate: sameSchedule && prev?.startDate ? prev.startDate : sch.startDate, endDate: null, remindDaysBefore: prev?.remindDaysBefore ?? rem,
-        autoLog: prev?.autoLog || 'ask', lastLoggedDue: prev?.lastLoggedDue ?? null, skipped: prev?.skipped || [], usage: null, usageAskedAt: null, active: true,
+        accountId: r.accountId || prev?.accountId || defAcc(), forWho: r.forWho ?? (['nha-cua', 'hoa-don'].includes(c.categoryId) ? 'ca-nha' : (prev?.forWho ?? null)), necessity: prev?.necessity || 'thiet-yeu',
+        ...pickSchedule(r), remindDaysBefore: r.remindDaysBefore ?? prev?.remindDaysBefore ?? (['bao-hiem', 'hoc-phi'].includes(r.templateId) ? Math.max(7, rem) : rem),
+        autoLog: prev?.autoLog || 'ask', lastLoggedDue: prev?.lastLoggedDue ?? null, skipped: prev?.skipped || [], usage: prev?.usage ?? null, usageAskedAt: prev?.usageAskedAt ?? null, active: true,
       });
-      v.recId = r?.id || v.recId;
+      r.recId = saved?.id || r.recId;
     }
   }
-  /** Tổng khoản cố định quy ra tháng (cho màn hoàn tất). */
-  function fixedMonthly() { return Math.round(fxIds().reduce((a, id) => a + monthlyOfFx(st.fixed.get(id)), 0)); }
+  /** Tổng khoản cố định quy ra tháng (cho thẻ tổng, màn hoàn tất). */
+  function fixedMonthly() { return Math.round(st.fixed.reduce((a, r) => a + pm(r), 0)); }
 
   function riskAssume() { const r = D.profile()?.riskProfile; return r && RISK_RETURN[r] ? { returnRate: RISK_RETURN[r] } : null; }
   function goalMini() {
@@ -1024,7 +1306,7 @@ export function render(root, ctx) {
     stage.append(el); curEl = el;
     cur.bind?.(el);
     el.querySelectorAll('input').forEach((i) => i.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !i.closest('form')) { e.preventDefault(); goNext(); } }));
-    if (key !== 'fixed') setFootSum('');
+    if (key !== 'fixed' && key !== 'income') setFootSum('');
     nextBtn.textContent = cur.label || 'Tiếp tục';
     altBox.innerHTML = cur.alt || '';
     backBtn.style.visibility = idx === 0 ? 'hidden' : 'visible';

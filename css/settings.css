@@ -735,3 +735,107 @@ html.fx-lock, html.fx-lock body { overflow: hidden; }
 .ob-foot__pct { margin-left: auto; color: var(--ink-3); font-size: var(--fs-xs); }
 .ob-fx-ask { padding: var(--sp-3); border-radius: var(--r-md); background: var(--warn-50); display: grid; gap: var(--sp-2); }
 .ob-fx-ask__q { margin: 0; font-size: var(--fs-sm); color: var(--ink); line-height: 1.45; }
+
+/* ---------------------------------------------------------------- 2.4: nhiều nguồn thu, nhiều hợp đồng, lịch đóng riêng (INCOME_SCHEDULE_SPEC) */
+/* Bộ chọn lịch dùng chung (pf-kit mountSchedulePicker) */
+.sp { display: grid; gap: var(--sp-2); }
+.sp-freq, .sp-months, .sp-days { gap: 6px; }
+.sp-detail { display: grid; gap: var(--sp-2); }
+.sp-detail:empty { display: none; }
+.sp-cap { margin: 0; font-size: var(--fs-xs); color: var(--ink-3); }
+.sp-months { display: grid; grid-template-columns: repeat(6, 1fr); }
+.sp-months--3 { grid-template-columns: repeat(3, minmax(0, 72px)); }
+.sp-months .chip { justify-content: center; padding-inline: 0; min-width: 0; }
+.sp-months.is-hl { outline: 2px solid var(--warn); outline-offset: 4px; border-radius: var(--r-md); }
+.sp-row { display: flex; flex-wrap: wrap; gap: var(--sp-3); align-items: center; }
+.sp-lbl { display: inline-flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-sm); color: var(--ink-2); }
+.sp-lbl--date .input { width: 170px; }
+.sp-day { width: 64px; min-height: 40px; text-align: center; padding-inline: var(--sp-2); }
+.sp-day--other { width: 72px; min-height: var(--chip-h, 32px); height: var(--chip-h, 32px); font-size: var(--fs-sm); }
+.sp-prev { margin: 0; display: flex; flex-wrap: wrap; gap: 4px var(--sp-3); align-items: baseline; font-size: var(--fs-sm); color: var(--ink-2); }
+.sp-prev__lbl { color: var(--ink); font-weight: var(--fw-medium); }
+.sp-prev__next b { color: var(--primary-ink); font-weight: var(--fw-semibold); font-variant-numeric: tabular-nums; }
+.sp-ask { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: center; padding: var(--sp-2) var(--sp-3); border-radius: var(--r-md); background: var(--warn-50); color: var(--warn-ink); font-size: var(--fs-sm); }
+
+/* Khởi tạo: nguồn thu và khoản cố định nhiều dòng */
+.ob-inc-sug { margin-bottom: var(--sp-4); }
+.ob-inc-kinds { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 6px; padding: var(--sp-3); border-radius: var(--r-md); background: var(--surface-2); }
+.ob-inc-days { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.ob-inc-days .ob-fixed__day { width: 92px; min-height: var(--chip-h, 32px); height: var(--chip-h, 32px); font-size: var(--fs-sm); }
+.ob-inc-sched { margin: 0; }
+.ob-fx__acts { display: flex; justify-content: space-between; align-items: center; gap: var(--sp-2); margin-top: var(--sp-2); }
+.ob-fx__acts .ob-fx__done { margin: 0 0 0 auto; }
+.ob-fx-count { padding: var(--sp-3); border-radius: var(--r-md); background: var(--surface); border: 1px dashed var(--line-strong); display: grid; gap: var(--sp-2); }
+.ob-fx-count .field-label { margin: 0; }
+.ob-fx-who { margin-top: 2px; }
+.ob-fx__more summary { font-size: var(--fs-sm); color: var(--ink-2); padding: var(--sp-2) 0; cursor: pointer; }
+.ob-fx__more[open] { display: grid; gap: var(--sp-2); }
+.ob-fx__grp > .ob-fx__row .row__title { font-weight: var(--fw-semibold); }
+.ob-fx__chev { flex: none; color: var(--ink-3); transition: transform var(--dur-2) var(--ease); }
+.ob-fx__grp.is-expanded > .ob-fx__row .ob-fx__chev { transform: rotate(90deg); }
+.ob-fx__grp > .ob-fx__row { padding-right: var(--sp-3); }
+.ob-fx__sub { list-style: none; margin: 0; padding: 0 0 0 var(--sp-6); border-top: 1px solid var(--line); }
+.ob-fx__sub .ob-fx__item + .ob-fx__item { border-top: 1px solid var(--line); }
+.ob-fx__child .ob-fx__tap { padding-left: var(--sp-2); }
+.ob-fx__sub .ob-fx__item.is-open { margin-left: calc(-1 * var(--sp-6)); }
+.ob-fx__strip { padding: var(--sp-2) var(--sp-4) var(--sp-3); }
+.ob-fx__grp-add { margin: 0 var(--sp-4) var(--sp-3); }
+
+/* Dải lịch 12 tháng */
+.pf-strip { display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; }
+.pf-strip__cell { display: grid; gap: 1px; padding: 5px 2px; border-radius: var(--r-sm); background: var(--surface-2); text-align: center; min-width: 0; }
+.pf-strip__cell b { font-size: 11px; font-weight: var(--fw-medium); color: var(--ink-3); }
+.pf-strip__cell i { font-style: normal; font-size: 11px; line-height: 1.2; min-height: 13px; color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pf-strip__cell.is-on { background: var(--primary-a10); }
+.pf-strip__cell.is-on b { color: var(--primary-ink); }
+.pf-strip__cell.is-big { background: var(--warn-50); }
+.pf-strip__cell.is-big b, .pf-strip__cell.is-big i { color: var(--warn-ink); font-weight: var(--fw-semibold); }
+
+/* Định kỳ: nhóm, lịch năm, gợi ý tách */
+.pf-tabs--3 { grid-template-columns: repeat(3, 1fr); }
+.pf-grps { list-style: none; margin: 0; padding: 0; }
+.pf-grp + .pf-grp { border-top: 1px solid var(--line); }
+.pf-grp > .set-row { border-top: 0; }
+.pf-grp__chev { transition: transform var(--dur-2) var(--ease); }
+.pf-grp.is-open .pf-grp__chev { transform: rotate(90deg); }
+.pf-grp__head .row__title { font-weight: var(--fw-semibold); }
+.pf-grp__body { padding: 0 0 var(--sp-3); background: var(--surface-tint); }
+.pf-grp__child { padding-left: var(--sp-6); background: transparent; }
+.pf-grp__body .pf-strip { margin: var(--sp-2) var(--sp-4) 0; }
+.pf-grp__add { margin: var(--sp-3) var(--sp-4) 0; }
+.pf-inc-link { margin-top: var(--sp-4); }
+.pf-split { margin: 0 var(--sp-4) var(--sp-3); padding: var(--sp-3); border-radius: var(--r-md); background: var(--surface-tint); display: grid; gap: var(--sp-2); }
+.pf-split__q { margin: 0; font-size: var(--fs-sm); color: var(--ink-2); line-height: 1.45; }
+.pf-split__q b { color: var(--ink); font-weight: var(--fw-semibold); }
+.pf-split__acts { display: flex; gap: var(--sp-2); }
+.pf-split-n { margin-top: var(--sp-3); }
+.pf-qe-row { display: grid; grid-template-columns: 1fr 140px; gap: var(--sp-2); margin-bottom: var(--sp-2); }
+.pf-qe-total { margin: var(--sp-2) 0 0; font-size: var(--fs-sm); color: var(--ink-2); }
+.pf-cal-filter { margin-bottom: var(--sp-3); }
+.pf-cal { overflow: hidden; }
+.pf-cal__m + .pf-cal__m { border-top: 1px solid var(--line); }
+.pf-cal__m > summary { list-style: none; display: grid; grid-template-columns: 1fr auto auto 20px; gap: var(--sp-3); align-items: center; min-height: var(--row-h); padding: 0 var(--sp-4); cursor: pointer; }
+.pf-cal__m > summary::-webkit-details-marker { display: none; }
+.pf-cal__name { font-weight: var(--fw-medium); }
+.pf-cal__n { font-size: var(--fs-xs); color: var(--ink-3); }
+.pf-cal__amt { font-size: var(--fs-md); font-weight: var(--fw-semibold); font-variant-numeric: tabular-nums; }
+.pf-cal__warn { color: var(--warn-ink); text-align: center; }
+.pf-cal__m.is-heavy .pf-cal__amt { color: var(--warn-ink); }
+.pf-cal__items { list-style: none; margin: 0; padding: 0 var(--sp-4) var(--sp-3); display: grid; gap: var(--sp-2); }
+.pf-cal__items li { display: grid; grid-template-columns: 44px 1fr auto; gap: var(--sp-2); font-size: var(--fs-sm); }
+.pf-cal__d { color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.pf-cal__t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pf-cal__none { margin: 0; padding: 0 var(--sp-4) var(--sp-3); }
+
+/* Hồ sơ: thu nhập, bảo hiểm */
+.pf-inc-sum { padding: var(--sp-4); display: grid; gap: var(--sp-1); margin-bottom: var(--sp-4); }
+.pf-inc-sum__label { margin: 0; font-size: var(--fs-sm); color: var(--ink-3); }
+.pf-inc-sum__big { margin: 0; font-size: var(--fs-3xl); font-weight: var(--fw-semibold); letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+.pf-inc-sum__big small { font-size: var(--fs-md); font-weight: var(--fw-regular); color: var(--ink-3); letter-spacing: 0; margin-left: 2px; }
+.pf-inc-sum__sub { margin: 0 0 var(--sp-2); font-size: var(--fs-sm); color: var(--ink-2); line-height: 1.45; }
+.pf-inc-grp { margin-bottom: var(--sp-4); }
+.pf-inc-grp__t { margin: 0 0 var(--sp-2); font-size: var(--fs-sm); font-weight: var(--fw-semibold); color: var(--ink-2); }
+.pf-inc-ask { margin: 0 0 var(--sp-4); }
+.pf-inc-link a, .pf-inc-link a:hover { text-decoration: none; color: inherit; }
+.ob-fx__grp .row__sub b, .pf-grp__head .row__sub b { color: var(--ink); font-weight: var(--fw-semibold); }
+.ob-fx__grp .row__title, .pf-grp__head .row__title { white-space: normal; }
