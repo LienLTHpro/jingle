@@ -367,3 +367,51 @@
 .ch-stack__keys { margin: var(--sp-2) 0 0; }
 .ch-stack__keys b { font-weight: var(--fw-semibold); color: var(--ink); }
 @media (prefers-reduced-motion: reduce) { .ch-ring__bar--anim { animation: none; } }
+
+/* =================================================================== 12 THÁNG TỚI (dự báo dòng tiền) */
+.rp-fc__ref { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin: 0 0 var(--sp-3); font-size: var(--fs-xs); color: var(--ink-3); }
+.rp-fc__ok { margin: var(--sp-3) 0 0; font-size: var(--fs-sm); color: var(--ink-2); }
+.rp-fc__ok b { color: var(--income-ink); font-weight: var(--fw-semibold); }
+.rp-fc__warns { display: grid; gap: var(--sp-2); margin-top: var(--sp-5); }
+.rp-fc__warns .rp-card-title { margin-bottom: var(--sp-1); }
+.rp-fc__warn { display: flex; gap: var(--sp-3); align-items: flex-start; padding: var(--sp-3); border-radius: var(--r-md); background: var(--warn-50); }
+.rp-fc__warnic { flex: none; width: 22px; height: 22px; margin-top: 1px; border-radius: 50%; display: grid; place-items: center; background: var(--warn); color: var(--on-accent);
+  font-size: var(--fs-xs); font-weight: var(--fw-semibold); }
+.rp-fc__warnmain { min-width: 0; display: grid; gap: 3px; }
+.rp-fc__warntitle { margin: 0; font-size: var(--fs-md); font-weight: var(--fw-semibold); line-height: 1.35; }
+.rp-fc__warnbody { margin: 0; font-size: var(--fs-sm); color: var(--ink-2); line-height: 1.45; }
+.rp-fc__warnplan { margin: 0; font-size: var(--fs-sm); color: var(--ink); font-weight: var(--fw-medium); line-height: 1.45; }
+.rp-fc__fund { display: grid; gap: var(--sp-2); justify-items: start; margin-top: var(--sp-1); }
+.rp-fc__fund .rp-chart-note { margin: 0; }
+.rp-fc__cal, .rp-fc__asm { margin-top: var(--sp-4); }
+.rp-cal { list-style: none; margin: var(--sp-2) 0 0; padding: 0; }
+.rp-cal > li + li { border-top: 1px solid var(--line); }
+.rp-cal__m > summary { display: flex; align-items: center; gap: var(--sp-2); min-height: 44px; cursor: pointer; list-style: none; font-size: var(--fs-sm); }
+.rp-cal__m > summary::-webkit-details-marker { display: none; }
+.rp-cal__m > summary::after { content: ''; flex: none; width: 6px; height: 6px; margin: 0 2px 3px var(--sp-1); border-right: 1.5px solid var(--ink-3); border-bottom: 1.5px solid var(--ink-3);
+  transform: rotate(45deg); transition: transform var(--dur-2) var(--ease); }
+.rp-cal__m[open] > summary::after { transform: rotate(-135deg); margin-bottom: -3px; }
+.rp-cal__name { flex: 1; min-width: 0; font-weight: var(--fw-medium); }
+.rp-cal__m.is-tight .rp-cal__name { color: var(--warn-ink); }
+.rp-cal__sum { color: var(--ink-3); font-size: var(--fs-xs); white-space: nowrap; }
+.rp-cal__list { list-style: none; margin: 0; padding: 0 0 var(--sp-1); display: grid; gap: 2px; }
+.rp-cal__ev { display: grid; grid-template-columns: 40px 1fr auto; gap: var(--sp-2); align-items: baseline; font-size: var(--fs-sm); padding: 3px 0; }
+.rp-cal__d { color: var(--ink-3); font-size: var(--fs-xs); }
+.rp-cal__n { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rp-cal__a { font-variant-numeric: tabular-nums; }
+.rp-cal__ev.is-in .rp-cal__a { color: var(--income-ink); }
+.rp-cal__none { display: block; color: var(--ink-3); font-size: var(--fs-xs); }
+.rp-cal__foot { margin: var(--sp-1) 0 var(--sp-3); font-size: var(--fs-xs); color: var(--ink-3); }
+.rp-cal__foot b { color: var(--ink); font-weight: var(--fw-semibold); }
+.rp-neg { color: var(--danger-ink) !important; }
+.rp-fc__asmlist { list-style: none; margin: var(--sp-2) 0 0; padding: 0; display: grid; }
+.rp-fc__asmlist li { display: flex; justify-content: space-between; gap: var(--sp-3); padding: var(--sp-2) 0; font-size: var(--fs-sm); color: var(--ink-2); }
+.rp-fc__asmlist li + li { border-top: 1px solid var(--line); }
+.rp-fc__asmlist b { color: var(--ink); font-weight: var(--fw-semibold); }
+
+/* biểu đồ dòng tiền: tháng thiếu tô nền cảnh báo + dấu "!" + nhãn đậm (không chỉ dựa vào màu) */
+.ch-warnband { fill: var(--warn); fill-opacity: .16; }
+.ch-warnmark { fill: var(--warn-ink); font-size: 11px; font-weight: var(--fw-semibold); font-family: var(--font); }
+.ch-axis.is-warn { fill: var(--warn-ink); font-weight: var(--fw-semibold); }
+.ch-key--warn i { height: 10px; width: 12px; border-radius: 3px; background: var(--warn); opacity: .35; }
+.ch-flow .ch-keys { margin-bottom: var(--sp-3); }
