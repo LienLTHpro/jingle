@@ -1,0 +1,194 @@
+{
+  "schemaVersion": 2,
+  "sample": false,
+  "generatedAt": "2026-12-26T22:40:18+07:00",
+  "date": "2026-12-26",
+  "indicators": [
+    {
+      "id": "lai-suat-12t",
+      "name": "Lãi suất tiết kiệm 12 tháng",
+      "value": null,
+      "unit": "%/năm",
+      "change": null,
+      "changePct": null,
+      "asOf": null,
+      "source": {
+        "name": "Website các ngân hàng",
+        "url": "https://www.vietcombank.com.vn/"
+      },
+      "note": "Chưa có bảng lãi suất trong tóm tắt tuần.",
+      "range": null,
+      "banks": []
+    },
+    {
+      "id": "vnindex",
+      "name": "VN-Index",
+      "value": null,
+      "unit": "điểm",
+      "change": null,
+      "changePct": null,
+      "asOf": null,
+      "source": {
+        "name": "HOSE",
+        "url": "https://www.hsx.vn/"
+      },
+      "note": "Chưa có nguồn dữ liệu công khai ổn định để tự cập nhật. Bấm nguồn để xem trên trang HOSE."
+    },
+    {
+      "id": "vang-sjc",
+      "name": "Vàng miếng SJC",
+      "value": null,
+      "unit": "VND/lượng",
+      "change": null,
+      "changePct": null,
+      "asOf": null,
+      "source": {
+        "name": "SJC",
+        "url": "https://sjc.com.vn/"
+      },
+      "note": "Hôm nay chưa lấy được giá từ SJC. Bấm nguồn để xem trực tiếp."
+    },
+    {
+      "id": "vang-nhan",
+      "name": "Vàng nhẫn SJC 99,99",
+      "value": null,
+      "unit": "VND/lượng",
+      "change": null,
+      "changePct": null,
+      "asOf": null,
+      "source": {
+        "name": "SJC",
+        "url": "https://sjc.com.vn/"
+      },
+      "note": "Hôm nay chưa lấy được giá từ SJC. Bấm nguồn để xem trực tiếp."
+    },
+    {
+      "id": "usd-vnd",
+      "name": "USD/VND (Vietcombank bán ra)",
+      "value": 26100,
+      "unit": "VND/USD",
+      "buy": 25690,
+      "sell": 26100,
+      "change": null,
+      "changePct": null,
+      "asOf": "2026-12-26T22:33:48+07:00",
+      "source": {
+        "name": "Vietcombank",
+        "url": "https://www.vietcombank.com.vn/vi-VN/KHCN/Cong-cu-tien-ich/Ty-gia"
+      },
+      "note": "Giá bán chuyển khoản/tiền mặt tại Vietcombank. Thay đổi so với bản ngày trước."
+    },
+    {
+      "id": "btc",
+      "name": "Bitcoin (BTC)",
+      "value": 49323,
+      "unit": "USD",
+      "change": 39.43,
+      "changePct": 0.08,
+      "asOf": "2026-12-26T22:40:12+07:00",
+      "source": {
+        "name": "CoinGecko",
+        "url": "https://www.coingecko.com/"
+      },
+      "note": "Biến động 24 giờ. Khoảng 1.282 triệu đồng."
+    },
+    {
+      "id": "eth",
+      "name": "Ethereum (ETH)",
+      "value": 1573.01,
+      "unit": "USD",
+      "change": 4.24,
+      "changePct": 0.27,
+      "asOf": "2026-12-26T22:40:12+07:00",
+      "source": {
+        "name": "CoinGecko",
+        "url": "https://www.coingecko.com/"
+      },
+      "note": "Biến động 24 giờ. Khoảng 41 triệu đồng."
+    }
+  ],
+  "news": [
+    {
+      "title": "Nhiều địa phương miền Tây đồng loạt cấm nhân nuôi đuông dừa",
+      "summary": null,
+      "category": "kinh-te",
+      "source": {
+        "name": "Tuổi Trẻ",
+        "url": "https://tuoitre.vn/duong-dua-nguy-hiem-ra-sao-ma-nhieu-dia-phuong-mien-tay-cam-nhan-nuoi-100261226173825069.htm"
+      },
+      "publishedAt": "2026-12-27T02:03:00+07:00"
+    },
+    {
+      "title": "Tư vấn Incheon: Long Thành hướng tới hành trình bay 'ít giấy tờ hơn, thủ tục nhanh hơn'",
+      "summary": null,
+      "category": "kinh-te",
+      "source": {
+        "name": "Tuổi Trẻ",
+        "url": "https://tuoitre.vn/tu-van-incheon-long-thanh-huong-toi-hanh-trinh-bay-it-giay-to-hon-thu-tuc-nhanh-hon-100261226175014065.htm"
+      },
+      "publishedAt": "2026-12-27T01:43:00+07:00"
+    },
+    {
+      "title": "Từng có cả nghìn nhân viên đo chỉ số, thu tiền điện đến cuộc cơ cấu, tinh giảm nhân sự ở EVN",
+      "summary": null,
+      "category": "kinh-te",
+      "source": {
+        "name": "Tuổi Trẻ",
+        "url": "https://tuoitre.vn/tung-co-ca-nghin-nhan-vien-do-chi-so-thu-tien-dien-den-cuoc-co-cau-tinh-giam-nhan-su-o-evn-100261225162045081.htm"
+      },
+      "publishedAt": "2026-12-27T01:14:00+07:00"
+    },
+    {
+      "title": "HNX chuyển cổ phiếu sang HOSE: Bạn đã biết về Prime Board và Standard Board?",
+      "summary": null,
+      "category": "chung-khoan",
+      "source": {
+        "name": "Vietstock",
+        "url": "http://vietstock.vn/2026/12/hnx-chuyen-co-phieu-sang-hose-ban-da-biet-ve-prime-board-va-standard-board-830-1528089.htm"
+      },
+      "publishedAt": "2026-12-26T21:02:00+07:00"
+    },
+    {
+      "title": "VN-Index mất mốc 1,600 dưới sức ép lan rộng, THD, BAB kéo HNX-Index trước khi chuyển sàn",
+      "summary": null,
+      "category": "chung-khoan",
+      "source": {
+        "name": "Vietstock",
+        "url": "http://vietstock.vn/2026/12/vn-index-mat-moc-1600-duoi-suc-ep-lan-rong-thd-bab-keo-hnx-index-truoc-khi-chuyen-san-830-1528079.htm"
+      },
+      "publishedAt": "2026-12-26T20:30:00+07:00"
+    },
+    {
+      "title": "Bộ Tài chính muốn từng bước khôi phục thuế với xăng dầu",
+      "summary": null,
+      "category": "kinh-te",
+      "source": {
+        "name": "VnExpress",
+        "url": "https://vnexpress.net/bo-tai-chinh-muon-tung-buoc-khoi-phuc-thue-voi-xang-dau-5160311.html"
+      },
+      "publishedAt": "2026-12-26T17:35:38+07:00"
+    },
+    {
+      "title": "Miza (MZG) được UBCKNN thông báo đã nhận đầy đủ hồ sơ chào bán cổ phiếu riêng lẻ, tăng nguồn lực cho phát triển dài hạn",
+      "summary": null,
+      "category": "chung-khoan",
+      "source": {
+        "name": "CafeF",
+        "url": "https://cafef.vn/miza-mzg-duoc-ubcknn-thong-bao-da-nhan-day-du-ho-so-chao-ban-co-phieu-rieng-le-tang-nguon-luc-cho-phat-trien-dai-han-188261226164204053.chn"
+      },
+      "publishedAt": "2026-12-26T16:41:00+07:00"
+    },
+    {
+      "title": "Viconship muốn mua 49% vốn một công ty bất động sản tại Hải Phòng",
+      "summary": null,
+      "category": "bat-dong-san",
+      "source": {
+        "name": "CafeF",
+        "url": "https://cafef.vn/viconship-muon-mua-49-von-mot-cong-ty-bat-dong-san-tai-hai-phong-188261226161106686.chn"
+      },
+      "publishedAt": "2026-12-26T16:41:00+07:00"
+    }
+  ],
+  "weekly": null,
+  "disclaimer": "Thông tin tổng hợp từ nguồn công khai, không phải khuyến nghị đầu tư."
+}

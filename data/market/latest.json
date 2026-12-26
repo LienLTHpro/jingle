@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
-  "sample": true,
-  "generatedAt": "2026-12-26T07:00:00+07:00",
+  "sample": false,
+  "generatedAt": "2026-12-26T22:40:18+07:00",
   "date": "2026-12-26",
   "indicators": [
     {
@@ -11,282 +11,184 @@
       "unit": "%/năm",
       "change": null,
       "changePct": null,
-      "range": {
-        "min": 4.6,
-        "max": 6.0
-      },
-      "banks": [
-        {
-          "bank": "Vietcombank",
-          "term6": 2.9,
-          "term12": 4.6,
-          "asOf": "2026-12-25",
-          "url": "https://www.vietcombank.com.vn/"
-        },
-        {
-          "bank": "BIDV",
-          "term6": 3.0,
-          "term12": 4.7,
-          "asOf": "2026-12-25",
-          "url": "https://www.bidv.com.vn/"
-        },
-        {
-          "bank": "Techcombank",
-          "term6": 4.2,
-          "term12": 4.9,
-          "asOf": "2026-12-25",
-          "url": "https://techcombank.com/"
-        },
-        {
-          "bank": "VPBank",
-          "term6": 4.6,
-          "term12": 5.3,
-          "asOf": "2026-12-25",
-          "url": "https://www.vpbank.com.vn/"
-        },
-        {
-          "bank": "Cake by VPBank",
-          "term6": 5.3,
-          "term12": 6.0,
-          "asOf": "2026-12-25",
-          "url": "https://cake.vn/"
-        }
-      ],
-      "asOf": "2026-12-25",
+      "asOf": null,
       "source": {
-        "name": "Website các ngân hàng (mẫu)",
+        "name": "Website các ngân hàng",
         "url": "https://www.vietcombank.com.vn/"
       },
-      "note": "Dữ liệu mẫu. Lãi suất gửi tại quầy, khách hàng cá nhân, lĩnh lãi cuối kỳ."
+      "note": "Chưa có bảng lãi suất trong tóm tắt tuần.",
+      "range": null,
+      "banks": []
     },
     {
       "id": "vnindex",
       "name": "VN-Index",
-      "value": 1312.45,
+      "value": null,
       "unit": "điểm",
-      "change": 8.32,
-      "changePct": 0.64,
-      "asOf": "2026-12-25T15:00:00+07:00",
+      "change": null,
+      "changePct": null,
+      "asOf": null,
       "source": {
-        "name": "HOSE (mẫu)",
+        "name": "HOSE",
         "url": "https://www.hsx.vn/"
       },
-      "note": "Dữ liệu mẫu. Giá đóng cửa phiên gần nhất."
+      "note": "Chưa có nguồn dữ liệu công khai ổn định để tự cập nhật. Bấm nguồn để xem trên trang HOSE."
     },
     {
       "id": "vang-sjc",
       "name": "Vàng miếng SJC",
-      "value": 86500000,
+      "value": null,
       "unit": "VND/lượng",
-      "buy": 84500000,
-      "sell": 86500000,
-      "change": 300000,
-      "changePct": 0.35,
-      "asOf": "2026-12-26T07:00:00+07:00",
+      "change": null,
+      "changePct": null,
+      "asOf": null,
       "source": {
-        "name": "SJC (mẫu)",
+        "name": "SJC",
         "url": "https://sjc.com.vn/"
       },
-      "note": "Dữ liệu mẫu. Giá tại TP.HCM, biến động tính theo giá bán ra."
+      "note": "Hôm nay chưa lấy được giá từ SJC. Bấm nguồn để xem trực tiếp."
     },
     {
       "id": "vang-nhan",
-      "name": "Vàng nhẫn 9999",
-      "value": 85200000,
+      "name": "Vàng nhẫn SJC 99,99",
+      "value": null,
       "unit": "VND/lượng",
-      "buy": 83900000,
-      "sell": 85200000,
-      "change": -200000,
-      "changePct": -0.23,
-      "asOf": "2026-12-26T07:00:00+07:00",
+      "change": null,
+      "changePct": null,
+      "asOf": null,
       "source": {
-        "name": "PNJ (mẫu)",
-        "url": "https://www.pnj.com.vn/"
+        "name": "SJC",
+        "url": "https://sjc.com.vn/"
       },
-      "note": "Dữ liệu mẫu."
+      "note": "Hôm nay chưa lấy được giá từ SJC. Bấm nguồn để xem trực tiếp."
     },
     {
       "id": "usd-vnd",
       "name": "USD/VND (Vietcombank bán ra)",
-      "value": 25480,
+      "value": 26100,
       "unit": "VND/USD",
-      "buy": 25120,
-      "sell": 25480,
-      "change": 0,
-      "changePct": 0,
-      "asOf": "2026-12-26T08:00:00+07:00",
+      "buy": 25690,
+      "sell": 26100,
+      "change": null,
+      "changePct": null,
+      "asOf": "2026-12-26T22:33:48+07:00",
       "source": {
-        "name": "Vietcombank (mẫu)",
-        "url": "https://www.vietcombank.com.vn/"
+        "name": "Vietcombank",
+        "url": "https://www.vietcombank.com.vn/vi-VN/KHCN/Cong-cu-tien-ich/Ty-gia"
       },
-      "note": "Dữ liệu mẫu."
+      "note": "Giá bán chuyển khoản/tiền mặt tại Vietcombank. Thay đổi so với bản ngày trước."
     },
     {
       "id": "btc",
       "name": "Bitcoin (BTC)",
-      "value": 97250,
+      "value": 49323,
       "unit": "USD",
-      "change": -1430,
-      "changePct": -1.45,
-      "asOf": "2026-12-26T07:00:00+07:00",
+      "change": 39.43,
+      "changePct": 0.08,
+      "asOf": "2026-12-26T22:40:12+07:00",
       "source": {
-        "name": "CoinGecko (mẫu)",
+        "name": "CoinGecko",
         "url": "https://www.coingecko.com/"
       },
-      "note": "Dữ liệu mẫu. Biến động 24 giờ."
+      "note": "Biến động 24 giờ. Khoảng 1.282 triệu đồng."
     },
     {
       "id": "eth",
       "name": "Ethereum (ETH)",
-      "value": 3420,
+      "value": 1573.01,
       "unit": "USD",
-      "change": 41,
-      "changePct": 1.21,
-      "asOf": "2026-12-26T07:00:00+07:00",
+      "change": 4.24,
+      "changePct": 0.27,
+      "asOf": "2026-12-26T22:40:12+07:00",
       "source": {
-        "name": "CoinGecko (mẫu)",
+        "name": "CoinGecko",
         "url": "https://www.coingecko.com/"
       },
-      "note": "Dữ liệu mẫu. Biến động 24 giờ."
+      "note": "Biến động 24 giờ. Khoảng 41 triệu đồng."
     }
   ],
   "news": [
     {
-      "title": "Tin mẫu: nhiều ngân hàng giữ nguyên lãi suất huy động cuối năm",
-      "summary": "Dữ liệu mẫu. Tin từ RSS chỉ có tiêu đề, link và giờ đăng.",
-      "category": "lai-suat",
-      "source": {
-        "name": "VnExpress (mẫu)",
-        "url": "https://vnexpress.net/kinh-doanh"
-      },
-      "publishedAt": "2026-12-26T06:45:00+07:00"
-    },
-    {
-      "title": "Tin mẫu: VN-Index tăng nhẹ, thanh khoản thấp dịp nghỉ lễ",
-      "summary": null,
-      "category": "chung-khoan",
-      "source": {
-        "name": "CafeF (mẫu)",
-        "url": "https://cafef.vn/"
-      },
-      "publishedAt": "2026-12-25T16:10:00+07:00"
-    },
-    {
-      "title": "Tin mẫu: giá vàng miếng giữ ở vùng cao, chênh lệch mua bán khoảng 2 triệu",
-      "summary": null,
-      "category": "vang",
-      "source": {
-        "name": "Tuổi Trẻ (mẫu)",
-        "url": "https://tuoitre.vn/kinh-doanh.htm"
-      },
-      "publishedAt": "2026-12-26T07:05:00+07:00"
-    },
-    {
-      "title": "Tin mẫu: tỷ giá trung tâm đi ngang trong tuần",
-      "summary": null,
-      "category": "ty-gia",
-      "source": {
-        "name": "Báo Đầu tư (mẫu)",
-        "url": "https://baodautu.vn/"
-      },
-      "publishedAt": "2026-12-25T10:00:00+07:00"
-    },
-    {
-      "title": "Tin mẫu: Bitcoin dao động mạnh sau tuần tăng giá",
-      "summary": null,
-      "category": "crypto",
-      "source": {
-        "name": "Reuters (mẫu)",
-        "url": "https://www.reuters.com/markets/"
-      },
-      "publishedAt": "2026-12-26T05:30:00+07:00"
-    },
-    {
-      "title": "Tin mẫu: lạm phát năm 2026 ước trong mục tiêu",
+      "title": "Nhiều địa phương miền Tây đồng loạt cấm nhân nuôi đuông dừa",
       "summary": null,
       "category": "kinh-te",
       "source": {
-        "name": "VnExpress (mẫu)",
-        "url": "https://vnexpress.net/kinh-doanh"
+        "name": "Tuổi Trẻ",
+        "url": "https://tuoitre.vn/duong-dua-nguy-hiem-ra-sao-ma-nhieu-dia-phuong-mien-tay-cam-nhan-nuoi-100261226173825069.htm"
       },
-      "publishedAt": "2026-12-25T09:00:00+07:00"
+      "publishedAt": "2026-12-27T02:03:00+07:00"
+    },
+    {
+      "title": "Tư vấn Incheon: Long Thành hướng tới hành trình bay 'ít giấy tờ hơn, thủ tục nhanh hơn'",
+      "summary": null,
+      "category": "kinh-te",
+      "source": {
+        "name": "Tuổi Trẻ",
+        "url": "https://tuoitre.vn/tu-van-incheon-long-thanh-huong-toi-hanh-trinh-bay-it-giay-to-hon-thu-tuc-nhanh-hon-100261226175014065.htm"
+      },
+      "publishedAt": "2026-12-27T01:43:00+07:00"
+    },
+    {
+      "title": "Từng có cả nghìn nhân viên đo chỉ số, thu tiền điện đến cuộc cơ cấu, tinh giảm nhân sự ở EVN",
+      "summary": null,
+      "category": "kinh-te",
+      "source": {
+        "name": "Tuổi Trẻ",
+        "url": "https://tuoitre.vn/tung-co-ca-nghin-nhan-vien-do-chi-so-thu-tien-dien-den-cuoc-co-cau-tinh-giam-nhan-su-o-evn-100261225162045081.htm"
+      },
+      "publishedAt": "2026-12-27T01:14:00+07:00"
+    },
+    {
+      "title": "HNX chuyển cổ phiếu sang HOSE: Bạn đã biết về Prime Board và Standard Board?",
+      "summary": null,
+      "category": "chung-khoan",
+      "source": {
+        "name": "Vietstock",
+        "url": "http://vietstock.vn/2026/12/hnx-chuyen-co-phieu-sang-hose-ban-da-biet-ve-prime-board-va-standard-board-830-1528089.htm"
+      },
+      "publishedAt": "2026-12-26T21:02:00+07:00"
+    },
+    {
+      "title": "VN-Index mất mốc 1,600 dưới sức ép lan rộng, THD, BAB kéo HNX-Index trước khi chuyển sàn",
+      "summary": null,
+      "category": "chung-khoan",
+      "source": {
+        "name": "Vietstock",
+        "url": "http://vietstock.vn/2026/12/vn-index-mat-moc-1600-duoi-suc-ep-lan-rong-thd-bab-keo-hnx-index-truoc-khi-chuyen-san-830-1528079.htm"
+      },
+      "publishedAt": "2026-12-26T20:30:00+07:00"
+    },
+    {
+      "title": "Bộ Tài chính muốn từng bước khôi phục thuế với xăng dầu",
+      "summary": null,
+      "category": "kinh-te",
+      "source": {
+        "name": "VnExpress",
+        "url": "https://vnexpress.net/bo-tai-chinh-muon-tung-buoc-khoi-phuc-thue-voi-xang-dau-5160311.html"
+      },
+      "publishedAt": "2026-12-26T17:35:38+07:00"
+    },
+    {
+      "title": "Miza (MZG) được UBCKNN thông báo đã nhận đầy đủ hồ sơ chào bán cổ phiếu riêng lẻ, tăng nguồn lực cho phát triển dài hạn",
+      "summary": null,
+      "category": "chung-khoan",
+      "source": {
+        "name": "CafeF",
+        "url": "https://cafef.vn/miza-mzg-duoc-ubcknn-thong-bao-da-nhan-day-du-ho-so-chao-ban-co-phieu-rieng-le-tang-nguon-luc-cho-phat-trien-dai-han-188261226164204053.chn"
+      },
+      "publishedAt": "2026-12-26T16:41:00+07:00"
+    },
+    {
+      "title": "Viconship muốn mua 49% vốn một công ty bất động sản tại Hải Phòng",
+      "summary": null,
+      "category": "bat-dong-san",
+      "source": {
+        "name": "CafeF",
+        "url": "https://cafef.vn/viconship-muon-mua-49-von-mot-cong-ty-bat-dong-san-tai-hai-phong-188261226161106686.chn"
+      },
+      "publishedAt": "2026-12-26T16:41:00+07:00"
     }
   ],
-  "weekly": {
-    "weekOf": "2026-12-21",
-    "generatedAt": "2026-12-21T09:05:00+07:00",
-    "summary": "Đây là dữ liệu mẫu để dựng giao diện, không phải số liệu thật. Giả sử tuần qua lãi suất tiết kiệm 12 tháng đi ngang, phổ biến quanh 4,6–6,0%/năm. Chứng khoán hồi phục nhẹ, vàng miếng giữ giá cao và chênh lệch mua bán vẫn rộng. Tỷ giá USD ổn định, còn tiền số dao động mạnh như thường lệ.",
-    "highlights": [
-      "Dữ liệu mẫu: lãi suất huy động gần như không đổi so với tuần trước.",
-      "Dữ liệu mẫu: chênh lệch mua bán vàng miếng khoảng 2 triệu đồng/lượng.",
-      "Dữ liệu mẫu: Bitcoin có phiên biến động trên 3% trong tuần."
-    ],
-    "outlook": [
-      {
-        "topic": "Lãi suất",
-        "text": "Dữ liệu mẫu. Một công ty chứng khoán cho rằng lãi suất huy động có thể nhích nhẹ trong quý 1 do nhu cầu vốn dịp Tết.",
-        "source": {
-          "name": "Báo cáo CTCK (mẫu)",
-          "url": "https://cafef.vn/"
-        },
-        "date": "2026-12-20"
-      },
-      {
-        "topic": "Kinh tế",
-        "text": "Dữ liệu mẫu. Một tổ chức quốc tế dự báo tăng trưởng GDP Việt Nam năm 2027 quanh 6–6,5%.",
-        "source": {
-          "name": "Tổ chức quốc tế (mẫu)",
-          "url": "https://www.worldbank.org/"
-        },
-        "date": "2026-12-15"
-      },
-      {
-        "topic": "Vàng",
-        "text": "Dữ liệu mẫu. Một số ngân hàng đầu tư quốc tế cho rằng giá vàng thế giới có thể còn biến động lớn trong năm tới.",
-        "source": {
-          "name": "Reuters (mẫu)",
-          "url": "https://www.reuters.com/markets/"
-        },
-        "date": "2026-12-18"
-      }
-    ],
-    "channels": [
-      {
-        "id": "tiet-kiem",
-        "name": "Gửi tiết kiệm",
-        "risk": "thap",
-        "liquidity": "trung-binh",
-        "note": "Lãi biết trước. Rút trước hạn thường chỉ hưởng lãi không kỳ hạn."
-      },
-      {
-        "id": "vang",
-        "name": "Vàng",
-        "risk": "trung-binh",
-        "liquidity": "cao",
-        "note": "Dễ mua bán, nhưng chênh lệch mua bán có thể lớn, không sinh lãi."
-      },
-      {
-        "id": "chung-khoan",
-        "name": "Chứng khoán, chứng chỉ quỹ",
-        "risk": "cao",
-        "liquidity": "cao",
-        "note": "Giá lên xuống theo thị trường. Chứng chỉ quỹ chia rủi ro cho nhiều mã."
-      },
-      {
-        "id": "trai-phieu",
-        "name": "Trái phiếu",
-        "risk": "trung-binh",
-        "liquidity": "thap",
-        "note": "Rủi ro tuỳ tổ chức phát hành. Nên đọc kỹ điều khoản và xếp hạng tín nhiệm."
-      },
-      {
-        "id": "crypto",
-        "name": "Tiền số (coin)",
-        "risk": "rat-cao",
-        "liquidity": "cao",
-        "note": "Biến động rất mạnh, khung pháp lý tại Việt Nam còn đang hoàn thiện."
-      }
-    ]
-  },
+  "weekly": null,
   "disclaimer": "Thông tin tổng hợp từ nguồn công khai, không phải khuyến nghị đầu tư."
 }
