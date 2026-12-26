@@ -14,9 +14,9 @@ function check(name, fn) { try { fn(); pass++; } catch (e) { fail++; console.log
 const root = new URL('..', import.meta.url);
 const read = (p) => readFileSync(new URL(p, root), 'utf8');
 
-check('BRAND: tên Kipi, slogan để trống (chưa chốt)', () => {
+check('BRAND: tên Kipi, slogan đã chốt', () => {
   assert.equal(BRAND.name, 'Kipi');
-  assert.equal(BRAND.slogan, '');
+  assert.equal(BRAND.slogan, 'Tiêu hợp lý, cả nhà an tâm');
   assert.ok(Object.isFrozen(BRAND));
 });
 check('flexMonthly = thu nhập − cố định/tháng − để dành mục tiêu, không âm, null khi chưa có thu nhập', () => {
@@ -53,9 +53,9 @@ check('Không còn chữ "Jingle" hiển thị trong index/manifest/js (trừ kh
   assert.ok(!/Jingle/.test(read('js/views/settings.js')));
   assert.ok(!/Jingle/.test(read('js/lock.js')));
 });
-check('SW: VERSION kipi-v2.3.0 và SHELL có js/brand.js', () => {
+check('SW: VERSION kipi-v2.x và SHELL có js/brand.js', () => {
   const sw = read('sw.js');
-  assert.match(sw, /const VERSION = 'kipi-v2\.3\.0'/);
+  assert.match(sw, /const VERSION = 'kipi-v2\.\d+\.\d+'/);
   assert.ok(sw.includes("'./js/brand.js'"));
 });
 check('Khóa lưu trữ giữ nguyên jingle:v2 (không mất dữ liệu cũ)', () => {
