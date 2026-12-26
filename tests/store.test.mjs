@@ -953,5 +953,14 @@ check('chỉ con số: học thói quen không áp khi không có ghi chú; ghi 
   const t2 = store.addTransaction({ type: 'chi', amount: 1e7, note: '10 000 000đ', date: '2026-12-20' });
   assert.equal(t2.note, '');
 });
+check('"Bỏ khớp": incomeId null + noIncomeMatch → không tự khớp lại nguồn thu', () => {
+  store.importJSON(FXI);
+  const t = store.addTransaction({ type: 'thu', amount: 20e6, categoryId: 'luong', note: 'Nhận lương', date: '2027-01-09', accountId: 'tk-tuan', incomeId: null, noIncomeMatch: true });
+  assert.equal(t.incomeId, null); assert.equal(store.income('i-tuan').lastLoggedDue, null);
+  const u = store.addTransaction({ type: 'thu', amount: 20e6, categoryId: 'luong', note: 'Nhận lương', date: '2027-01-09', accountId: 'tk-tuan', noIncomeMatch: true });
+  assert.equal(u.incomeId || null, null);
+  const v = store.addTransaction({ type: 'thu', amount: 20e6, categoryId: 'luong', note: 'Nhận lương', date: '2027-01-09', accountId: 'tk-tuan' });
+  assert.equal(v.incomeId, 'i-tuan');
+});
 console.log(`\nstore: ${pass} đạt, ${fail} lỗi`);
 if (fail) process.exit(1);

@@ -709,14 +709,14 @@ export function forecast12({ store, now = new Date(), months = 12, scenario = 't
       for (const due of SCH.dueDates(x, a, b)) {
         if (incomeDueHandled(D, x, due, today)) continue;
         const amt = cautious && (x.variable || x.amountVaries) && x.amountMin != null ? Number(x.amountMin) : Number(x.amount);
-        events.push({ date: due < today ? today : due, due, id: x.id, name: x.name, amount: amt, kind: 'in' });
+        events.push({ date: due < today ? today : due, due, id: x.id, name: x.name, amount: amt, kind: 'in', source: x._src === 'recurring' ? 'recurring' : 'income' });
       }
     }
     for (const r of recs) {
       for (const due of SCH.dueDates(r, a, b)) {
         if (isDueHandled(D, r, due)) continue;
         const amt = cautious && r.amountVaries && r.amountMax != null ? Number(r.amountMax) : Number(r.amount);
-        events.push({ date: due < today ? today : due, due, id: r.id, name: r.name, amount: amt, kind: 'out', periodic: !SCH.isMonthly(r) });
+        events.push({ date: due < today ? today : due, due, id: r.id, name: r.name, amount: amt, kind: 'out', periodic: !SCH.isMonthly(r), source: 'recurring' });
       }
     }
     events.sort((p, q) => p.date.localeCompare(q.date) || (p.kind === 'in' ? -1 : 1));
@@ -724,7 +724,8 @@ export function forecast12({ store, now = new Date(), months = 12, scenario = 't
     const fix = sum(events.filter((e) => e.kind === 'out'), (e) => e.amount);
     const [yy, mm] = ym.split('-').map(Number);
     const dimM = daysInMonth(yy, mm - 1);
-    let factor = k === 0 ? (dimM - now.getDate() + 1) / dimM : 1;
+    const frac = k === 0 ? (dimM - now.getDate() + 1) / dimM : 1; // tháng 0: phần còn lại của tháng
+    let factor = frac;
     if (cautious) factor *= 1.1;
     if (tet) {
       const td = PRESETS.TET_DATES?.[yy];
@@ -732,7 +733,8 @@ export function forecast12({ store, now = new Date(), months = 12, scenario = 't
       if (td && td.startsWith(ym) && !flows(D).some((t) => t.date.startsWith(lastYear))) factor *= 1.5;
     }
     const flex = Math.round(flexMonthly * factor);
-    const goal = Math.round(k === 0 ? Math.max(0, goalMonthly - savedNow) : goalMonthly);
+    // tháng 0: để dành mục tiêu tính theo phần còn lại của tháng (như chi linh hoạt), trừ phần đã để dành trong tháng
+    const goal = Math.round(k === 0 ? Math.max(0, Math.min(goalMonthly * frac, goalMonthly - savedNow)) : goalMonthly);
     const net = Math.round(inn - fix - flex - goal);
     bal += net;
     out.push({ ym, in: Math.round(inn), fix: Math.round(fix), flex, goal, net, balance: Math.round(bal), events, tight: net < 0, short: bal < buffer, heavy: fix > inn });

@@ -678,6 +678,21 @@ test('monthlyIncome tính đều cho dữ liệu thuần: thưởng theo năm kh
   assert.ok(cf.events.some((e) => e.incomeId === 'i-tet-tuan' && e.due === '2027-02-01'));
   assert.ok(cf.events.some((e) => e.recurringId === 'r-gop' && e.due === '2027-01-25'));
 });
+test('forecast12: sự kiện có source; tháng 0 tính để dành theo phần còn lại của tháng, trừ phần đã để dành', () => {
+  const f = forecast12({ store: FI, now: NOW27 });
+  const ev = f.months.flatMap((m) => m.events);
+  assert.ok(ev.length && ev.every((e) => ['income', 'recurring'].includes(e.source)));
+  assert.ok(ev.some((e) => e.source === 'income' && e.kind === 'in')); assert.ok(ev.some((e) => e.source === 'recurring' && e.kind === 'out'));
+  // 20/2/2027: còn 9/28 ngày → linh hoạt × 9/28, mục tiêu 5tr × 9/28 (không cộng đủ 5tr)
+  const d = clone(FI); d.recurrings = []; d.profile.incomes = [];
+  const g = forecast12({ store: d, now: new Date(2027, 1, 20, 9) });
+  assert.equal(g.months[0].flex, Math.round(g.flexMonthly * 9 / 28)); assert.equal(g.months[0].goal, Math.round(5e6 * 9 / 28));
+  // đã để dành 4tr cho mục tiêu trong tháng → chỉ còn 1tr
+  d.transactions.push(T({ type: 'de-danh', amount: 4e6, categoryId: 'tiet-kiem', note: 'Du học', date: '2027-02-03', goalId: 'g-duhoc', accountId: 'ngan-hang', toAccountId: 'tiet-kiem' }));
+  assert.equal(forecast12({ store: d, now: new Date(2027, 1, 20, 9) }).months[0].goal, 1e6);
+  // ngày 1 của tháng: đủ cả tháng (giữ bảng §4.7)
+  assert.equal(f.months[0].goal, 5e6);
+});
 console.log('v2: fixture Gói A (nếu có)');
 const FX = new URL('./fixtures/state-v2.json', import.meta.url);
 if (existsSync(FX)) {

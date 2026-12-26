@@ -955,7 +955,7 @@ function buildTx(p, { guessed } = {}) {
       const inc = incomeFromTx(tx, repeat);
       tx.incomeId = inc.id; tx.incomeDue = closestDue(inc, tx.date);
     } else if (!tx.recurringId && repeat && repeat.freq) tx.recurringId = recurringFromTx(tx, repeat).id;
-    else if (!tx.recurringId && !explicit.has('recurringId') && !tx.incomeId) { const m = matchRecurringDue(tx); if (m) { tx.recurringId = m.recurring.id; tx.recurringDue = m.due; } }
+    else if (!tx.recurringId && !explicit.has('recurringId') && !tx.incomeId && !(tx.type === 'thu' && tx.noIncomeMatch)) { const m = matchRecurringDue(tx); if (m) { tx.recurringId = m.recurring.id; tx.recurringDue = m.due; } }
     // gợi ý cho trường còn trống (không đè trường người gọi đã truyền)
     const empty = {}; for (const f of [...LEARNABLE, 'fixed', 'planned']) if (!explicit.has(f) && isEmpty(tx[f])) empty[f] = true;
     if (Object.keys(empty).length) {
@@ -969,7 +969,8 @@ function buildTx(p, { guessed } = {}) {
     }
     if (tx.recurringId) { if (tx.fixed == null || tx.auto.includes('fixed')) tx.fixed = true; if (tx.planned == null) { tx.planned = true; if (!tx.auto.includes('planned')) tx.auto.push('planned'); } }
     // 2.7: khoản thu thực tế → khớp nguồn thu (gắn incomeId, incomeDue)
-    if (tx.type === 'thu' && !tx.incomeId && !tx.recurringId && !explicit.has('incomeId')) {
+    // "Bỏ khớp" ở capture: incomeId: null + noIncomeMatch: true → không tự khớp lại
+    if (tx.type === 'thu' && !tx.incomeId && !tx.recurringId && !explicit.has('incomeId') && !tx.noIncomeMatch) {
       const m = matchIncomeDue(tx);
       if (m) { tx.incomeId = m.income.id; tx.incomeDue = m.due; }
     }
