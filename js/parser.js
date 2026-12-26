@@ -1038,6 +1038,7 @@ function spreadHintOf(F, R, repeat) {
     if (/^(trieu|tram|muoi|chuc|nghin|ngan|tuoi|nguoi|cai|lan|thang|\d)/.test(after)) continue; // "năm trăm", "năm người"
     const before = F.slice(0, h.s).trimEnd();
     if (/(thu|thang|muoi|tram|trieu|ngay)$/.test(before)) continue; // "thứ năm", "mười năm…"
+    if (/(^|\s)(ba|ong|chu|bac|co|di|anh|chi|thang|chau|cau|mo|thim|cu)$/.test(before)) continue; // "bà Năm", "ông Năm": tên người, không phải chu kỳ năm
     return 12;
   }
   for (const p of ['hằng quý', 'hàng quý', 'mỗi quý', 'quý']) {
