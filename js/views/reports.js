@@ -10,6 +10,7 @@ import {
 } from '../analysis.js';
 import * as AN from '../analysis.js';
 import { dueDates as schedDueDates } from '../schedule.js';
+import * as PRE from '../data/presets.js';
 import { donut, bars, flowBars, trendLine, budgetBars, ring, stackBar, CAT_COLORS, OTHER_COLOR } from '../charts.js';
 
 const SEG = [['day', 'Ngày'], ['week', 'Tuần'], ['month', 'Tháng'], ['3m', '3T'], ['6m', '6T'], ['12m', '12T']];
@@ -19,7 +20,9 @@ const MORE_KINDS = [['9m', '9 tháng gần nhất'], ['3m', '3 tháng'], ['6m', 
 const OTHER_MAX = 0.15; // NT-31: "Chi khác" > 15% chi tiêu thì nhắc gắn lại
 const NEC_COLOR = { 'thiet-yeu': 'var(--b1)', 'nen-co': 'var(--b2)', 'mong-muon': 'var(--b4)', 'boc-dong': 'var(--b5)', unknown: OTHER_COLOR };
 const NEC_ICON = { 'thiet-yeu': '🟢', 'nen-co': '🔵', 'mong-muon': '🟡', 'boc-dong': '🔴', unknown: '❔' };
-const state = { kind: 'month', offset: 0, dim: 'cat', open: new Set() };
+const state = { kind: 'month', offset: 0, dim: 'cat', open: new Set(), scenario: 'thuong' };
+// V2 §2.3: kịch bản dự báo (mặc định Thường; cảnh báo luôn theo Thận trọng)
+const SCENS = [['than-trong', 'Thận trọng'], ['thuong', 'Thường'], ['lac-quan', 'Lạc quan']];
 const WD_SHORT = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'];
 const KIND_ICON = { warn: '!', good: '✓', tip: '💡' };
 const SHOW_INS = 3;
@@ -111,8 +114,7 @@ export function render(root, ctx) {
     if (isCurrent && hasSchedule()) {
       let meta = '';
       try {
-        const fc = forecastOf(store, new Date());
-        const t = shownWarnings(fc).map((w) => Number(w.ym.slice(5)));
+        const t = cautiousOf(store, new Date()).warnings.map((w) => Number(w.ym.slice(5)));
         meta = t.length ? `<span class="badge badge--warn">Tháng ${t.length > 2 ? `${t.slice(0, 2).join(', ')} và ${t.length - 2} tháng khác` : t.join(' và ')} căng</span>` : '<span class="badge badge--ok">Ổn cả năm</span>';
       } catch (e) { console.warn('forecast', e); }
       html += foldHTML('forecast', '12 tháng tới', meta);
@@ -311,26 +313,45 @@ export function render(root, ctx) {
 
   // ------------------------------------------------------------ 12 tháng tới: dòng tiền theo tháng, cảnh báo sớm, lịch từng tháng
   function foldForecast(body, now) {
-    const fc = forecastOf(store, now);
+    const scen = state.scenario;
+    const fc = forecastOf(store, now, 12, scen);
     const ahead = fc.months.slice(1);
-    const ws = shownWarnings(fc);
+    // "Tháng cần lưu ý" luôn theo Thận trọng (kể cả khi thưởng không về) — không đổi theo kịch bản đang xem
+    const caut = cautiousOf(store, now);
+    const ws = caut.warnings;
     const warnYm = new Set(ws.map((w) => w.ym));
     const yr = (ym) => (ym.slice(0, 4) === String(now.getFullYear()) ? '' : `/${ym.slice(0, 4)}`);
-    body.append(h(`<p class="rp-fc__ref"><span class="badge badge--neutral">Số liệu tham khảo</span> Tính theo lịch thu, chi đã nhập.</p>`));
-    // 1. biểu đồ: thu | cố định + linh hoạt + để dành; tháng thiếu tô cảnh báo
+    const seg = h(`<div class="segmented rp-fc__scen" role="group" aria-label="Kịch bản dự báo">${SCENS.map(([k, l]) => `<button type="button" data-scen="${k}" aria-pressed="${scen === k}">${l}</button>`).join('')}</div>`);
+    seg.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-scen]'); if (!b || b.dataset.scen === state.scenario) return;
+      state.scenario = b.dataset.scen;
+      body.innerHTML = ''; foldForecast(body, now);
+    });
+    body.append(seg);
+    body.append(h(`<p class="rp-fc__ref"><span class="badge badge--neutral">Số liệu tham khảo</span> ${esc(SCEN_NOTE[scen])}</p>`));
+    // 1. biểu đồ: thu (đặc = chắc chắn, gạch chéo = dự kiến/chưa chắc) | cố định + linh hoạt + để dành
     const keys = [{ key: 'fix', name: 'Chi cố định', color: 'var(--b2)' }, { key: 'flex', name: 'Linh hoạt (ước)', color: 'var(--b3)' }];
     if (ahead.some((m) => m.goal > 0)) keys.push({ key: 'goal', name: 'Để dành', color: 'var(--b4)' });
-    body.append(flowBars(ahead.map((m) => ({
+    const split = ahead.map((m) => inSplit(store, m));
+    const anyMaybe = split.some((x) => x.maybe > 0);
+    body.append(flowBars(ahead.map((m, i) => ({
       label: 'T' + Number(m.ym.slice(5)), title: `Tháng ${Number(m.ym.slice(5))}/${m.ym.slice(0, 4)}`, in: m.in, warn: warnYm.has(m.ym),
+      inParts: [{ value: split[i].sure }, { value: split[i].maybe, hatch: true }],
       parts: [{ key: 'fix', value: m.fix }, { key: 'flex', value: m.flex }, { key: 'goal', value: m.goal }],
-      note: `${m.net < 0 ? 'Thiếu' : 'Dư'} ${moneyShort(Math.abs(m.net))} · cuối tháng còn ${moneyShort(m.balance)}`,
-    })), { keys, ariaLabel: `Dòng tiền 12 tháng tới. ${ahead.filter((m) => warnYm.has(m.ym)).map((m) => `Tháng ${Number(m.ym.slice(5))} thiếu ${moneyShort(-m.net)}`).join('. ') || 'Không tháng nào thiếu'}` }));
-    // 2. tháng cần lưu ý
+      note: `${split[i].maybe > 0 ? `Chắc chắn ${moneyShort(split[i].sure)} · dự kiến ${moneyShort(split[i].maybe)} · ` : ''}${m.net < 0 ? 'Thiếu' : 'Dư'} ${moneyShort(Math.abs(m.net))} · cuối tháng còn ${moneyShort(m.balance)}`,
+    })), { keys, inName: anyMaybe ? 'Thu chắc chắn' : 'Thu', inHatchName: anyMaybe ? 'Thu dự kiến' : null, warnName: 'Tháng cần lưu ý',
+      ariaLabel: `Dòng tiền 12 tháng tới, kịch bản ${SCEN_NAME[scen]}. ${ahead.map((m) => `Tháng ${Number(m.ym.slice(5))} thu ${moneyShort(m.in)}`).join(', ')}` }));
+    // số dư cuối tháng theo kịch bản đang chọn
+    body.append(h(`<h3 class="rp-card-title rp-fc__baltitle">Số dư cuối tháng · ${esc(SCEN_NAME[scen])}</h3>`));
+    body.append(trendLine([{ name: 'Số dư', color: 'var(--primary-ink)', values: ahead.map((m) => m.balance) }], {
+      labels: ahead.map((m) => 'T' + Number(m.ym.slice(5))), titles: ahead.map((m) => `Cuối tháng ${Number(m.ym.slice(5))}/${m.ym.slice(0, 4)}`), height: 130,
+      ariaLabel: `Số dư cuối tháng theo kịch bản ${SCEN_NAME[scen]}, thấp nhất ${moneyShort(Math.min(...ahead.map((m) => m.balance)))}` }));
+    // 2. tháng cần lưu ý (Thận trọng)
     const yearNet = ahead.reduce((a, m) => a + m.net, 0);
     if (ws.length) {
-      const sec = h(`<div class="rp-sub rp-fc__warns"><h3 class="rp-card-title">Tháng cần lưu ý</h3></div>`);
+      const sec = h(`<div class="rp-sub rp-fc__warns"><h3 class="rp-card-title">Tháng cần lưu ý <span class="rp-fc__cautnote">(kể cả khi thưởng không về)</span></h3></div>`);
       ws.forEach((w) => {
-        const t = warningText(w, fc);
+        const t = warningText(w, caut.fc);
         sec.append(h(`<article class="rp-fc__warn">
           <span class="rp-fc__warnic" aria-hidden="true">!</span>
           <div class="rp-fc__warnmain"><h4 class="rp-fc__warntitle">${esc(t.title)}</h4>
@@ -349,35 +370,45 @@ export function render(root, ctx) {
       }
       body.append(sec);
     } else {
-      body.append(h(`<p class="rp-fc__ok">Theo lịch đã nhập, tháng nào cũng đủ chi${yearNet > 0 ? `, cả năm dư khoảng <b class="num">${esc(moneyShort(yearNet))}</b>` : ''}.</p>`));
+      body.append(h(`<p class="rp-fc__ok">Kể cả khi thưởng không về, tháng nào cũng đủ chi${yearNet > 0 ? `. Kịch bản ${esc(SCEN_NAME[scen].toLowerCase())}: cả năm dư khoảng <b class="num">${esc(moneyShort(yearNet))}</b>` : ''}.</p>`));
     }
-    // 3. lịch từng tháng: tháng nào thu gì, đóng gì (thu gọn)
-    const cal = h(`<details class="collapse rp-fc__cal"><summary>Lịch thu, chi từng tháng</summary><ul class="rp-cal"></ul></details>`);
+    // 3. từng tháng: thu nền · thu thêm · chi; mở ra thấy lịch thu chi
+    const cal = h(`<details class="collapse rp-fc__cal"><summary>Từng tháng</summary>
+      <div class="rp-cal__head" aria-hidden="true"><span>Tháng</span><span>Nền</span><span>Thêm</span><span>Chi cố định</span></div><ul class="rp-cal"></ul></details>`);
     const ul = cal.querySelector('ul');
     fc.months.forEach((m, i) => {
-      const ev = (m.events || []).slice().sort((a, b) => a.due.localeCompare(b.due));
-      const name = i === 0 ? `Còn lại tháng ${Number(m.ym.slice(5))}` : `Tháng ${Number(m.ym.slice(5))}${yr(m.ym)}`;
-      const row = (e) => `<li class="rp-cal__ev${e.kind === 'in' ? ' is-in' : ''}"><span class="rp-cal__d num">${Number(e.due.slice(8))}/${Number(e.due.slice(5, 7))}</span>
-        <span class="rp-cal__n">${esc(e.source?.name || (e.kind === 'in' ? 'Khoản thu' : 'Khoản chi'))}</span>
+      const ev = (m.events || []).filter((e) => e.kind === 'in' || e.kind === 'out').slice().sort((a, b) => a.due.localeCompare(b.due));
+      const name = i === 0 ? `Còn lại T${Number(m.ym.slice(5))}` : `T${Number(m.ym.slice(5))}${yr(m.ym)}`;
+      const sp = inSplit(store, m);
+      const row = (e) => {
+        const cz = e.kind === 'in' ? certOfEvent(e) : null;
+        return `<li class="rp-cal__ev${e.kind === 'in' ? ' is-in' : ''}"><span class="rp-cal__d num">${Number(e.due.slice(8))}/${Number(e.due.slice(5, 7))}</span>
+        <span class="rp-cal__n">${esc(e.source?.name || e.name || (e.kind === 'in' ? 'Khoản thu' : 'Khoản chi'))}${cz && cz !== 'chac-chan' ? ` <small class="rp-cal__cert">${esc(CERT_NAME[cz])}</small>` : ''}</span>
         <span class="rp-cal__a num">${e.kind === 'in' ? '+' : '−'}${esc(moneyShort(e.amount))}</span></li>`;
+      };
       const tight = warnYm.has(m.ym);
-      ul.append(h(`<li><details class="rp-cal__m${tight ? ' is-tight' : ''}"><summary>
-          <span class="rp-cal__name">${esc(name)}</span>
-          ${tight ? `<span class="badge badge--warn">Thiếu ${esc(moneyShort(-m.net))}</span>` : ''}
-          <span class="rp-cal__sum num"><span class="amt-thu">+${esc(moneyShort(m.in))}</span> · −${esc(moneyShort(m.fix))}</span></summary>
+      ul.append(h(`<li><details class="rp-cal__m${tight ? ' is-tight' : ''}"><summary class="rp-cal__row">
+          <span class="rp-cal__name">${esc(name)}${tight ? ' <span class="rp-cal__warn" aria-label="cần lưu ý">!</span>' : ''}</span>
+          <span class="num amt-thu">${esc(moneyShort(sp.base))}</span>
+          <span class="num${sp.extra ? ' amt-thu' : ' rp-cal__zero'}">${sp.extra ? '+' + esc(moneyShort(sp.extra)) : '—'}</span>
+          <span class="num">−${esc(moneyShort(m.fix))}</span></summary>
         <ul class="rp-cal__list">${ev.map(row).join('') || '<li class="rp-cal__ev rp-cal__none">Không có khoản theo lịch</li>'}</ul>
         <p class="rp-cal__foot">Linh hoạt ước ~${esc(moneyShort(m.flex))}${m.goal ? ` · để dành ${esc(moneyShort(m.goal))}` : ''} · cuối tháng còn <b class="num${m.balance < 0 ? ' rp-neg' : ''}">${esc(moneyShort(m.balance))}</b></p>
       </details></li>`));
     });
     body.append(cal);
-    // 4. giả định
+    // 4. giả định: nguồn Dự kiến / Chưa chắc và số đang dùng ở từng kịch bản
     const FLEX_SRC = { avg3: 'trung bình 3 tháng gần nhất', budget: 'hạn mức tổng trừ khoản cố định', jars: 'các hũ chi tiêu trừ khoản cố định' };
+    const unsure = unsureSources(store, now);
     body.append(h(`<details class="collapse rp-fc__asm"><summary>Giả định</summary><ul class="rp-fc__asmlist">
       <li><span>Số dư đầu (các ví tiêu được)</span><b class="num">${esc(moneyShort(fc.start))}</b></li>
       <li><span>Chi linh hoạt mỗi tháng</span><b class="num">${fc.flexSource === 'none' ? '—' : '~' + esc(moneyShort(fc.flexMonthly))}</b></li>
       ${fc.goalMonthly ? `<li><span>Để dành cho mục tiêu mỗi tháng</span><b class="num">${esc(moneyShort(fc.goalMonthly))}</b></li>` : ''}
       </ul>
-      <p class="rp-chart-note">${fc.flexSource === 'none' ? 'Chưa tính chi linh hoạt, ghi thêm vài tuần để dự báo sát hơn.' : `Chi linh hoạt lấy theo ${esc(FLEX_SRC[fc.flexSource] || 'dữ liệu đã ghi')}.`} Khoản thu dao động tính theo mức thường nhận. Khoản đã ghi nhận không bị tính lại.</p>
+      ${unsure.length ? `<table class="rp-fc__scentab"><caption>Khoản thu chưa chắc chắn, số mỗi lần theo kịch bản</caption>
+        <thead><tr><th scope="col">Nguồn</th>${SCENS.map(([, l]) => `<th scope="col">${l}</th>`).join('')}</tr></thead>
+        <tbody>${unsure.map((u) => `<tr><th scope="row">${esc(u.name)}<small>${esc(CERT_NAME[u.cert])}</small></th>${u.v.map((v) => `<td class="num">${v ? esc(moneyShort(v)) : '0'}</td>`).join('')}</tr>`).join('')}</tbody></table>` : ''}
+      <p class="rp-chart-note">${fc.flexSource === 'none' ? 'Chưa tính chi linh hoạt, ghi thêm vài tuần để dự báo sát hơn.' : `Chi linh hoạt lấy theo ${esc(FLEX_SRC[fc.flexSource] || 'dữ liệu đã ghi')}.`} Khoản thu đặt đúng tháng nhận. Lãi đầu tư chưa chốt không tính. Khoản đã ghi nhận không bị tính lại.</p>
       <a class="section__link rp-fold__link" href="#/recurring">Sửa khoản định kỳ ›</a></details>`));
   }
   /** Quỹ khoản lớn (4.5, Should): Σ quy đều các khoản chi không hằng tháng. Chỉ khi chưa có quỹ cùng tên. */
@@ -738,11 +769,88 @@ function flexOf(store, D, now, Favg) {
   return { flex: 0, source: 'none' };
 }
 
-/** Dự báo 12 tháng: analysis.forecast12 nếu Gói A đã có, không thì tính theo 4.4–4.5. */
-export function forecastOf(store, now = new Date(), months = 12) {
+// ---------- Thu nhập V2: mức chắc chắn, thu nhập nền, kịch bản (INCOME_V2_CB_SPEC §1.1, §2.2, §2.3) ----------
+export const SCEN_NAME = { 'than-trong': 'Thận trọng', thuong: 'Thường', 'lac-quan': 'Lạc quan' };
+const SCEN_NOTE = {
+  'than-trong': 'Thận trọng: thưởng, thu dự kiến tính mức thấp nhất (chưa nhập thì 0), khoản chưa chắc không tính, chi linh hoạt cộng 10%.',
+  thuong: 'Thường: khoản dự kiến tính theo số thường nhận, khoản chưa chắc không tính.',
+  'lac-quan': 'Lạc quan: mọi khoản thu tính theo mức cao nhất đã nhập, kể cả khoản chưa chắc.',
+};
+export const CERT_NAME = { 'chac-chan': 'chắc chắn', 'du-kien': 'dự kiến', 'chua-chac': 'chưa chắc' };
+const BONUS_K = ['thuong', 'luong-13', 'thuong-tet', 'thuong-quy', 'thuong-nua-nam', 'thuong-kpi', 'thuong-du-an', 'hoa-hong'];
+const BASE_K = ['luong', 'phu-cap', 'cho-thue', 'luong-huu', 'duoc-cho'];
+/** Mức chắc chắn của nguồn thu: presets (Gói A) → trường certainty → mặc định theo loại. */
+export function certOfSrc(x) {
+  if (!x) return 'chac-chan';
+  if (typeof PRE.certaintyOf === 'function') { try { return PRE.certaintyOf(x); } catch { /* bỏ qua */ } }
+  if (x.certainty) return x.certainty;
+  if (['co-tuc', 'thuong-du-an', 'lai-dau-tu', 'khac'].includes(x.incomeKind)) return 'chua-chac';
+  if (BONUS_K.includes(x.incomeKind) || ['kinh-doanh', 'lam-them'].includes(x.incomeKind)) return x.variable || x.amountVaries ? 'du-kien' : 'chac-chan';
+  return 'chac-chan';
+}
+const certOfEvent = (e) => e.certainty || certOfSrc(e.source);
+/** Nguồn thuộc thu nhập nền (§2.2): store.isBaseIncome → presets → dự phòng. */
+export function isBaseSrc(store, x, today) {
+  if (!x) return false;
+  if (fnS(store, 'isBaseIncome')) { try { return !!store.isBaseIncome(x); } catch { /* bỏ qua */ } }
+  if (typeof PRE.isBaseIncomeOf === 'function') { try { return PRE.isBaseIncomeOf(x, { today }); } catch { /* bỏ qua */ } }
+  const monthly = ((x.freq || 'month') === 'month' && Math.max(1, Number(x.interval) || 1) === 1) || x.freq === 'week';
+  return monthly && certOfSrc(x) === 'chac-chan' && (x.inBase === true || (x.inBase !== false && BASE_K.includes(x.incomeKind || 'luong')));
+}
+/** Số tiền một hạn theo kịch bản (§2.3): store.expectedAmount → presets → bảng tại chỗ. */
+export function expectedFor(store, x, due, scenario = 'thuong') {
+  if (fnS(store, 'expectedAmount')) { try { const v = store.expectedAmount(x, due, { scenario }); if (Number.isFinite(Number(v))) return Number(v); } catch { /* bỏ qua */ } }
+  if (typeof PRE.expectedAmountOf === 'function') {
+    try {
+      const incomes = incomesOf(store), transactions = store.transactions?.() || [];
+      return Number(PRE.expectedAmountOf(x, due, { scenario, incomes, transactions, today: ymd(new Date()) })) || 0;
+    } catch { /* bỏ qua */ }
+  }
+  const est = Number(x.amount) || 0, c = certOfSrc(x);
+  const min = x.amountMin != null && x.amountMin !== '' ? Number(x.amountMin) : null;
+  const max = x.amountMax != null && x.amountMax !== '' ? Number(x.amountMax) : null;
+  if (scenario === 'lac-quan') return max ?? est;
+  if (scenario === 'than-trong') return c === 'chac-chan' ? (x.variable ? (min ?? est) : est) : c === 'du-kien' ? (min ?? 0) : 0;
+  return c === 'chua-chac' ? 0 : est;
+}
+/** Thu của một tháng dự báo: chắc chắn | dự kiến (kiểu cột), nền | thêm (bảng Từng tháng). */
+export function inSplit(store, m) {
+  const ins = (m.events || []).filter((e) => e.kind === 'in');
+  const total = Number(m.in) || 0;
+  const maybe = Math.min(total, ins.filter((e) => certOfEvent(e) !== 'chac-chan').reduce((s, e) => s + (Number(e.amount) || 0), 0));
+  const today = ymd(new Date());
+  const baseEv = ins.filter((e) => e.extra === false || (e.extra == null && isBaseSrc(store, e.source, today))).reduce((s, e) => s + (Number(e.amount) || 0), 0);
+  const base = Number.isFinite(Number(m.inBase)) ? Number(m.inBase) : Math.min(total, baseEv);
+  const extra = Number.isFinite(Number(m.inExtra)) ? Number(m.inExtra) : Math.max(0, total - base);
+  return { sure: Math.max(0, total - maybe), maybe, base, extra };
+}
+/** Cảnh báo luôn tính theo kịch bản Thận trọng (§5: "kể cả khi thưởng không về"). */
+export function cautiousOf(store, now = new Date()) {
+  const fc = forecastOf(store, now, 12, 'than-trong');
+  return { fc, warnings: shownWarnings(fc) };
+}
+/** Nguồn thu Dự kiến/Chưa chắc hoặc dao động: số một lần theo 3 kịch bản (cho "Giả định"). */
+function unsureSources(store, now) {
+  const today = ymd(now), to = addD(today, 366);
+  const out = [];
+  for (const x of incomesOf(store)) {
+    const cert = certOfSrc(x);
+    if (cert === 'chac-chan' && !x.variable) continue;
+    const due = duesOf(x, today, to, 'in')[0];
+    if (!due) continue;
+    const v = SCENS_IDS.map((k) => expectedFor(store, x, due, k));
+    if (!v.some((n) => n > 0)) continue;
+    out.push({ name: x.name || 'Khoản thu', cert, v });
+  }
+  return out;
+}
+const SCENS_IDS = ['than-trong', 'thuong', 'lac-quan'];
+
+/** Dự báo 12 tháng theo kịch bản: analysis.forecast12 nếu Gói A đã có, không thì tính theo 4.4–4.5 (khoản thu qua expectedFor). */
+export function forecastOf(store, now = new Date(), months = 12, scenario = 'thuong') {
   if (typeof AN.forecast12 === 'function') {
     try {
-      const f = AN.forecast12({ store, now, months });
+      const f = AN.forecast12({ store, now, months, scenario });
       if (f && Array.isArray(f.months)) {
         // gắn lại nguồn (khoản định kỳ / nguồn thu) cho từng sự kiện để gộp nhóm câu cảnh báo, lịch từng tháng
         const recs = new Map((fnS(store, 'recurrings') ? store.recurrings() : []).map((r) => [r.id, r]));
@@ -761,7 +869,9 @@ export function forecastOf(store, now = new Date(), months = 12) {
   let B0 = 0;
   try { B0 = fnS(store, 'spendableTotal') ? Number(store.spendableTotal()) || 0 : cashflow({ store: D, now }).start; } catch { /* bỏ qua */ }
   const buffer = Number(store.settings().forecastBuffer) || 0;
-  const items = scheduleItems(store, { from: addD(today, -10), to: end, today });
+  const items = scheduleItems(store, { from: addD(today, -10), to: end, today })
+    .map((x) => (x.kind === 'in' ? { ...x, amount: expectedFor(store, x.source, x.due, scenario), certainty: certOfSrc(x.source) } : x))
+    .filter((x) => x.kind !== 'in' || x.amount > 0);
   const recs = D.recurrings.filter((r) => r.active && r.type !== 'thu' && !isSaveRec(r));
   const perM = (r) => (Number(r.amount) || 0) * ({ week: 52 / 12, month: (Array.isArray(r.days) && r.days.length ? r.days.length : 1), quarter: 1 / 3, year: 1 / 12, months: (r.months || []).length / 12, once: 0 }[r.freq] ?? 1) / (r.freq === 'month' || r.freq === 'week' ? Math.max(1, Number(r.interval) || 1) : 1);
   const Favg = recs.reduce((s, r) => s + perM(r), 0);
@@ -777,12 +887,12 @@ export function forecastOf(store, now = new Date(), months = 12) {
     const inn = ev.filter((x) => x.kind === 'in').reduce((s, x) => s + x.amount, 0);
     const fix = ev.filter((x) => x.kind === 'out').reduce((s, x) => s + x.amount, 0);
     const k = i === 0 ? (dimNow - now.getDate() + 1) / dimNow : 1;
-    const flex = Math.round(fx.flex * k), goal = Math.round(goalNeed * k);
+    const flex = Math.round(fx.flex * k * (scenario === 'than-trong' ? 1.1 : 1)), goal = Math.round(goalNeed * k);
     const net = inn - fix - flex - goal;
     bal += net;
     out.push({ ym, in: inn, fix, flex, goal, net, balance: Math.round(bal), events: ev, tight: i > 0 && net < 0, short: bal < buffer, heavy: fix > inn && fix > 0 });
   }
-  return { start: B0, buffer, flexMonthly: fx.flex, flexSource: fx.source, goalMonthly: goalNeed, months: out, warnings: warningsOf(out, buffer), api: false };
+  return { start: B0, buffer, flexMonthly: fx.flex, flexSource: fx.source, goalMonthly: goalNeed, months: out, warnings: warningsOf(out, buffer), api: false, scenario };
 }
 /** Cảnh báo đáng hiện: bỏ tháng mà số dư hiện có đã bù đủ (VD phần còn lại của tháng này). */
 export function shownWarnings(fc) {

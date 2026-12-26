@@ -228,11 +228,18 @@ function barPathDown(x, y, w, hgt) {
  * Mỗi tháng 2 cột sát nhau: Thu (trái) và Chi (phải, chồng các phần, khe 2px màu nền). Tháng warn: nền cột tô nhạt
  * màu cảnh báo + nhãn tháng đậm màu cảnh báo + dấu "!" (không chỉ dựa vào màu). Chạm tháng → tooltip đủ số.
  */
-export function flowBars(months, { height = 190, ariaLabel = 'Dòng tiền theo tháng', keys = [], inName = 'Thu', inColor = 'var(--income)' } = {}) {
+let hatchSeq = 0;
+/**
+ * flowBars: mỗi tháng 2 cột — thu | chi chồng. m.inParts [{ value, hatch }] chia cột thu: phần đặc (chắc chắn) dưới,
+ * phần gạch chéo (dự kiến) trên — phân biệt bằng KIỂU cột, không chỉ bằng màu (DESIGN §1, AC-V19).
+ */
+export function flowBars(months, { height = 190, ariaLabel = 'Dòng tiền theo tháng', keys = [], inName = 'Thu', inColor = 'var(--income)', inHatchName = null, warnName = 'Tháng thiếu' } = {}) {
   const wrap = h(`<div class="ch ch-flow"></div>`);
   const n = months.length;
   if (!n) return wrap;
-  wrap.append(h(`<div class="ch-keys"><span class="ch-key"><i style="background:${inColor}"></i>${esc(inName)}</span>${keys.map((k) => `<span class="ch-key"><i style="background:${k.color}"></i>${esc(k.name)}</span>`).join('')}<span class="ch-key ch-key--warn"><i></i>Tháng thiếu</span></div>`));
+  const hid = `ch-hatch-${++hatchSeq}`;
+  const hatchKey = inHatchName ? `<span class="ch-key ch-key--hatch"><svg width="12" height="12" aria-hidden="true"><defs><pattern id="${hid}-k" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="4" height="4" fill="${inColor}" opacity=".22"/><rect width="1.6" height="4" fill="${inColor}"/></pattern></defs><rect width="12" height="12" rx="3" fill="url(#${hid}-k)" stroke="${inColor}" stroke-width="1"/></svg>${esc(inHatchName)}</span>` : '';
+  wrap.append(h(`<div class="ch-keys"><span class="ch-key"><i style="background:${inColor}"></i>${esc(inName)}</span>${hatchKey}${keys.map((k) => `<span class="ch-key"><i style="background:${k.color}"></i>${esc(k.name)}</span>`).join('')}<span class="ch-key ch-key--warn"><i></i>${esc(warnName)}</span></div>`));
   const padL = 38, padR = 4, padT = 14, padB = 22, H = height;
   const plotW = W - padL - padR, plotH = H - padT - padB;
   const outOf = (m) => m.parts.reduce((s, p) => s + Math.max(0, p.value || 0), 0);
@@ -242,7 +249,7 @@ export function flowBars(months, { height = 190, ariaLabel = 'Dòng tiền theo 
   const band = plotW / n;
   const bw = Math.max(3, Math.min(11, (band - 4) / 2));
   const color = Object.fromEntries(keys.map((k) => [k.key, k.color]));
-  let g = '';
+  let g = `<defs><pattern id="${hid}" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="4" height="4" fill="${inColor}" opacity=".22"/><rect width="1.6" height="4" fill="${inColor}"/></pattern></defs>`;
   [0, maxV / 2, maxV].forEach((v) => {
     const yy = y(v);
     g += `<line x1="${padL}" x2="${W - padR}" y1="${yy}" y2="${yy}" class="ch-grid"/>`;
@@ -253,7 +260,20 @@ export function flowBars(months, { height = 190, ariaLabel = 'Dòng tiền theo 
     const cx = padL + i * band + band / 2;
     if (m.warn) g += `<rect class="ch-warnband" x="${padL + i * band + 1}" y="${padT - 6}" width="${band - 2}" height="${plotH + 6}" rx="4"/>`;
     const xi = cx - bw - 1, xo = cx + 1;
-    if (m.in > 0) { const hh = Math.max(1.5, base - y(m.in)); g += `<path class="ch-bar" d="${barPath(xi, base - hh, bw, hh)}" fill="${inColor}" style="--i:${i}"/>`; }
+    const ip = Array.isArray(m.inParts) ? m.inParts.filter((p) => p.value > 0) : null;
+    if (ip && ip.length && m.in > 0) {
+      // cột thu chồng: phần đặc dưới, phần gạch chéo (dự kiến) trên, có viền để nhìn rõ trên nền tối
+      let acc = 0;
+      ip.forEach((p, j) => {
+        const y1 = y(acc), y2 = y(acc + p.value);
+        const hh = Math.max(1.5, y1 - y2 - (j ? 1.5 : 0));
+        acc += p.value;
+        const top = j === ip.length - 1, yTop = y1 - (j ? 1.5 : 0) - hh;
+        const fill = p.hatch ? `url(#${hid})` : inColor;
+        const extra = p.hatch ? ` stroke="${inColor}" stroke-width="1" class="ch-bar ch-bar--hatch"` : ' class="ch-bar"';
+        g += top ? `<path${extra} d="${barPath(xi, yTop, bw, hh)}" fill="${fill}" style="--i:${i}"/>` : `<rect${extra} x="${xi}" y="${yTop}" width="${bw}" height="${hh}" fill="${fill}" style="--i:${i}"/>`;
+      });
+    } else if (m.in > 0) { const hh = Math.max(1.5, base - y(m.in)); g += `<path class="ch-bar" d="${barPath(xi, base - hh, bw, hh)}" fill="${inColor}" style="--i:${i}"/>`; }
     // cột chi chồng: phần dưới vuông, phần trên cùng bo 4px; khe 2px giữa phần
     const parts = m.parts.filter((p) => p.value > 0);
     let acc = 0;

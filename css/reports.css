@@ -415,3 +415,24 @@
 .ch-axis.is-warn { fill: var(--warn-ink); font-weight: var(--fw-semibold); }
 .ch-key--warn i { height: 10px; width: 12px; border-radius: 3px; background: var(--warn); opacity: .35; }
 .ch-flow .ch-keys { margin-bottom: var(--sp-3); }
+
+/* Thu nhập V2: kịch bản, cột Nền · Thêm, mức chắc chắn bằng chữ (INCOME_V2_CB_SPEC §5) */
+.rp-fc__scen { margin: 0 0 var(--sp-3); }
+.rp-fc__cautnote { font-size: var(--fs-xs); font-weight: var(--fw-regular, 400); color: var(--ink-3); }
+.rp-fc__baltitle { margin: var(--sp-4) 0 var(--sp-1); font-size: var(--fs-sm); }
+.ch-key--hatch svg { flex: none; }
+.rp-cal__head, .rp-cal__m > summary.rp-cal__row { display: grid; grid-template-columns: minmax(0, 1.25fr) repeat(3, minmax(0, 1fr)) 12px; gap: var(--sp-2); align-items: center; }
+.rp-cal__head { margin-top: var(--sp-2); padding-bottom: 4px; font-size: var(--fs-xs); color: var(--ink-3); border-bottom: 1px solid var(--line); }
+.rp-cal__head span:not(:first-child), .rp-cal__row > .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rp-cal__head::after { content: ''; }
+.rp-cal__row > .num { font-size: var(--fs-xs); color: var(--ink-2); }
+.rp-cal__row > .amt-thu { color: var(--income-ink); }
+.rp-cal__zero { color: var(--ink-4) !important; }
+.rp-cal__warn { display: inline-grid; place-items: center; width: 16px; height: 16px; margin-left: 2px; border-radius: 50%; background: var(--warn); color: var(--on-accent); font-size: 11px; font-weight: var(--fw-semibold); vertical-align: 1px; }
+.rp-cal__cert { font-size: var(--fs-xs); color: var(--ink-3); font-weight: var(--fw-regular, 400); }
+.rp-fc__scentab { width: 100%; margin-top: var(--sp-3); border-collapse: collapse; font-size: var(--fs-xs); }
+.rp-fc__scentab caption { text-align: left; padding-bottom: var(--sp-2); color: var(--ink-3); }
+.rp-fc__scentab th, .rp-fc__scentab td { padding: 6px 4px; border-top: 1px solid var(--line); text-align: right; font-weight: var(--fw-regular, 400); color: var(--ink-2); }
+.rp-fc__scentab thead th { color: var(--ink-3); border-top: 0; }
+.rp-fc__scentab th[scope="row"], .rp-fc__scentab thead th:first-child { text-align: left; color: var(--ink); }
+.rp-fc__scentab th small { display: block; color: var(--ink-3); }
