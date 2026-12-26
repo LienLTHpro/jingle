@@ -307,7 +307,7 @@ const PROTECT = [
   /(^|[^\d.,])(\d{10,})(?![\d])/g, // số điện thoại, số tài khoản dài
   /(^|[^\d])(\d+(?:[.,]\d+)?\s*%)/g, // phần trăm
   // số lượng: "2 ly", "3 cái", "2 vé"
-  /(^|[^\d.,])(\d+\s*(?:cai|chiec|ly|coc|hop|chai|lon|goi|kg|can|lang|bo|doi|nguoi|phan|suat|to|bat|dia|qua|trai|cuon|quyen|thang|tuan|ngay|nam|tuoi|lan|km|cm|gb|ve|buoi|dem|tieng|thung|bich|tui|mon|lit xang)(?![a-z]))/g,
+  /(^|[^\d.,])(\d+\s*(?:cai|chiec|ly|coc|hop|chai|lon|goi|kg|can|lang|bo|doi|nguoi|phan|suat|to|bat|dia|qua|trai|cuon|quyen|thang|tuan|ngay|nam|tuoi|lan|km|cm|gb|ve|buoi|dem|tieng|thung|bich|tui|mon|dua|lit xang)(?![a-z]))/g,
 ];
 
 function protect(ctx) {
