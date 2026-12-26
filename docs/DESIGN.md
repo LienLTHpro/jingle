@@ -1,10 +1,12 @@
-# Jingle — Hệ thống thiết kế (bản 2.1)
+# Kipi — Hệ thống thiết kế (bản 2.3)
+
+> **Bản 2.3 (26/12/2026):** chủ sản phẩm chốt **tên mới "Kipi"** (từ *keep*, giữ tiền; đọc "Ki-pi") thay "Jingle" (Hội đồng R3 mục 2.6, 3). **Logo vẽ lại** với chữ **k** neon cầm đồng xu (mục 2.3). **Slogan chưa chốt**: tạm bỏ khỏi màn chào, Cài đặt, meta; chỉ điền ở `BRAND.slogan` trong `js/brand.js`. **Chế độ tối dịu hơn, viền rõ hơn** theo R3 mục 6 (mục 3 bên dưới). Khóa dữ liệu nội bộ `jingle:*` **giữ nguyên** để không mất sổ đang có.
 
 > **Bản 2.1 (26/12/2026):** chủ sản phẩm yêu cầu nhận diện "nổi bật, trẻ trung, hiện đại"; người dùng thử thấy icon bạc hà dễ lẫn với Grab/Be. Đổi sang hướng **"Rừng đêm, bạc hà neon, vàng đồng xu"** (mục 2), hero tối (mục 6, 7.1), chip chọn nền đặc, vàng tối đa 2 chỗ/màn.
 
 Phản hồi bản 1: chữ và khối **to**, có màn **nhiều thông tin quá**, màu xanh **tối/chìm**. Mục tiêu bản 2 là **nhẹ, thoáng, tươi, tự tin**.
 Tinh thần tham khảo: Copilot Money (bình tĩnh, nhiều khoảng trắng), Wise/Revolut (màu tươi đi với chữ đậm),
-Monzo/Duolingo (vui vẻ, thân thiện). Cảm giác Jingle phải giống tiếng đồng xu leng keng: nhẹ, vui, rõ ràng.
+Monzo/Duolingo (vui vẻ, thân thiện). Cảm giác Kipi phải giống tiếng đồng xu leng keng: nhẹ, vui, rõ ràng.
 
 Token nằm ở `css/tokens.css`, thành phần dùng chung ở `css/base.css`. **Không viết màu cứng** trong file khác.
 
@@ -23,7 +25,28 @@ Token nằm ở `css/tokens.css`, thành phần dùng chung ở `css/base.css`. 
 
 ---
 
-## 2. Thương hiệu: "Rừng đêm, bạc hà neon, vàng đồng xu" (bản 2.1)
+## 2. Thương hiệu: "Rừng đêm, bạc hà neon, vàng đồng xu"
+
+### 2.3 Tên Kipi và logo chữ k (bản 2.3)
+
+- **Tên:** `BRAND.name = 'Kipi'` trong `js/brand.js` là chỗ duy nhất cho tên hiển thị ở màn chào, màn hoàn tất, Cài đặt. Các câu chữ khác viết thẳng "Kipi". `manifest` name/short_name "Kipi", `<title>` "Kipi".
+- **Slogan:** `BRAND.slogan = ''` (chưa chốt). Màn chào và chân Cài đặt **chỉ hiện dòng slogan khi chuỗi khác rỗng**. Meta description để trung tính: "Ghi chi tiêu bằng giọng nói, tự tổng hợp và gợi ý."
+- **Khóa nội bộ giữ tên cũ:** localStorage `jingle:v2`, `jingle:demo…`, `jingle.lock-guard`, sự kiện `jingle:save-error`/`jingle:data-recovered`, UID lịch `@jingle`, trường `app: 'jingle'` trong file sao lưu, đường dẫn GitHub Pages `/jingle/`. Đổi các khóa này sẽ làm máy đang dùng mất sổ. Tên file tải về (CSV, JSON, .ics) đổi sang `kipi-…`. Cache SW đổi sang `kipi-…`, cache `jingle-…` cũ bị xóa khi kích hoạt.
+
+**4 phương án logo** (cùng nền Rừng đêm mới, cùng đồng xu vàng leng keng):
+
+| PA | Ý | Nhận xét trên lưới 60px | Kết luận |
+|---|---|---|---|
+| **A (chọn)** | Chữ **k** thường nét neon dày, **đầu nét chéo trên là đồng xu vàng**: chữ k "cầm" đồng xu, đúng ý *keep* | Bóng chữ k đọc ngay cả ở 60px và ảnh xám; đồng xu to nhất trong 4 PA nên nổi nhất cạnh Be/Grab; kế thừa trọn công thức "chữ cái neon + xu vàng" đã được khen ở Jingle | Chọn |
+| B | Chữ K hoa, hai nét chéo mở ra "ôm" đồng xu nhỏ | Xu nhỏ, chồng lên nét chéo nên rối ở 60px; chữ K hoa cứng hơn | Loại |
+| C | Gà con tròn màu neon ôm đồng xu ("Kipi ơi") | Dễ thương nhất, nhưng khối neon lớn sáng ngang Xanh SM, mặt và má nhỏ bị nhòe ở 60px | Để dành làm **mascot** (minh họa trống, màn hoàn tất) |
+| D | Heo đất nét neon, xu rơi vào khe | Heo đất là hình rất phổ biến (Money Pig, Heo Đất), nét mảnh chìm ở 60px | Loại |
+
+Ảnh so sánh (lưới 4×5 icon 60px trên nền sáng, nền đen, nền xanh đậm, bản xám, cạnh Grab/Be/MoMo/ZaloPay/Shopee/VCB… và Jingle cũ): `/home/claude/qa/kipi/homescreen-compare.png` (bản 1x `homescreen-compare-1x.png`), phóng to trên nền đen/xanh đậm: `/home/claude/qa/kipi/zoom-dark.png`, 4 PA cỡ lớn: `/home/claude/qa/kipi/candidates-ABCD.png`, wordmark/maskable: `/home/claude/qa/kipi/wordmark-check.png`. Mã: `/home/claude/qa/kipi/work/kglyph.py` (4 PA), `export.py` (xuất `icons/`), `board.py` (bảng so sánh).
+
+**Sửa theo Hội đồng (Q14, icon mất mép trên hình nền tối):** đỉnh gradient sáng hơn **`#17775C → #0E4A3A → #0A3528`** (trước `#0F5240 → #0B3B2E → #072A20`), vệt sáng trắng 14% góc trên trái, ánh vàng 14%, và **viền trong neon `#3EF0C0` 40%, 8/512** (≈ 1px ở 60px) thay viền tóc trắng 10%.
+
+### 2.1 (lịch sử) "Rừng đêm" cho Jingle
 
 ### Vì sao đổi
 
@@ -40,14 +63,15 @@ Token nằm ở `css/tokens.css`, thành phần dùng chung ở `css/base.css`. 
 
 Ảnh so sánh (lưới 4×5 icon 60px, nền sáng/tối, bản màu/bản xám, cạnh ô màu đặc Grab/Be/MoMo/ZaloPay/Shopee/VCB… và icon cũ): `/home/claude/qa/brand2/homescreen-compare.png` (bản 1x: `homescreen-compare-1x.png`). Mã tạo icon: `/home/claude/qa/brand2/work/glyph2.py`, xuất PNG: `export2.py`, bảng so sánh: `board2.py`.
 
-### Icon và logo (`icons/`)
+### Icon và logo (`icons/`, bản 2.3)
 
-- `icon.svg`, `icon-192/512.png`: nền Rừng đêm bo 22,5%, vệt sáng trắng 10% góc trên trái, ánh vàng 10% góc trên phải, viền tóc trắng 10% (tách khỏi hình nền tối).
-- Chữ **j nét dày neon** (gradient `#7DFFDC → #3EF0C0 → #14D9A6`), quầng sáng blur 11px, opacity 0,4.
-- Dấu chấm là **đồng xu vàng** bán kính ≈ 18% cạnh icon (bản cũ ≈ 14%), 2 vạch "leng keng" **vàng** `#FFC83D`.
-- `icon-maskable-*`: hình thu về 80% (vùng an toàn 10%). `apple-touch-icon.png`: nền vuông phủ kín, không alpha.
-- `logo-mark.svg`: chỉ hình j + xu, nền trong suốt, **chỉ đặt trên nền tối**. Trên nền sáng dùng `icon.svg`.
-- `logo-wordmark.svg`: icon + "Jingle" (Be Vietnam Pro 800, đã chuyển sang path). Chữ `#0B3B2E` trên nền sáng, `#FFFFFF` trên nền tối (tự đổi theo `prefers-color-scheme`). Chấm chữ i là đồng xu.
+- `icon.svg`, `icon-192/512.png`: nền Rừng đêm mới (đỉnh `#17775C`) bo 22,5%, vệt sáng trắng 14% góc trên trái, ánh vàng 14% góc trên phải, **viền trong neon 40%** (tách khỏi hình nền đen/xanh đậm).
+- Chữ **k nét dày neon** (gradient `#8CFFE0 → #3EF0C0 → #14D9A6`, nét ≈ 64/512, đầu tròn), quầng sáng blur 10px, opacity 0,42.
+- **Đồng xu vàng** bán kính ≈ 14,5% cạnh icon đặt ở đầu nét chéo trên, 2 vạch "leng keng" vàng `#FFC83D` phía trên phải.
+- `icon-maskable-*`: hình thu về 80% (nằm trọn trong vòng tròn an toàn 80%). `apple-touch-icon.png` 180: nền vuông phủ kín, không alpha.
+- `logo-mark.svg`: chỉ chữ k + xu, nền trong suốt, **chỉ đặt trên nền tối**. Trên nền sáng dùng `icon.svg`.
+- `logo-wordmark.svg`: icon + "Kipi" (Be Vietnam Pro 800, đã chuyển sang path). Chữ `#0B3B2E` trên nền sáng, `#FFFFFF` trên nền tối (tự đổi theo `prefers-color-scheme`). **Chấm của hai chữ i là hai đồng xu.**
+- Tên file icon giữ nguyên như bản 2.1 (manifest, SW, README không phải đổi).
 
 ### Bảng màu thương hiệu
 
@@ -77,15 +101,15 @@ Token nằm ở `css/tokens.css`, thành phần dùng chung ở `css/base.css`. 
 | Token | Sáng | Tối | Dùng cho |
 |---|---|---|---|
 | `--bg` | `#FAFAF7` trắng ngà | `#101614` | nền màn |
-| `--surface` | `#FFFFFF` | `#18201D` | thẻ, sheet |
-| `--surface-2` | `#F6F6F2` | `#1E2724` | ô bên trong thẻ, nền icon hàng |
+| `--surface` | `#FFFFFF` | `#19221E` (2.3) | thẻ, sheet |
+| `--surface-2` | `#F6F6F2` | `#1F2925` (2.3) | ô bên trong thẻ, nền icon hàng |
 | `--surface-tint` | `#F2FBF7` | `#16261F` | khối nhấn nhẹ (lời khuyên, đầu danh sách gợi ý) |
 | `--bg-deep` | `#F1F1EC` | `#0B100E` | rãnh thanh tiến độ, segmented |
-| `--line` / `--line-strong` | `#ECECE6` / `#DCDCD4` | `#26302C` / `#33403A` | đường kẻ / viền ô nhập, chip |
+| `--line` / `--line-strong` | `#ECECE6` / `#DCDCD4` | `#34413B` / `#66756E` (2.3) | đường kẻ / viền ô nhập, chip |
 | `--ink` | `#1B2420` | `#EAF0ED` | chữ chính |
 | `--ink-2` | `#4B5752` | `#A9B5AF` | chữ phụ |
-| `--ink-3` | `#5A6560` (2.1) | `#8C9893` | nhãn nhỏ, ngày giờ, chữ segmented chưa chọn |
-| `--ink-4` | `#9BA49F` | `#5E6A65` | **chỉ** cho placeholder và trang trí |
+| `--ink-3` | `#5A6560` (2.1) | `#9AA6A1` (2.3) | nhãn nhỏ, ngày giờ, chữ segmented chưa chọn |
+| `--ink-4` | `#9BA49F` | `#84908B` (2.3) | **chỉ** cho placeholder và trang trí |
 
 Màu ngữ nghĩa có hai bản: **bản nền** (`--expense`, `--income`, `--warn`, `--danger`, `--ok`), dùng cho thanh, chấm, biểu đồ, và **bản chữ `-ink`**, đạt AA. **Chữ có màu luôn dùng bản `-ink`.**
 
@@ -138,6 +162,72 @@ Kiểm tự động trên giao diện: `t9_contrast.py` (11 màn + thẻ xác nh
 
 ---
 
+### Chế độ tối bản 2.3: "dịu hơn, viền rõ hơn" (chủ sản phẩm chọn, Hội đồng R3 mục 6)
+
+Vấn đề (R3 6.1): chữ đọc tốt nhưng **hình khối chìm** (viền ô 1,53:1, thẻ/nền 1,10:1, hero/nền 2,01:1, placeholder 2,95:1) trong khi chip chọn và nút chính neon **quá chói**. Cách sửa: tăng viền và chữ phụ, thẻ có viền tóc trắng 9%, neon chỉ còn cho **điểm nhấn nhỏ**, mảng lớn dùng bạc hà dịu, bỏ mọi quầng sáng.
+
+| Token (tối) | Trước (2.2) | Sau (2.3) |
+|---|---|---|
+| `--surface` / `--surface-2` | `#18201D` / `#1E2724` | `#19221E` / `#1F2925` |
+| `--line` / `--line-strong` | `#26302C` / `#33403A` | `#34413B` / **`#66756E`** |
+| `--ink-3` / `--ink-4` | `#8C9893` / `#5E6A65` | **`#9AA6A1`** / **`#84908B`** |
+| `--sh-1` | viền trắng 4% | viền trắng **9%** (mép thẻ tách nền) |
+| `--primary` (nút, FAB) | `#1FE3B0` | **`#2BD9AA`** |
+| `--primary-grad` | `#5FF5CC → #1FE3B0 → #00CDB0` | `#4FE6BE → #2BD9AA → #14C29A` |
+| `--on-primary` | `#003D2E` | `#00302A` |
+| `--primary-ink` | `#5FF0C8` | `#4FD8B2` |
+| `--select-bg` / `--select-ink` / `--select-line` | neon kín / `#003D2E` / neon | **`#1E4A3D`** / **`#7CF5D2`** / **`#3EF0C0`** (chip dạng tông, viền neon) |
+| `--sh-fab`, `--glow-neon`, bóng `.btn--primary` | quầng neon | bóng đen mềm + viền neon 25% cho FAB; không quầng |
+| `--hero-grad` | dùng chung Rừng đêm `#0F5240 → #072A20` + ánh vàng | **`150deg #156A55 → #12604B → #0F5240`**, không ánh vàng, viền 1px **`--hero-border: #2E8F72`** |
+| Chữ màu trong hero (tối) | dùng chung bản sáng | nhãn `#DDF3EA`, ink-3 `#CFEDE2`, neon `#7CF7D6`, vàng `#FFD873`, thu `#A0F5D0`, chi `#FFCDC2`, cảnh báo `#FFE1A3` |
+
+Hero lấy `#156A55` (không phải `#17705A` như R3 đề xuất) để **mọi chữ màu trong hero ≥ 4,5:1**. Ở `#17705A` chữ chi chỉ đạt 4,22:1 và vàng 4,38:1. Hero vẫn tách nền nhờ viền `#2E8F72` (4,61:1).
+
+Cách viết: token tối nằm trong khối `@media (prefers-color-scheme: dark) { :root {…} }` của `tokens.css`. `app.js` (`bridgeTheme`) chép khối này sang `:root[data-theme="dark"]` khi người dùng ép "Tối" trong Cài đặt. Luật thành phần và token riêng của hero tối viết 2 lần: `@media (dark) { :root:not([data-theme="light"]) … }` và `:root[data-theme="dark"] …` (cuối `tokens.css`, `base.css`, `home.css`). Đã kiểm: hệ thống sáng + ép Tối ra đúng token tối, hệ thống tối + ép Sáng ra đúng token sáng.
+
+**Đo lại (contrast.py, WCAG 2.1; chữ ≥ 4,5:1, thành phần UI ≥ 3:1):**
+
+| Cặp | Màu | Tỉ lệ | Mức |
+|---|---|---|---|
+| Chữ chính / nền | `#EAF0ED` trên `#101614` | 15.86:1 | AA |
+| ink-2 / thẻ | `#A9B5AF` trên `#19221E` | 7.69:1 | AA |
+| ink-3 / thẻ | `#9AA6A1` trên `#19221E` | 6.47:1 | AA |
+| ink-3 / surface-2 | `#9AA6A1` trên `#1F2925` | 5.95:1 | AA |
+| ink-3 / segmented | `#9AA6A1` trên `#0B100E` | 7.62:1 | AA |
+| Placeholder ink-4 / thẻ | `#84908B` trên `#19221E` | 4.92:1 | AA |
+| Placeholder ink-4 / surface-2 | `#84908B` trên `#1F2925` | 4.52:1 | AA |
+| Placeholder ink-4 / nền | `#84908B` trên `#101614` | 5.53:1 | AA |
+| Viền ô nhập, chip (line-strong) / thẻ | `#66756E` trên `#19221E` | 3.36:1 | AA lớn/UI |
+| Viền ô nhập / surface-2 | `#66756E` trên `#1F2925` | 3.09:1 | AA lớn/UI |
+| Viền ô nhập / nền | `#66756E` trên `#101614` | 3.78:1 | AA lớn/UI |
+| Thẻ / nền (mép thẻ thêm viền tóc trắng 9%) | `#19221E` trên `#101614` | 1.12:1 | KHÔNG |
+| Hero (điểm sáng nhất) / nền | `#156A55` trên `#101614` | 2.81:1 | KHÔNG |
+| Viền hero / nền | `#2E8F72` trên `#101614` | 4.61:1 | AA |
+| Số trắng trong hero | `#FFFFFF` trên `#156A55` | 6.51:1 | AA |
+| Nhãn hero (--hero-ink-2) | `#DDF3EA` trên `#156A55` | 5.61:1 | AA |
+| ink-3 trong hero | `#CFEDE2` trên `#156A55` | 5.23:1 | AA |
+| Neon/link trong hero | `#7CF7D6` trên `#156A55` | 5.00:1 | AA |
+| Vàng để dành trong hero | `#FFD873` trên `#156A55` | 4.75:1 | AA |
+| Chữ thu trong hero | `#A0F5D0` trên `#156A55` | 5.11:1 | AA |
+| Chữ chi trong hero | `#FFCDC2` trên `#156A55` | 4.58:1 | AA |
+| Cảnh báo trong hero | `#FFE1A3` trên `#156A55` | 5.13:1 | AA |
+| Màu chính (nút, FAB) / nền | `#2BD9AA` trên `#101614` | 10.12:1 | AA |
+| Chữ nút chính | `#00302A` trên `#2BD9AA` | 7.97:1 | AA |
+| Chữ nút, đầu sáng gradient | `#00302A` trên `#4FE6BE` | 9.20:1 | AA |
+| Chữ nút, đầu đậm gradient | `#00302A` trên `#14C29A` | 6.33:1 | AA |
+| Chữ chip chọn / nền chip chọn | `#7CF5D2` trên `#1E4A3D` | 7.54:1 | AA |
+| Viền chip chọn (neon) / thẻ | `#3EF0C0` trên `#19221E` | 11.20:1 | AA |
+| Link primary-ink / thẻ | `#4FD8B2` trên `#19221E` | 9.15:1 | AA |
+| Link trên nút mềm (primary-50) | `#4FD8B2` trên `#17302A` | 7.90:1 | AA |
+| Vàng để dành / thẻ | `#FFD36B` trên `#19221E` | 11.47:1 | AA |
+| Chữ chi / thẻ | `#FF8E78` trên `#19221E` | 7.29:1 | AA |
+| Chữ thu / thẻ | `#5AD9A0` trên `#19221E` | 9.21:1 | AA |
+| Chữ nguy hiểm / thẻ | `#FF8484` trên `#19221E` | 6.89:1 | AA |
+
+Trước → sau, những cặp R3 đánh "không đạt" hoặc "chói": viền ô/thẻ **1,53 → 3,36**, viền ô/nền **1,69 → 3,78**, placeholder **2,95 → 4,92**, ink-3/thẻ **5,56 → 6,47**, hero/nền **2,01 → 2,81 + viền 4,61**, độ chói nút chính **0,58 → 0,53**, chip chọn từ neon kín (độ chói 0,58) sang nền `#1E4A3D` chữ 7,54:1. Hai dòng "KHÔNG" trong bảng là **mặt nền**, không phải chữ hay viền: mép thẻ do viền tóc trắng 9% đảm nhận, mép hero do viền `#2E8F72` đảm nhận. Quét tự động `t9_contrast.py` (11 màn + thẻ xác nhận, sáng và tối): **0 chỗ** dưới ngưỡng.
+
+---
+
 ## 4. Chữ (Be Vietnam Pro; số dùng `tabular-nums`)
 
 | Token | Cỡ | Dùng cho |
@@ -166,8 +256,8 @@ Kiểm tự động trên giao diện: `t9_contrast.py` (11 màn + thẻ xác nh
 
 | Class | Ghi chú |
 |---|---|
-| `.card`, `.card--flush`, `.card--tint`, `.card--hero` | hero **tối** (2.1): nền `--hero-grad`, chữ trắng. **Bên trong hero các token được đặt lại** (`--ink` trắng, `--ink-2/3` bạc hà nhạt, `--primary-ink` neon, `-ink` ngữ nghĩa sáng, nền badge tối, `.progress` neon) nên màn chỉ cần dùng token như bình thường, không viết màu riêng. Dùng `.hero-label` / `.hero-value` nếu cần. |
-| `.btn--primary` | nền `--primary-grad`, chữ xanh rừng. **1 nút/màn.** Trong hero có quầng neon. |
+| `.card`, `.card--flush`, `.card--tint`, `.card--hero` | hero **tối** (2.1; chế độ tối 2.3: nền `#156A55 → #0F5240` sáng hơn nền, viền `--hero-border`): nền `--hero-grad`, chữ trắng. **Bên trong hero các token được đặt lại** (`--ink` trắng, `--ink-2/3` bạc hà nhạt, `--primary-ink` neon, `-ink` ngữ nghĩa sáng, nền badge tối, `.progress` neon) nên màn chỉ cần dùng token như bình thường, không viết màu riêng. Dùng `.hero-label` / `.hero-value` nếu cần. |
+| `.btn--primary` | nền `--primary-grad`, chữ xanh rừng. **1 nút/màn.** Trong hero có quầng neon (chế độ sáng). **Tối (2.3): không quầng**, bóng đen mềm. |
 | `.btn--soft` / `.btn--outline` / `.btn--ghost` / `.btn--danger` | hành động phụ |
 | `.icon-btn` | 40px, vùng chạm ≥ 44×44 (`::after`) |
 | `.chip` (`aria-pressed`/`.is-active`) | 32px, vùng chạm ≥ 44×44. Khi chọn (2.1): **nền đặc** `--select-bg`, viền `--select-line`, chữ `--select-ink` (≥ 10:1). **Không** ghi đè nền chip đang chọn ở CSS màn. |
@@ -290,7 +380,7 @@ Mặc định chỉ hiện **4 khối**:
 1. Segmented kỳ (Ngày, Tuần, Tháng, 3T, 6T, 12T, …) và điều hướng kỳ.
 2. **Hero sáng:** "Đã chi" kèm **số 34px**, delta (badge), `.kpi-row` 3 số (Đã thu · Còn lại · Tỉ lệ tiết kiệm) 15px.
 3. **Chi tiêu đi đâu** (donut ≤ 200px cùng chú giải). Chú giải **chỉ 5 dòng**, phần còn lại vào `.collapse`.
-4. **Nhận xét của Jingle:** **2 thẻ đầu**, còn lại trong `<details class="collapse">` "Xem N nhận xét khác".
+4. **Nhận xét của Kipi:** **2 thẻ đầu**, còn lại trong `<details class="collapse">` "Xem N nhận xét khác".
 
 Thu gọn (dưới "Xem phân tích đầy đủ"): Chi theo ngày, Hạn mức theo hũ, Khoản chi lớn nhất, Nên giảm khoản nào (chỉ hiện **top 3**), So với chuẩn chung (cả phần 2).
 Số thứ tự "1"/"2" trước tên phần đã ẩn bằng CSS. Nên bỏ hẳn trong markup vì hai phần này không phải các bước nối tiếp nhau.
@@ -302,11 +392,12 @@ Số thứ tự "1"/"2" trước tên phần đã ẩn bằng CSS. Nên bỏ h�
 3. Thẻ mục tiêu: icon 44px nền vàng nhạt, số tiền 18px. Khi trống: viền nét đứt.
 4. Các nhóm hàng (56px, icon 32px), mỗi nhóm có tiêu đề mục 15/600: Chi tiêu (Công thức · Hạng mục) · Nguồn tiền · Báo cáo · Bảo mật · Dữ liệu.
    **Đề xuất:** nhóm "Nguồn tiền" chỉ giữ **1 hàng** "Nguồn tiền · 4 nguồn ›" mở sheet. "Tổng kết dài hạn" đưa vào sheet của hàng "Báo cáo định kỳ". Như vậy màn ngắn còn khoảng 1,5 chiều cao màn hình.
-5. Chân trang: Jingle, phiên bản, "Dữ liệu chỉ lưu trên máy" (12px).
+5. Chân trang: `BRAND.name`, slogan (chỉ khi `BRAND.slogan` khác rỗng), phiên bản, "Dữ liệu chỉ lưu trên máy" (12px).
 
 ### 7.6 Khởi tạo: "Bắt đầu trong 1 phút"
 
-- Màn chào (2.1): bọc trong `.brand-splash` (nền Rừng đêm, quầng neon mờ sau logo 120px `.brand-splash__logo` chứa `icons/icon.svg`), "Jingle" 34px trắng `.brand-splash__title`, tagline `--on-brand-2`, **3 lợi ích**, nút "Bắt đầu" `btn--primary` (mint neon) 48px dính đáy.
+- Màn chào (2.3): bọc trong `.brand-splash` (nền Rừng đêm, quầng neon mờ sau logo 120px `.brand-splash__logo` chứa `icons/icon.svg`), `BRAND.name` "Kipi" 34px trắng `.brand-splash__title`, **dòng slogan `.brand-splash__tagline` chỉ hiện khi `BRAND.slogan` khác rỗng** (hiện đang trống), **3 lợi ích**, nút "Bắt đầu" `btn--primary` 48px dính đáy.
+- Màn hoàn tất (2.3, phương án C đã chốt; chuỗi ở `DONE_COPY` trong `js/views/onboarding.js`): tiêu đề **"Chào mừng {tên} đến với Kipi!"** (không có tên: "Chào mừng bạn đến với Kipi!"), dòng phụ **"Tháng này nhà mình có khoảng {X} để chi tiêu linh hoạt, sau khi đã để riêng tiền cố định. Cùng giữ nhịp nhé!"** với X = thu nhập tháng − khoản cố định quy ra tháng − để dành/tháng của mục tiêu (`flexMonthly()`, không âm, đúng bằng dòng "Còn lại cho chi linh hoạt" của thẻ tổng hợp). Chưa có thu nhập: "Nhập thu nhập để Kipi tính giúp mỗi tháng còn bao nhiêu để tiêu nhé." Dưới là thẻ tổng hợp, mỗi dòng có nút ✎ quay lại bước đó.
 - Mỗi bước: thanh tiến độ 4px ở trên. Biểu tượng 56px, **tiêu đề 22px**, phụ đề 15px `ink-3`, rồi **một** điều khiển chính (ô tiền 28px, lưới thẻ 2 cột cao ≥ 88px). Nút "Tiếp" 48px dính đáy.
 - Kết quả mục tiêu: hero sáng với số 34px, ô "mỗi tháng cần" (số 18px `primary-ink`). Giả định và quỹ dự phòng để trong `.collapse`.
 - Chọn công thức: thẻ gợi ý (hero sáng) mở sẵn, các công thức khác ở dạng gọn (chỉ thanh và tên).
@@ -323,6 +414,8 @@ Số thứ tự "1"/"2" trước tên phần đã ẩn bằng CSS. Nên bỏ h�
 ---
 
 ## 8. Kiểm tra
+
+- Bản 2.3: ảnh `/home/claude/qa/kipi/shots/` (390×844, sáng/tối: khởi tạo từ trống tới màn hoàn tất `L390-*`/`D390-*`, `s-home/capture/reports/settings/lock-{light,dark}.png`, ghép đôi `pair-*.png`, ép Tối/Sáng `s-home-forced-*.png`). Script `/home/claude/qa/kipi/qa/t_onboard.py`, `t_screens.py`, `t9_contrast.py`. Test thương hiệu + câu màn hoàn tất: `node tests/brand.test.mjs`.
 
 - Bản 2.1: ảnh màn hình `/home/claude/qa/brand2/screens/` (390/360, sáng/tối), so sánh icon `/home/claude/qa/brand2/homescreen-compare.png`, script `/home/claude/qa/brand2/qa2/dshots.py`, `dui.py` (toast/sheet/back/Esc), `dlock.py`.
 - Ảnh trước: `/home/claude/qa/design-before/`. Ảnh sau: `/home/claude/qa/design-after/` (390×844), `/home/claude/qa/design-after/360/` (360×780), `/home/claude/qa/design-after/dark/` (chế độ tối).
