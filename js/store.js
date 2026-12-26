@@ -8,6 +8,8 @@ import {
   TX_TYPES, isSaving, isRealIncome, isConsume, spreadMonthsOf, monthShare,
 } from './data/presets.js';
 
+// Tên app đổi Jingle → Kipi (2.3) nhưng GIỮ NGUYÊN mọi khóa 'jingle:*' (localStorage, sự kiện, UID lịch, trường app trong file sao lưu):
+// đổi khóa là máy người dùng đang dùng sẽ mất sổ cũ, file sao lưu/lịch cũ không khớp. Đây là khóa nội bộ, người dùng không thấy.
 const KEY = 'jingle:v2';
 const KEY_V1 = 'kheochi:v1';
 const KEY_DEMO = 'jingle:demo';
@@ -1090,7 +1092,7 @@ export function icsFor(ids = 'all') {
   const list = ids === 'all' ? recurrings({ active: true }) : (ids || []).map(recurring).filter(Boolean);
   const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
   const BYDAY = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
-  const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Jingle//Nhac han//VI', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH'];
+  const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Kipi//Nhac han//VI', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH'];
   for (const r of list) {
     const first = nextDue(r, r.startDate && r.startDate > todayStr() ? r.startDate : todayStr()) || r.startDate || todayStr();
     const md = Number(r.day) >= 31 ? -1 : Number(r.day);
@@ -1105,7 +1107,7 @@ export function icsFor(ids = 'all') {
     const n = Number(r.remindDaysBefore ?? 2);
     lines.push('BEGIN:VEVENT', `UID:${r.id}@jingle`, `DTSTAMP:${stamp}`, `DTSTART;VALUE=DATE:${icsDate(first)}`,
       `DTEND;VALUE=DATE:${icsDate(addDays(first, 1))}`, `RRULE:${rule}`, `SUMMARY:${icsEsc(r.name + amt)}`,
-      `DESCRIPTION:${icsEsc('Nhắc từ Jingle: ' + (r.type === 'thu' ? 'khoản thu' : 'khoản chi') + ' định kỳ')}`,
+      `DESCRIPTION:${icsEsc('Nhắc từ Kipi: ' + (r.type === 'thu' ? 'khoản thu' : 'khoản chi') + ' định kỳ')}`,
       'BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${icsEsc(r.name)}`, `TRIGGER:-P${n}D`, 'END:VALARM', 'END:VEVENT');
   }
   lines.push('END:VCALENDAR');
@@ -1203,7 +1205,7 @@ export function monthlyIncome() {
   return inc.length ? inc.reduce((s, x) => s + (Number(x.amount) || 0), 0) : Number(state.settings.monthlyIncome) || 0;
 }
 const PROFILE_ITEMS = [
-  { key: 'incomes', label: 'Thu nhập & ngày nhận', weight: 15, route: '#/profile?section=incomes', why: 'Thêm ngày nhận lương để Jingle báo trước tuần nào hụt tiền' },
+  { key: 'incomes', label: 'Thu nhập & ngày nhận', weight: 15, route: '#/profile?section=incomes', why: 'Thêm ngày nhận lương để Kipi báo trước tuần nào hụt tiền' },
   { key: 'accounts', label: 'Số dư các ví', weight: 15, route: '#/accounts', why: 'Nhập số dư để biết còn bao nhiêu tiền có thể tiêu' },
   { key: 'recurring', label: 'Khoản cố định', weight: 15, route: '#/recurring?new=1', why: 'Thêm tiền nhà, học phí… để được nhắc trước hạn' },
   { key: 'members', label: 'Thành viên gia đình', weight: 10, route: '#/members', why: 'Thêm người thân để biết chi cho ai bao nhiêu' },
@@ -1212,7 +1214,7 @@ const PROFILE_ITEMS = [
   { key: 'goals', label: 'Mục tiêu', weight: 10, route: '#/goals?new=1', why: 'Đặt mục tiêu để biết mỗi tháng cần để dành bao nhiêu' },
   { key: 'home', label: 'Nơi sống', weight: 5, route: '#/profile?section=home', why: 'Biết chi phí nhà ở để so sánh hợp lý' },
   { key: 'insurance', label: 'Bảo hiểm', weight: 5, route: '#/profile?section=insurance', why: 'Nhắc tái tục và xem ai chưa có bảo hiểm' },
-  { key: 'habits', label: 'Thói quen chi tiêu', weight: 3, route: '#/profile?section=habits', why: 'Trả lời 5 câu ngắn để Jingle gợi ý hạn mức' },
+  { key: 'habits', label: 'Thói quen chi tiêu', weight: 3, route: '#/profile?section=habits', why: 'Trả lời 5 câu ngắn để Kipi gợi ý hạn mức' },
   { key: 'risk', label: 'Khẩu vị rủi ro', weight: 2, route: '#/profile?section=risk', why: 'Để tính mục tiêu sát với cách bạn đầu tư' },
 ];
 export function profileCompletion() {
@@ -1472,7 +1474,7 @@ export function exportJSON() { return JSON.stringify({ app: 'jingle', exportedAt
 export function importJSON(str, { dryRun = false } = {}) {
   let s = str;
   if (typeof str === 'string') {
-    try { s = JSON.parse(str); } catch { throw new ImportError('File không đọc được: đây không phải file sao lưu của Jingle (không phải JSON).'); }
+    try { s = JSON.parse(str); } catch { throw new ImportError('File không đọc được: đây không phải file sao lưu của Kipi (không phải JSON).'); }
   }
   if (!isObj(s)) throw new ImportError('File sao lưu không hợp lệ: không có dữ liệu.');
   if (!Array.isArray(s.transactions)) throw new ImportError('File sao lưu không hợp lệ: thiếu danh sách giao dịch.');

@@ -10,21 +10,43 @@ import { HABIT_QS } from './profile.js';
 import { aliasSuggest } from './members.js';
 import { openCategoryEditor, openCategoriesManager } from './category-editor.js';
 import * as voice from '../voice.js';
+import { BRAND } from '../brand.js';
 
 const esc = escapeHTML;
 
-// ---------------------------------------------------------------- câu chữ màn hoàn tất (2.2)
-// Bản tạm, trung tính. Hội đồng sẽ thay câu chính thức: chỉ cần sửa ở đây.
+// ---------------------------------------------------------------- câu chữ màn hoàn tất (2.3, phương án C chủ sản phẩm đã chốt)
+// {name}: tên gọi (trống thì "bạn"), {app}: BRAND.name, {flex}: tiền chi linh hoạt/tháng
+// = thu nhập tháng − khoản cố định quy ra tháng − để dành cho mục tiêu (xem flexMonthly()).
 export const DONE_COPY = {
-  title: 'Mọi thứ đã sẵn sàng 🎉',
-  subEmpty: 'Bạn bổ sung thu nhập, khoản cố định, mục tiêu lúc nào cũng được trong Cài đặt.',
+  title: 'Chào mừng {name} đến với {app}!',
+  sub: 'Tháng này nhà mình có khoảng {flex} để chi tiêu linh hoạt, sau khi đã để riêng tiền cố định. Cùng giữ nhịp nhé!',
+  subNoIncome: 'Nhập thu nhập để {app} tính giúp mỗi tháng còn bao nhiêu để tiêu nhé.',
   primary: 'Vào trang chủ',
   secondary: 'Ghi khoản đầu tiên bằng giọng nói',
   example: 'Ví dụ: “ăn phở 45k”, “đi chợ 320k”',
 };
+/** Điền {name}/{app}/{flex} vào câu (giá trị đã là chuỗi thuần, chưa escape). */
+export const fillCopy = (tpl, vars = {}) => tpl.replace(/\{(\w+)\}/g, (m, k) => (vars[k] ?? m));
+/** Tiền chi linh hoạt mỗi tháng sau khi để riêng tiền cố định và tiền để dành mục tiêu (không âm). null khi chưa có thu nhập. */
+export function flexMonthly({ income, fixedMonthly = 0, goalMonthly = 0 } = {}) {
+  const inc = Number(income) || 0;
+  if (inc <= 0) return null;
+  return Math.max(0, Math.round(inc - (Number(fixedMonthly) || 0) - (Number(goalMonthly) || 0)));
+}
+/** Tiêu đề + dòng phụ màn hoàn tất theo phương án C. */
+export function doneCopy({ name, appName, income, fixedMonthly, goalMonthly } = {}) {
+  const nm = String(name || '').trim() || 'bạn';
+  const flex = flexMonthly({ income, fixedMonthly, goalMonthly });
+  return {
+    title: fillCopy(DONE_COPY.title, { name: nm, app: appName }),
+    // Dùng đúng số như dòng "Còn lại cho chi linh hoạt" ở thẻ tổng hợp (không làm tròn để hai chỗ khớp nhau)
+    sub: flex == null ? fillCopy(DONE_COPY.subNoIncome, { app: appName }) : fillCopy(DONE_COPY.sub, { flex: money(flex) }),
+    flex,
+  };
+}
 // Câu nhận xét ở thẻ tổng hợp khoản cố định (theo % thu nhập)
 const FIXED_NOTE = {
-  noIncome: 'Nhập thu nhập ở bước trước để Jingle so sánh giúp.',
+  noIncome: 'Nhập thu nhập ở bước trước để Kipi so sánh giúp.',
   light: 'Vừa phải: còn nhiều chỗ cho chi tiêu linh hoạt và để dành.',
   mid: 'Khá ổn, nhưng khoản cố định đã gần một nửa thu nhập. Chi linh hoạt nên dè dặt hơn.',
   heavy: 'Hơi nặng: hơn một nửa thu nhập là khoản cố định. Xem có khoản nào giảm được không nhé.',
@@ -150,7 +172,7 @@ export function goalResultHTML(type, result, income = 0) {
   const g = goalOf(type);
   if (!result) {
     return `<div class="card ob-result ob-result--simple"><div class="ob-result__art">${g?.icon || '⚖️'}</div>
-      <p>Không sao cả! Jingle sẽ giúp bạn tiêu cân đối mỗi tháng và để dành đều đặn. Khi có mục tiêu lớn, bạn đặt ở <b>Cài đặt</b> nhé.</p></div>`;
+      <p>Không sao cả! Kipi sẽ giúp bạn tiêu cân đối mỗi tháng và để dành đều đặn. Khi có mục tiêu lớn, bạn đặt ở <b>Cài đặt</b> nhé.</p></div>`;
   }
   const s = summarizePlan(result, { monthlyIncome: income, fmt: money });
   const pct = s.savingPct != null ? Math.round(s.savingPct * 100) : null;
@@ -321,8 +343,8 @@ export function render(root, ctx) {
       alt: D.hasEnterDemo ? '<button class="btn btn--ghost btn--block" data-demo>Xem thử với dữ liệu mẫu</button>' : '',
       html: `<div class="ob-welcome">
         <div class="brand-splash__logo ob-splash-logo"><img src="./icons/icon.svg" alt="" width="120" height="120"></div>
-        <h1 class="brand-splash__title ob-splash-title">Jingle</h1>
-        <p class="brand-splash__tagline ob-splash-tag">Nói là ghi. 2 phút để Jingle hiểu nhà mình.</p>
+        <h1 class="brand-splash__title ob-splash-title">${esc(BRAND.name)}</h1>
+        ${BRAND.slogan ? `<p class="brand-splash__tagline ob-splash-tag">${esc(BRAND.slogan)}</p>` : ''}
         <ul class="ob-perks">
           <li><span>🗣️</span>Nói “ăn phở 50k” là ghi xong</li>
           <li><span>🔔</span>Nhắc trước hạn tiền nhà, học phí</li>
@@ -333,7 +355,7 @@ export function render(root, ctx) {
     }),
 
     name: () => ({
-      html: `${head('👋', 'Mình gọi bạn là gì nhỉ?', 'Để Jingle chào bạn mỗi ngày.')}
+      html: `${head('👋', 'Mình gọi bạn là gì nhỉ?', 'Để Kipi chào bạn mỗi ngày.')}
         <input class="input ob-big-input" data-name maxlength="30" placeholder="Tên hoặc biệt danh" value="${esc(st.name)}" autocomplete="nickname" enterkeyhint="next" aria-label="Tên gọi">`,
       bind: (el) => { const i = el.querySelector('[data-name]'); i.addEventListener('input', () => { st.name = i.value; }); },
       next: () => {
@@ -344,7 +366,7 @@ export function render(root, ctx) {
     }),
 
     household: () => ({
-      html: `${head('🏡', 'Gia đình bạn có những ai?', 'Chọn bao nhiêu cũng được, gồm cả bố mẹ bạn hay hỗ trợ dù không sống cùng. Jingle dùng để biết chi cho ai.')}
+      html: `${head('🏡', 'Gia đình bạn có những ai?', 'Chọn bao nhiêu cũng được, gồm cả bố mẹ bạn hay hỗ trợ dù không sống cùng. Kipi dùng để biết chi cho ai.')}
         ${chipsHTML('house', HOUSE, st.house, true)}
         <div class="ob-sub-block" data-spouse ${st.house.has('vo-chong') ? '' : 'hidden'}>
           <label class="field-label" for="ob-spouse">Gọi vợ/chồng là</label>
@@ -419,7 +441,7 @@ export function render(root, ctx) {
     }),
 
     fixed: () => ({
-      html: `${head('🔁', 'Khoản cố định', 'Chọn khoản nhà mình có, kể cả khoản đóng theo kỳ, quý, năm. Số tiền bỏ trống được, Jingle sẽ nhắc trước hạn.')}
+      html: `${head('🔁', 'Khoản cố định', 'Chọn khoản nhà mình có, kể cả khoản đóng theo kỳ, quý, năm. Số tiền bỏ trống được, Kipi sẽ nhắc trước hạn.')}
         <div class="chips ob-chips ob-fx-sug" data-fixed role="group" aria-label="Khoản gợi ý">${fixedChips()}</div>
         <div class="ob-fx" data-fixed-list>${fixedList()}</div>`,
       bind: (el) => {
@@ -445,7 +467,7 @@ export function render(root, ctx) {
     }),
 
     habits: () => ({
-      html: `${head('☕', 'Thói quen chi tiêu', 'Ba câu nhanh để Jingle gợi ý hạn mức hợp với nhà mình.')}
+      html: `${head('☕', 'Thói quen chi tiêu', 'Ba câu nhanh để Kipi gợi ý hạn mức hợp với nhà mình.')}
         ${HABIT_QS.slice(0, 3).map((q) => `<div class="ob-habit"><p class="ob-habit__q">${esc(q.q)}</p>${chipsHTML(q.key, q.opts.map(([id, name]) => ({ id, name })), st.habits[q.key] ?? '')}</div>`).join('')}
         <button type="button" class="ob-create ob-cats-link" data-custom-cats>
           <span class="ob-create__art" aria-hidden="true">🏷️</span>
@@ -460,7 +482,7 @@ export function render(root, ctx) {
     }),
 
     goal: () => ({
-      html: `${head('🎯', 'Mục tiêu quan trọng nhất?', 'Jingle tính giúp mỗi tháng cần để dành bao nhiêu. Thêm mục tiêu khác sau.')}
+      html: `${head('🎯', 'Mục tiêu quan trọng nhất?', 'Kipi tính giúp mỗi tháng cần để dành bao nhiêu. Thêm mục tiêu khác sau.')}
         <div class="ob-goals">${GOAL_TYPES.map((g) => `<button class="ob-goal" data-goal-type="${g.id}" aria-pressed="${st.goalType === g.id}">
           <span class="ob-goal__icon">${g.icon}</span><span class="ob-goal__name">${esc(g.name)}</span><span class="ob-goal__hint">${esc(g.hint)}</span></button>`).join('')}</div>`,
       bind: (el) => el.querySelector('.ob-goals').addEventListener('click', (e) => {
@@ -504,7 +526,7 @@ export function render(root, ctx) {
       return {
         html: `${head('🧮', 'Bạn muốn chia tiền thế nào?', 'Đổi lúc nào cũng được trong Cài đặt.')}
           <div class="ob-tiles ob-tiles--col">
-            ${opt('budgets', '✨', 'Để Jingle gợi ý hạn mức', 'Từ thói quen của bạn, xem và sửa ngay')}
+            ${opt('budgets', '✨', 'Để Kipi gợi ý hạn mức', 'Từ thói quen của bạn, xem và sửa ngay')}
             ${opt('custom', '✍️', 'Tự tạo công thức của tôi', 'Chia hũ theo cách của bạn')}
             ${opt('preset', '📚', 'Dùng công thức mẫu', '50/30/20, 6 hũ…')}
           </div>
@@ -535,7 +557,7 @@ export function render(root, ctx) {
       alt: `<button type="button" class="btn btn--soft btn--block ob-done__voice" data-try-mic>${icon('mic', 20)} ${esc(DONE_COPY.secondary)}</button>`,
       html: `<div class="ob-done">
           <div class="ob-done__art" aria-hidden="true"><img src="./icons/icon.svg" alt="" width="72" height="72"></div>
-          <h1 class="ob-title">${esc(DONE_COPY.title)}</h1>
+          ${doneHeadHTML()}
           ${doneSummaryHTML()}
           <p class="ob-try">${esc(DONE_COPY.example)}</p>
         </div>`,
@@ -548,6 +570,19 @@ export function render(root, ctx) {
     }),
   };
 
+  /** Số liệu cho màn hoàn tất: khoản cố định quy tháng + tiền để dành/tháng của mục tiêu đang đặt. */
+  function doneNumbers() {
+    const g = st.goalType && st.goalType !== 'tu-do' ? goalOf(st.goalType) : null;
+    const gg = g ? D.goals({ status: 'active' })[0] : null;
+    return { g, gg, fixed: fixedMonthly(), goal: n0(gg?.monthlyNeed) };
+  }
+  /** Tiêu đề + dòng phụ (phương án C): "Chào mừng {tên} đến với Kipi!" + số tiền chi linh hoạt. */
+  function doneHeadHTML() {
+    const { fixed, goal } = doneNumbers();
+    const c = doneCopy({ name: st.name || store.settings().name, appName: BRAND.name, income: st.income, fixedMonthly: fixed, goalMonthly: goal });
+    return `<h1 class="ob-title">${esc(c.title)}</h1><p class="ob-sub ob-done__lead">${esc(c.sub)}</p>`;
+  }
+
   /** Thẻ tổng hợp những gì vừa thiết lập: thu nhập, ví, khoản cố định/tháng, mục tiêu. Mỗi dòng có ✎ để quay lại bước đó. */
   function doneSummaryHTML() {
     const rows = [];
@@ -555,12 +590,11 @@ export function render(root, ctx) {
     const ws = [...st.wallets.entries()];
     const bal = ws.reduce((a, [k, v]) => a + (k === 'the-tin-dung' ? -n0(v?.bal) : n0(v?.bal)), 0);
     rows.push(['accounts', '👛', `${ws.length || 1} ví`, ws.some(([, v]) => n0(v?.bal)) ? `Đang có ${money(bal)}` : 'Chưa nhập số dư']);
-    const nFx = fxIds().length; const m = fixedMonthly();
+    const nFx = fxIds().length; const { g, gg, fixed: m, goal } = doneNumbers();
     rows.push(['fixed', '🔁', nFx ? `${nFx} khoản cố định` : 'Khoản cố định', nFx ? (m ? `≈ ${money(m)}/tháng` : 'Chưa có số tiền') : 'Chưa có']);
-    const g = st.goalType && st.goalType !== 'tu-do' ? goalOf(st.goalType) : null;
-    const gg = g ? D.goals({ status: 'active' })[0] : null;
     rows.push(['goal', g?.icon || '🎯', 'Mục tiêu', g ? (gg?.monthlyNeed ? `${g.name} · ${moneyShort(gg.monthlyNeed)}/tháng` : g.name) : 'Chưa đặt']);
-    if (st.income && m) rows.push([null, '✨', 'Còn lại cho chi linh hoạt', `≈ ${money(Math.max(0, st.income - m - n0(gg?.monthlyNeed)))}/tháng`]);
+    const flex = flexMonthly({ income: st.income, fixedMonthly: m, goalMonthly: goal });
+    if (flex != null && (m || goal)) rows.push([null, '✨', 'Còn lại cho chi linh hoạt', `≈ ${money(flex)}/tháng`]);
     return `<ul class="card ob-done__sum">${rows.map(([step, ic, k, v]) => `<li><span class="ob-done__ic" aria-hidden="true">${ic}</span>
       <span class="ob-done__txt"><span class="ob-done__k">${esc(k)}</span><b class="ob-done__v money">${esc(v)}</b></span>
       ${step ? `<button type="button" class="icon-btn ob-done__edit" data-edit-step="${step}" aria-label="Sửa ${esc(k.toLowerCase())}">${icon('edit', 18)}</button>` : '<span class="ob-done__edit" aria-hidden="true"></span>'}</li>`).join('')}</ul>`;
@@ -607,7 +641,7 @@ export function render(root, ctx) {
   /** Mỗi ví đã chọn một ô số dư (không bắt buộc). */
   function balList() {
     const sel = WALLETS.filter((w) => st.wallets.has(w.id));
-    if (!sel.length) return '<p class="hint">Chưa chọn ví nào: Jingle ghi vào <b>Tiền mặt</b>.</p>';
+    if (!sel.length) return '<p class="hint">Chưa chọn ví nào: Kipi ghi vào <b>Tiền mặt</b>.</p>';
     return `<p class="field-label">Số dư hiện tại <span class="muted">(không bắt buộc)</span></p>
       ${sel.map((w) => { const v = st.wallets.get(w.id); return `<div class="ob-bal"><label class="ob-bal__name" for="ob-bal-${w.id}">${w.icon} ${esc(w.id === 'the-tin-dung' ? 'Đang nợ thẻ' : w.name)}</label>
         <span class="pf-money"><input id="ob-bal-${w.id}" class="input num" data-bal="${w.id}" inputmode="numeric" placeholder="0" value="${v?.bal ? fmtMoneyInput(v.bal) : ''}"><span>đ</span></span></div>`; }).join('')}
@@ -929,7 +963,7 @@ export function render(root, ctx) {
 
   function splitDetail(presets) {
     if (st.split === 'budgets') {
-      if (!st.budgetRows.length) return '<p class="hint">Chưa có câu trả lời thói quen nên Jingle dùng công thức 50/30/20 trước. Bạn đặt hạn mức sau trong Cài đặt.</p>';
+      if (!st.budgetRows.length) return '<p class="hint">Chưa có câu trả lời thói quen nên Kipi dùng công thức 50/30/20 trước. Bạn đặt hạn mức sau trong Cài đặt.</p>';
       return `<p class="field-label">Hạn mức gợi ý mỗi tháng <span class="muted">(giả định tham khảo, sửa được)</span></p>
         <div class="card card--flush">${st.budgetRows.map((b, i) => { const c = store.category(b.refId); return `<div class="row ob-brow"><span class="row__main"><span class="row__title">${esc(c ? `${c.icon} ${c.name}` : b.refId)}</span><span class="row__sub">${esc(b.why)}</span></span>
           <span class="pf-money ob-bamt"><input class="input num" data-bamt="${i}" inputmode="numeric" value="${fmtMoneyInput(b.amount)}" aria-label="Hạn mức ${esc(c?.name || '')}"><span>đ</span></span></div>`; }).join('')}</div>`;

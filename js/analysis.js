@@ -868,7 +868,7 @@ function smallHabits(exp, H, { maxEach = 200000, minCount = 4, eff = effectiveAm
 }
 
 // ---------------------------------------------------------------- Nhận xét
-const TOO_LITTLE = { id: 'too-little', priority: 10, kind: 'tip', icon: '📝', title: 'Ghi thêm vài ngày để Jingle phân tích chính xác hơn', body: 'Khi có từ 5 khoản trở lên, Jingle sẽ chỉ ra bạn đang tiêu nhiều ở đâu và nên bớt khoản nào.' };
+const TOO_LITTLE = { id: 'too-little', priority: 10, kind: 'tip', icon: '📝', title: 'Ghi thêm vài ngày để Kipi phân tích chính xác hơn', body: 'Khi có từ 5 khoản trở lên, Kipi sẽ chỉ ra bạn đang tiêu nhiều ở đâu và nên bớt khoản nào.' };
 
 /**
  * insights({ store, now, period }) → [{ id, priority, kind:'warn'|'good'|'tip', icon, title, body, amount?, action?: {label, href}, ask? }]
@@ -904,7 +904,7 @@ export function insights({ store, now = new Date(), period = 'month' } = {}) {
       if (u.spent > u.limit) add({ id: 'bucket-over:' + u.bucket.id, priority: 80, kind: 'warn', icon: '🚨', title: `Hũ ${nm} đã vượt hạn mức ${moneyShort(u.spent - u.limit)}`, body: `Đã chi ${moneyShort(u.spent)} / hạn mức ${moneyShort(u.limit)} trong ${R.label.toLowerCase()}.`, amount: u.spent - u.limit });
       else if (isCurrent && u.ratio >= 0.85 && dimLeft > 0) add({ id: 'bucket-near:' + u.bucket.id, priority: 72, kind: 'warn', icon: '⚠️', title: `Hũ ${nm} sắp chạm ngưỡng`, body: `Đã dùng ${Math.round(u.ratio * 100)}% hạn mức, chỉ còn ${moneyShort(u.limit - u.spent)} cho ${dimLeft} ngày còn lại.`, amount: u.limit - u.spent });
     }
-    if (H.buckets.length && !bucketUsage(D, R).some((u) => u.limit > 0) && !D.budgets.length) add({ id: 'need-income', priority: 42, kind: 'tip', icon: '🎯', title: 'Nhập thu nhập tháng để có hạn mức cho từng hũ', body: 'Vào Cài đặt → Thu nhập, Jingle sẽ tự chia hạn mức theo công thức bạn chọn và báo khi sắp vượt.', action: { label: 'Mở Cài đặt', href: '#/settings' } });
+    if (H.buckets.length && !bucketUsage(D, R).some((u) => u.limit > 0) && !D.budgets.length) add({ id: 'need-income', priority: 42, kind: 'tip', icon: '🎯', title: 'Nhập thu nhập tháng để có hạn mức cho từng hũ', body: 'Vào Cài đặt → Thu nhập, Kipi sẽ tự chia hạn mức theo công thức bạn chọn và báo khi sắp vượt.', action: { label: 'Mở Cài đặt', href: '#/settings' } });
 
     // I-15 Hạn mức theo hạng mục / thành viên / thẻ
     for (const b of budgetStatus({ store: D, now: toDate(R.from) })) {
@@ -1113,7 +1113,7 @@ export function insights({ store, now = new Date(), period = 'month' } = {}) {
   });
   if (gp.length >= 2) {
     const slow = gp.filter((p) => !p.onTrack && p.needMonthly);
-    if (slow.length && slow.length < gp.length) add({ id: 'goal-order', priority: 34, kind: 'tip', icon: '🧭', title: `Ưu tiên ${gp.findIndex((p) => p.onTrack) + 1} đủ nhịp, ${slow.map((p) => 'ưu tiên ' + (gp.indexOf(p) + 1)).join(', ')} đang chậm`, body: 'Tiền để dành chưa đủ cho tất cả mục tiêu. Jingle đang nhắc theo thứ tự ưu tiên bạn xếp.' });
+    if (slow.length && slow.length < gp.length) add({ id: 'goal-order', priority: 34, kind: 'tip', icon: '🧭', title: `Ưu tiên ${gp.findIndex((p) => p.onTrack) + 1} đủ nhịp, ${slow.map((p) => 'ưu tiên ' + (gp.indexOf(p) + 1)).join(', ')} đang chậm`, body: 'Tiền để dành chưa đủ cho tất cả mục tiêu. Kipi đang nhắc theo thứ tự ưu tiên bạn xếp.' });
   }
 
   // I-9 Nếu bớt X thì mục tiêu Y sớm Z tháng
@@ -1317,7 +1317,7 @@ export function benchmarks({ store, now = new Date() } = {}) {
       body: `Quỹ ${moneyShort(em.fund)} ≈ ${dec1(em.months)} tháng chi thiết yếu (${moneyShort(em.monthlyEssential)}/tháng). Nên có ${em.target} tháng.` });
   } else if (em) {
     items.push({ id: 'emergency', icon: '🛟', title: 'Quỹ dự phòng 3–6 tháng', actual: 0, target: em.target, unit: 'tháng', status: 'na',
-      body: `Nên có ${moneyShort(em.monthlyEssential * 3)}–${moneyShort(em.monthlyEssential * 6)} (3–6 tháng chi thiết yếu). Đánh dấu ví "quỹ dự phòng" trong Ví để Jingle theo dõi.` });
+      body: `Nên có ${moneyShort(em.monthlyEssential * 3)}–${moneyShort(em.monthlyEssential * 6)} (3–6 tháng chi thiết yếu). Đánh dấu ví "quỹ dự phòng" trong Ví để Kipi theo dõi.` });
   }
   const housing = amt(HOUSING);
   if (hasIncome && housing > 0) {

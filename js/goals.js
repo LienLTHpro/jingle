@@ -1,4 +1,4 @@
-// Bộ tính mục tiêu tài chính của Jingle — thuần logic, không đụng DOM, chạy được cả trong Node (test).
+// Bộ tính mục tiêu tài chính của Kipi — thuần logic, không đụng DOM, chạy được cả trong Node (test).
 //
 // QUY ƯỚC
 // - Mọi số tiền là VND (số nguyên khi trả ra). Tỷ lệ % nhập dạng số phần trăm (4 = 4%/năm).
@@ -589,7 +589,7 @@ export function suggestFormula(goalType, { monthlyIncome = 0, monthlySaving = 0,
   const capped = raw !== goalPct;
   return {
     name: `Công thức ${goalName.toLowerCase()}`,
-    author: 'Jingle gợi ý',
+    author: 'Kipi gợi ý',
     goalType: GOAL_BUCKET[goalType] ? goalType : 'tu-do',
     description: `Ưu tiên ${goalPct}% cho ${gb.name.toLowerCase()}${capped ? ` (đã giới hạn trong khoảng 10–40% cho dễ theo)` : ''}, phần còn lại chia cho thiết yếu, phát triển bản thân, hưởng thụ và cho đi.`,
     builtin: false,

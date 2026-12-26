@@ -1,12 +1,15 @@
-# Jingle — nói là ghi
+# Kipi
 
-<img src="icons/icon-512.png" alt="Biểu tượng Jingle" width="96" align="right">
+<img src="icons/icon-512.png" alt="Biểu tượng Kipi" width="96" align="right">
 
-**Jingle** là app ghi chép chi tiêu bằng giọng nói cho người Việt. Vừa chuyển khoản đóng BHYT cho con? Chỉ cần mở app,
+**Kipi** là app ghi chép chi tiêu bằng giọng nói cho người Việt. Vừa chuyển khoản đóng BHYT cho con? Chỉ cần mở app,
 bấm mic và nói *"ngày 26.11, 9:19 nộp tiền BHYT 700k"* — app tự hiểu đó là khoản **chi 700.000đ**, hạng mục **Bảo hiểm**,
 lúc **09:19 ngày 26/11**, rồi cho bạn biết khoản này còn **trong ngưỡng** hay đã **vượt ngưỡng** của tháng.
 
 Mở app: **https://lienlthpro.github.io/jingle/**
+
+> Tên app đổi từ *Jingle* thành **Kipi** (đọc "Ki-pi", từ *keep*: giữ tiền) ở bản 2.3. Đường dẫn và khóa dữ liệu trên máy
+> (`jingle:v2`) giữ nguyên để app đã cài và sổ đang có không bị mất.
 
 ## Tính năng chính
 
@@ -23,13 +26,13 @@ Mở app: **https://lienlthpro.github.io/jingle/**
 
 ## Cài lên điện thoại
 
-Jingle là ứng dụng web cài được (PWA) — không cần App Store hay CH Play, cài xong có biểu tượng riêng như app thường.
+Kipi là ứng dụng web cài được (PWA) — không cần App Store hay CH Play, cài xong có biểu tượng riêng như app thường.
 
 ### iPhone / iPad (Safari)
 1. Mở **Safari** và vào https://lienlthpro.github.io/jingle/
 2. Chạm nút **Chia sẻ** (ô vuông có mũi tên lên) ở thanh dưới.
 3. Kéo xuống, chọn **Thêm vào MH chính** (Add to Home Screen) → **Thêm**.
-4. Mở Jingle từ biểu tượng trên màn hình chính.
+4. Mở Kipi từ biểu tượng trên màn hình chính.
 
 > Cần mở bằng Safari (iOS 16.4 trở lên cho phép cài từ cả Chrome). Face ID cho web cần iOS 16+.
 > Lần đầu bấm mic, iPhone sẽ hỏi quyền dùng micro và nhận dạng giọng nói — bạn chọn **Cho phép**.

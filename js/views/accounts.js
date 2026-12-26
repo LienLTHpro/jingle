@@ -128,7 +128,7 @@ export function render(root, ctx) {
     const sh = ui.sheet({
       title: 'Khớp số dư',
       content: `<form class="pf-form" novalidate>
-        <p class="hint pf-sheet-intro">Nhập số dư thật (xem trong app ngân hàng hoặc đếm tiền mặt). Jingle ghi một khoản điều chỉnh, không tính vào thu chi.</p>
+        <p class="hint pf-sheet-intro">Nhập số dư thật (xem trong app ngân hàng hoặc đếm tiền mặt). Kipi ghi một khoản điều chỉnh, không tính vào thu chi.</p>
         ${chipGroup('acc', accs.map((a) => ({ id: a.id, name: a.name, icon: a.icon })), sel, { label: 'Ví' })}
         <p class="small muted" data-cur></p>
         ${moneyField('m-actual', label(sel), Math.abs(shown(sel)))}
@@ -143,10 +143,10 @@ export function render(root, ctx) {
     const isEmpty = () => !String(inp.value).trim();
     function refresh() {
       const cur = shown(sel);
-      f.querySelector('[data-cur]').textContent = `Jingle đang tính: ${money(cur)}`;
+      f.querySelector('[data-cur]').textContent = `Kipi đang tính: ${money(cur)}`;
       okBtn.disabled = isEmpty();
       const d = isEmpty() ? 0 : v - cur;
-      f.querySelector('[data-diff]').textContent = isEmpty() ? 'Nhập số dư thật để khớp.' : d ? `Chênh ${money(d, { sign: true })}` : 'Khớp với số Jingle đang tính.';
+      f.querySelector('[data-diff]').textContent = isEmpty() ? 'Nhập số dư thật để khớp.' : d ? `Chênh ${money(d, { sign: true })}` : 'Khớp với số Kipi đang tính.';
     }
     bindChips(f, 'acc', (val) => {
       sel = val;
@@ -162,7 +162,7 @@ export function render(root, ctx) {
       const cur = shown(sel);
       const diff = v - cur;
       if (Math.abs(diff) > 5e6 || (cur !== 0 && Math.abs(diff) > Math.abs(cur) * 0.2) || (cur === 0 && Math.abs(diff) > 5e6)) {
-        const ok = await ui.confirm({ title: 'Chênh khá nhiều, khớp chứ?', message: `${acc?.name || 'Ví'}: Jingle đang tính ${money(cur)}, bạn nhập ${money(v)} (chênh ${money(diff, { sign: true })}).`, okText: 'Khớp số dư', cancelText: 'Xem lại' });
+        const ok = await ui.confirm({ title: 'Chênh khá nhiều, khớp chứ?', message: `${acc?.name || 'Ví'}: Kipi đang tính ${money(cur)}, bạn nhập ${money(v)} (chênh ${money(diff, { sign: true })}).`, okText: 'Khớp số dư', cancelText: 'Xem lại' });
         if (!ok) return;
       }
       const actual = acc?.kind === 'the-tin-dung' ? -v : v;

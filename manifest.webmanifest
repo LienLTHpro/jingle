@@ -1,7 +1,7 @@
 {
-  "name": "Jingle — nói là ghi",
-  "short_name": "Jingle",
-  "description": "Ghi chép chi tiêu bằng giọng nói, tự tổng hợp và gợi ý tiêu khéo hơn.",
+  "name": "Kipi",
+  "short_name": "Kipi",
+  "description": "Ghi chi tiêu bằng giọng nói, tự tổng hợp và gợi ý.",
   "lang": "vi",
   "dir": "ltr",
   "id": "./",

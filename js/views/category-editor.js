@@ -26,13 +26,13 @@ export function openCategoryEditor(ctx, { cat = null, kind = 'chi', name = '', o
       <div class="set-emoji-row set-emoji-row--wrap ce-emoji" role="radiogroup" aria-label="Biểu tượng">${emojis.map((e) => `<button type="button" role="radio" data-e="${esc(e)}" aria-checked="${e === c.icon}" aria-pressed="${e === c.icon}">${esc(e)}</button>`).join('')}</div>
       ${isNew ? `<div class="field"><span class="field-label">Loại</span><div class="segmented" data-kind><button type="button" data-v="chi" aria-pressed="${c.kind === 'chi'}">Khoản chi</button><button type="button" data-v="thu" aria-pressed="${c.kind === 'thu'}">Khoản thu</button></div></div>` : ''}
       <div class="field"><label for="cat-kw">Từ khóa nhận diện <span class="muted">(không bắt buộc)</span></label><textarea id="cat-kw" class="textarea" rows="2" placeholder="VD: thức ăn chó, pate, thú y">${esc((c.keywords || []).join(', '))}</textarea>
-        <p class="hint">Cách nhau bằng dấu phẩy. Khi bạn nói có từ này, Jingle tự xếp vào hạng mục.</p></div>
+        <p class="hint">Cách nhau bằng dấu phẩy. Khi bạn nói có từ này, Kipi tự xếp vào hạng mục.</p></div>
       <div class="sheet__actions">
         <button type="button" class="btn btn--primary btn--block" data-save>${isNew ? 'Thêm hạng mục' : 'Lưu'}</button>
         ${!isNew && !sys ? `<div class="ce-more">
           <button type="button" class="btn btn--ghost" data-hide>${c.hidden ? 'Hiện lại' : 'Ẩn hạng mục'}</button>
           <button type="button" class="btn btn--ghost ce-del" data-del>${icon('trash', 18)} Xoá</button></div>` : ''}
-        ${sys ? '<p class="hint ce-sys">Hạng mục hệ thống, không ẩn hay xoá được: Jingle dùng khi chưa đoán được hạng mục.</p>' : ''}
+        ${sys ? '<p class="hint ce-sys">Hạng mục hệ thống, không ẩn hay xoá được: Kipi dùng khi chưa đoán được hạng mục.</p>' : ''}
       </div>`,
   });
   const b = sh.body;

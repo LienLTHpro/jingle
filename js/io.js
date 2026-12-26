@@ -99,7 +99,7 @@ export function exportRows(txs, { categories = [], accounts = [], sources = [], 
 export const exportTransactionsCSV = (txs, ctx) => toCSV(exportRows(txs, ctx));
 export function exportFileName(now = new Date()) {
   const p = (n) => String(n).padStart(2, '0');
-  return `jingle-${now.getFullYear()}${p(now.getMonth() + 1)}${p(now.getDate())}.csv`;
+  return `kipi-${now.getFullYear()}${p(now.getMonth() + 1)}${p(now.getDate())}.csv`;
 }
 
 // ---------------------------------------------------------------- Đọc số tiền & ngày trong sao kê

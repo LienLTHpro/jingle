@@ -153,7 +153,7 @@ export function render(root, ctx) {
           <button class="home-alt__btn" data-cap="photo"><span class="home-alt__ic">${ui.icon('image', 22)}</span>Ảnh</button>
           <button class="home-alt__btn" data-cap="paste"><span class="home-alt__ic">${ui.icon('paste', 22)}</span>Dán</button>
         </div>
-        ${isNew ? '<p class="home-guide">Thử nói <b>“Ăn phở 45k”</b>. Jingle tự hiểu số tiền, hạng mục và ghi giúp bạn.</p>' : ''}
+        ${isNew ? '<p class="home-guide">Thử nói <b>“Ăn phở 45k”</b>. Kipi tự hiểu số tiền, hạng mục và ghi giúp bạn.</p>' : ''}
       </section>
 
       ${upcoming.length ? `

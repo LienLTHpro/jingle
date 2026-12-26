@@ -37,7 +37,7 @@ export function render(root, ctx) {
       </div>
       <div class="card card--flush set-group">${st.map(rowHTML).join('')}</div>
       <button class="btn btn--soft btn--block pf-gap" data-suggest>✨ Gợi ý từ thói quen</button>`
-      : `<div class="empty"><div class="empty__art">🚦</div><h3>Chưa có hạn mức</h3><p>Đặt trần cho từng mục, ví dụ Ăn uống 4 triệu/tháng. Jingle báo khi sắp chạm.</p>
+      : `<div class="empty"><div class="empty__art">🚦</div><h3>Chưa có hạn mức</h3><p>Đặt trần cho từng mục, ví dụ Ăn uống 4 triệu/tháng. Kipi báo khi sắp chạm.</p>
         <button class="btn btn--primary" data-suggest>✨ Gợi ý từ thói quen</button></div>
         <button class="btn btn--ghost btn--block" data-new>Tự đặt hạn mức</button>`}
       <p class="hint pf-note">Hũ chia theo %, hạn mức đặt trần cho từng mục, dùng cùng lúc được.</p>`;
@@ -97,7 +97,7 @@ export function render(root, ctx) {
     const answered = Object.values(habits).filter((v) => v != null).length;
     const list = suggestBudgets({ habits, members: D.members(), monthlyIncome: D.monthlyIncome(), actuals: actuals() });
     if (!list.length) {
-      ui.toast(answered ? 'Chưa đủ thông tin để gợi ý' : 'Trả lời vài câu thói quen để Jingle gợi ý nhé', { action: 'Trả lời', onAction: () => ctx.navigate('profile?section=habits'), duration: 5000 });
+      ui.toast(answered ? 'Chưa đủ thông tin để gợi ý' : 'Trả lời vài câu thói quen để Kipi gợi ý nhé', { action: 'Trả lời', onAction: () => ctx.navigate('profile?section=habits'), duration: 5000 });
       return;
     }
     const existing = Object.fromEntries(D.budgets().filter((b) => b.scope === 'category').map((b) => [b.refId, b]));

@@ -93,7 +93,7 @@ export function render(root, ctx) {
     // 3 gợi ý hàng đầu + phần còn lại thu gọn
     const top = ins.slice(0, SHOW_INS), rest = ins.slice(SHOW_INS);
     html += `<section class="section" aria-labelledby="rp-ins-h">
-      <div class="section__head"><h2 class="section-title" id="rp-ins-h">Nhận xét của Jingle${state.kind === 'day' ? ' · tuần này' : ''}</h2></div>
+      <div class="section__head"><h2 class="section-title" id="rp-ins-h">Nhận xét của Kipi${state.kind === 'day' ? ' · tuần này' : ''}</h2></div>
       <div class="rp-insights">${top.map(insightHTML).join('')}</div>
       ${rest.length ? `<details class="collapse rp-more-ins"><summary>Xem thêm ${rest.length} gợi ý</summary><div class="rp-insights">${rest.map(insightHTML).join('')}</div></details>` : ''}
     </section>`;
@@ -141,7 +141,7 @@ export function render(root, ctx) {
     return `<div class="empty rp-empty">
       <div class="rp-empty__art" aria-hidden="true"><span>📊</span></div>
       <h3>Chưa có gì để báo cáo</h3>
-      <p>Ghi vài khoản chi tiêu, Jingle sẽ chỉ ra bạn tiêu nhiều ở đâu và nên bớt khoản nào.</p>
+      <p>Ghi vài khoản chi tiêu, Kipi sẽ chỉ ra bạn tiêu nhiều ở đâu và nên bớt khoản nào.</p>
       <button class="btn btn--primary" data-capture>${ui.icon('mic', 20)} Ghi khoản đầu tiên</button>
       <p class="hint">Ví dụ: “Ăn trưa 45k”, “Nhận lương 20 triệu”.</p>
     </div>`;
@@ -364,7 +364,7 @@ export function render(root, ctx) {
         const t = h(`<div class="rp-sub"><div class="rp-chart__head"><h3 class="rp-card-title">Hạn mức theo hũ</h3><span class="rp-card-sub">${esc(f.name)}</span></div></div>`);
         t.append(budgetBars(usage.map((u) => ({ label: u.bucket.name, icon: u.bucket.icon, color: `var(--${u.bucket.color || 'b1'})`, spent: u.spent, limit: u.limit, saving: u.saving || (u.bucket.categoryIds || []).includes('tiet-kiem') }))));
         if ((cur.spread || []).length || D.transactions.some((x) => x.type === 'chi' && x.date >= R.from && spreadMonthsOf(x, D.recurrings) > 1)) t.append(h(`<p class="rp-chart-note">Khoản đóng theo kỳ, quý, năm được tính đều cho từng tháng.</p>`));
-        if (!usage.some((u) => u.limit)) t.append(h(`<p class="rp-chart-note">Nhập thu nhập tháng để Jingle tính hạn mức từng hũ. <a class="rp-link" href="#/settings">Mở Cài đặt</a></p>`));
+        if (!usage.some((u) => u.limit)) t.append(h(`<p class="rp-chart-note">Nhập thu nhập tháng để Kipi tính hạn mức từng hũ. <a class="rp-link" href="#/settings">Mở Cài đặt</a></p>`));
         body.append(t);
       }
       const bs = budgetStatus({ store: D, now: toDate(R.from) });
@@ -455,9 +455,9 @@ export function render(root, ctx) {
     const ins = insights({ store: D, now, period: state.kind === 'day' ? 'week' : state.kind }).slice(0, 3).map((i) => '• ' + i.title).join('\n');
     const text = `Báo cáo chi tiêu · ${R.label}\nĐã chi: ${money(s.expense)}\nĐã thu: ${money(s.income)}\n` + (s.saved > 0 ? `Để dành: ${money(s.saved)}\n` : '')
       + (s.savingRate != null ? `Tỉ lệ tiết kiệm: ${pctTxt(s.savingRate)}\n` : '')
-      + (top ? `Chi nhiều nhất: ${top}\n` : '') + (ins ? `\n${ins}\n` : '') + '\nGhi bằng Jingle';
+      + (top ? `Chi nhiều nhất: ${top}\n` : '') + (ins ? `\n${ins}\n` : '') + '\nGhi bằng Kipi';
     try {
-      if (navigator.share) { await navigator.share({ title: 'Báo cáo Jingle', text }); return; }
+      if (navigator.share) { await navigator.share({ title: 'Báo cáo Kipi', text }); return; }
       await navigator.clipboard.writeText(text);
       ui.toast('Đã chép báo cáo, dán vào Zalo hoặc tin nhắn nhé', { type: 'ok' });
     } catch (e) {

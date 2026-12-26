@@ -140,7 +140,7 @@ const icsDate = (s) => s.replace(/-/g, '');
 export function icsLocal(list, now = new Date()) {
   const BYDAY = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
   const stamp = now.toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
-  const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Jingle//Nhac han//VI', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH', 'X-WR-CALNAME:Jingle – nhắc hạn'];
+  const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Kipi//Nhac han//VI', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH', 'X-WR-CALNAME:Kipi – nhắc hạn'];
   for (const r of list) {
     const first = nextDueLocal(r, ymd(now)); if (!first) continue;
     const day = Number(r.day) || 1, iv = Math.max(1, Number(r.interval) || 1);
@@ -155,7 +155,7 @@ export function icsLocal(list, now = new Date()) {
     const before = Math.max(0, Number(r.remindDaysBefore ?? 2));
     lines.push('BEGIN:VEVENT', `UID:${r.id}@jingle`, `DTSTAMP:${stamp}`, `DTSTART;VALUE=DATE:${icsDate(first)}`,
       `DTEND;VALUE=DATE:${icsDate(addDays(first, 1))}`, `RRULE:${rule}`, `SUMMARY:${icsEsc((r.type === 'thu' ? '💰 ' : '🔔 ') + r.name + amt)}`,
-      `DESCRIPTION:${icsEsc('Nhắc từ Jingle. Mở app để bấm "Đã trả".')}`, 'TRANSP:TRANSPARENT',
+      `DESCRIPTION:${icsEsc('Nhắc từ Kipi. Mở app để bấm "Đã trả".')}`, 'TRANSP:TRANSPARENT',
       'BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${icsEsc(r.name)}`, `TRIGGER:-P${before}D`, 'END:VALARM', 'END:VEVENT');
   }
   lines.push('END:VCALENDAR');
@@ -312,7 +312,7 @@ export function budgetName(store, api, b) {
 export const COMPLETION_ITEMS = [
   { key: 'members', label: 'Thành viên', weight: 10, route: '#/members', why: 'Biết chi cho con, cho bố mẹ bao nhiêu' },
   { key: 'home', label: 'Nơi sống', weight: 5, route: '#/profile?section=home', why: 'So sánh chi nhà ở và tự tạo khoản tiền nhà' },
-  { key: 'incomes', label: 'Ngày nhận lương', weight: 15, route: '#/profile?section=incomes', why: 'Để Jingle báo trước tuần nào có thể hụt tiền' },
+  { key: 'incomes', label: 'Ngày nhận lương', weight: 15, route: '#/profile?section=incomes', why: 'Để Kipi báo trước tuần nào có thể hụt tiền' },
   { key: 'accounts', label: 'Số dư ví', weight: 15, route: '#/accounts', why: 'Biết còn bao nhiêu tiền có thể tiêu' },
   { key: 'recurring', label: 'Khoản cố định', weight: 15, route: '#/recurring', why: 'Nhắc trước hạn đóng tiền, dự báo dòng tiền' },
   { key: 'debts', label: 'Khoản nợ', weight: 10, route: '#/profile?section=debts', why: 'Theo dõi dư nợ và tính tài sản ròng' },

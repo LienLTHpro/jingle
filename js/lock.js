@@ -1,4 +1,4 @@
-// Khóa app Jingle: Face ID / vân tay (passkey WebAuthn trên máy) + mã PIN dự phòng.
+// Khóa app Kipi: Face ID / vân tay (passkey WebAuthn trên máy) + mã PIN dự phòng.
 //
 // LƯU Ý BẢO MẬT — đây là KHÓA CỤC BỘ:
 // Bản 1 không có máy chủ, nên không có bên thứ ba kiểm tra chữ ký passkey. Mục đích của khóa là ngăn người khác
@@ -12,7 +12,7 @@
 const AUTO_LOCK_MS = 5 * 60 * 1000;   // ẩn app quá 5 phút → khóa lại
 const MAX_TRIES = 5;                  // sai 5 lần → chờ
 const WAIT_MS = 30 * 1000;            // chờ 30 giây
-const GUARD_KEY = 'jingle.lock-guard'; // đếm số lần sai (giữ qua tải lại trang để không lách được bằng F5)
+const GUARD_KEY = 'jingle.lock-guard'; // khóa nội bộ giữ tên cũ (trước khi đổi tên thành Kipi) để không mất bộ đếm; đếm số lần sai (giữ qua tải lại trang để không lách được bằng F5)
 
 // ---------- Tiện ích ----------
 const enc = new TextEncoder();
@@ -51,8 +51,8 @@ export async function passkeyAvailable() {
 async function createPasskey(displayName) {
   const cred = await navigator.credentials.create({
     publicKey: {
-      rp: { name: 'Jingle' },                 // rp.id để mặc định = hostname hiện tại
-      user: { id: randomBytes(16), name: 'jingle', displayName: displayName || 'Jingle' },
+      rp: { name: 'Kipi' },                 // rp.id để mặc định = hostname hiện tại
+      user: { id: randomBytes(16), name: 'kipi', displayName: displayName || 'Kipi' },
       challenge: randomBytes(32),               // không có máy chủ → challenge chỉ cần ngẫu nhiên
       pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
       authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required', residentKey: 'preferred' },
@@ -324,7 +324,7 @@ export async function setupPasskey(ctx) {
     credentialId = await createPasskey(ctx.store.settings().name);
   } catch (e) {
     const msg = e?.name === 'NotAllowedError' ? 'Bạn đã hủy hoặc hết thời gian xác thực' :
-      e?.name === 'InvalidStateError' ? 'Máy đã có khóa Jingle, thử lại nhé' : 'Chưa bật được Face ID';
+      e?.name === 'InvalidStateError' ? 'Máy đã có khóa Kipi, thử lại nhé' : 'Chưa bật được Face ID';
     ctx.ui.toast(msg, { type: 'err' });
     return false;
   }
@@ -375,13 +375,13 @@ export function unlockGate({ store, ui }) {
     root.className = 'kc-lock on-brand';
     root.setAttribute('role', 'dialog');
     root.setAttribute('aria-modal', 'true');
-    root.setAttribute('aria-label', 'Jingle đang khóa');
+    root.setAttribute('aria-label', 'Kipi đang khóa');
     root.innerHTML = `
       <div class="kc-lock__inner">
         <img class="kc-lock__logo" src="./icons/icon.svg" alt="" width="76" height="76">
         <div>
           <h1 class="kc-lock__hello">${esc(greeting(name))}</h1>
-          <p class="kc-lock__sub" data-sub>${usePasskey ? 'Nhìn vào máy để mở Jingle' : 'Nhập mã PIN để mở Jingle'}</p>
+          <p class="kc-lock__sub" data-sub>${usePasskey ? 'Nhìn vào máy để mở Kipi' : 'Nhập mã PIN để mở Kipi'}</p>
         </div>
         ${usePasskey ? `<button type="button" class="btn kc-lock__face" data-face>${ICON_FACE}<span>Mở bằng Face ID</span></button>` : ''}
         <div data-pad-slot style="width:100%"></div>
@@ -440,7 +440,7 @@ export function unlockGate({ store, ui }) {
         },
       });
       slot.append(pad.el);
-      sub.textContent = 'Nhập mã PIN để mở Jingle';
+      sub.textContent = 'Nhập mã PIN để mở Kipi';
       const g = readGuard();
       if (g.until > Date.now()) startWait(g.until);
     }
@@ -466,7 +466,7 @@ export function unlockGate({ store, ui }) {
       const panel = document.createElement('div');
       panel.className = 'kc-lock__panel';
       panel.innerHTML = `
-        <p><b>Mã PIN chỉ lưu trên máy này</b> nên Jingle không thể khôi phục giúp bạn.</p>
+        <p><b>Mã PIN chỉ lưu trên máy này</b> nên Kipi không thể khôi phục giúp bạn.</p>
         <p>Nếu không nhớ được, bạn có thể xóa toàn bộ dữ liệu để bắt đầu lại.</p>
         <p class="kc-lock__warn">Dữ liệu sẽ mất, không khôi phục được. Nên xuất file sao lưu trước.</p>
         <div style="display:grid;gap:8px">
@@ -483,7 +483,7 @@ export function unlockGate({ store, ui }) {
           const blob = new Blob([store.exportJSON()], { type: 'application/json' });
           const a = document.createElement('a');
           a.href = URL.createObjectURL(blob);
-          a.download = `jingle-sao-luu-${new Date().toISOString().slice(0, 10)}.json`;
+          a.download = `kipi-sao-luu-${new Date().toISOString().slice(0, 10)}.json`;
           document.body.append(a); a.click(); a.remove();
           setTimeout(() => URL.revokeObjectURL(a.href), 4000);
           ui?.toast?.('Đã xuất file sao lưu', { type: 'ok' });

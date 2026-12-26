@@ -27,7 +27,7 @@ export function render(root, ctx) {
     const list = all.filter((m) => !m.archived);
     const arch = all.filter((m) => m.archived);
     root.innerHTML = `${pageHead('Thành viên', { action: `<button class="icon-btn" data-new aria-label="Thêm thành viên">${icon('plus', 20)}</button>` })}
-      <p class="muted small pf-intro">Ghi "mua sữa cho bé Na" là Jingle biết khoản đó chi cho ai. Báo cáo sẽ cho thấy mỗi người tiêu bao nhiêu.</p>
+      <p class="muted small pf-intro">Ghi "mua sữa cho bé Na" là Kipi biết khoản đó chi cho ai. Báo cáo sẽ cho thấy mỗi người tiêu bao nhiêu.</p>
       <div class="card card--flush set-group">${list.map(rowHTML).join('')}
         <button class="row row--tap set-row set-add" data-new><span class="row__icon set-ic">${icon('plus', 20)}</span><span class="row__main"><span class="row__title">Thêm thành viên</span></span></button>
       </div>
@@ -58,7 +58,7 @@ export function render(root, ctx) {
         <div class="field"><span class="field-label">Biệt danh khi nói</span>
           <div class="chips pf-aliases" data-aliases></div>
           <div class="pf-alias-add"><input class="input" data-alias-in maxlength="20" placeholder="Thêm, VD: cu Bin" aria-label="Thêm biệt danh"><button type="button" class="btn btn--soft" data-alias-add>Thêm</button></div>
-          <p class="hint">Jingle nhận ra những tên này trong câu nói, ví dụ "mua sữa cho na".</p></div>
+          <p class="hint">Kipi nhận ra những tên này trong câu nói, ví dụ "mua sữa cho na".</p></div>
         <div class="field"><span class="field-label">Biểu tượng</span><div class="set-emoji-row">${MEMBER_EMOJI.map((e) => `<button type="button" data-e="${e}" aria-pressed="${e === m.icon}">${e}</button>`).join('')}</div></div>
         <div class="field"><span class="field-label">Màu</span><div class="pf-colors">${COLORS.map((c) => `<button type="button" data-c="${c}" style="background:var(--${c})" aria-pressed="${c === m.color}" aria-label="Màu ${c}"></button>`).join('')}</div></div>
         <div class="sheet__actions"><button class="btn btn--primary btn--block" type="submit">Lưu</button>

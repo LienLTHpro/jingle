@@ -50,6 +50,7 @@ function syncBody() {
 }
 function arm() {
   if (armed || typeof history === 'undefined') return;
+  // jingleSheet: khóa nội bộ, giữ tên cũ từ trước khi đổi tên app thành Kipi
   try { history.pushState({ ...(history.state || {}), jingleSheet: 1 }, ''); armed = true; } catch { /* bỏ qua */ }
 }
 function disarmLater() {

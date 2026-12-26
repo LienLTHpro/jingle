@@ -58,7 +58,7 @@ export function render(root, ctx) {
     const box = root.querySelector('[data-import]');
     if (S.result) {
       box.innerHTML = `<div class="card dt-done"><div class="empty"><div class="empty__art" aria-hidden="true">✅</div>
-        <h3>Đã nhập ${S.result.added} khoản</h3><p>${S.result.skipped ? `Bỏ qua ${S.result.skipped} khoản đã có trong sổ. ` : ''}Jingle đã tự đoán hạng mục, bạn có thể sửa trong Lịch sử.</p>
+        <h3>Đã nhập ${S.result.added} khoản</h3><p>${S.result.skipped ? `Bỏ qua ${S.result.skipped} khoản đã có trong sổ. ` : ''}Kipi đã tự đoán hạng mục, bạn có thể sửa trong Lịch sử.</p>
         <div class="cluster dt-done__acts"><a class="btn btn--soft btn--sm" href="#/history?month=${esc(S.result.month)}">Xem trong Lịch sử</a><button class="btn btn--ghost btn--sm" data-restart>Nhập file khác</button></div></div></div>`;
       return;
     }

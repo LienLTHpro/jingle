@@ -805,7 +805,7 @@ function renderConfirm(ctx, box, { draft, meta, raw, input, photo, missing, edit
     const v = d.value();
     if (ghost) return `<button type="button" class="chip cap-pill cap-pill--ghost" data-pill="${d.f}" aria-label="Thêm ${d.label.toLowerCase()}">＋ ${escapeHTML(d.ghost)}</button>`;
     const auto = isAuto(d.f);
-    const hint = auto ? (meta.src?.[d.f] === 'history' && (meta.conf?.[d.f] ?? 1) < 0.7 ? ', như lần trước' : ', Jingle đoán') : '';
+    const hint = auto ? (meta.src?.[d.f] === 'history' && (meta.conf?.[d.f] ?? 1) < 0.7 ? ', như lần trước' : ', Kipi đoán') : '';
     const ic = d.icon();
     return `<button type="button" class="chip cap-pill" aria-pressed="true" data-pill="${d.f}" aria-label="${escapeHTML(`${d.label}: ${v}${hint}`)}">${ic ? `<span aria-hidden="true">${escapeHTML(ic)}</span>` : ''}<span class="cap-pill__v">${escapeHTML(v)}</span>${auto ? '<span class="cap-pill__spark" aria-hidden="true">✨</span>' : ''}</button>`;
   }
@@ -828,7 +828,7 @@ function renderConfirm(ctx, box, { draft, meta, raw, input, photo, missing, edit
         const v = d.value();
         return `<li><button type="button" class="row row--tap" data-f="${d.f}" aria-label="${escapeHTML(d.label + ': ' + (v || 'chưa có'))}">
           <span class="row__icon" aria-hidden="true">${escapeHTML(d.icon() || '#')}</span>
-          <span class="row__main"><span class="row__title">${escapeHTML(d.label)}</span><span class="row__sub">${escapeHTML(v || 'Chưa có')}${isAuto(d.f) && v ? ' · ✨ Jingle đoán' : ''}</span></span>
+          <span class="row__main"><span class="row__title">${escapeHTML(d.label)}</span><span class="row__sub">${escapeHTML(v || 'Chưa có')}${isAuto(d.f) && v ? ' · ✨ Kipi đoán' : ''}</span></span>
           <span class="cap-detail__go" aria-hidden="true">${ui.icon('chevron', 16)}</span></button></li>`;
       }).join('')}</ul>
       ${canTransfer && !editTx && draft.type !== 'chuyen' ? `<button type="button" class="btn btn--ghost btn--block" data-xferbtn>⇄ Đây là chuyển tiền giữa 2 ví</button>` : ''}
@@ -959,7 +959,7 @@ function renderConfirm(ctx, box, { draft, meta, raw, input, photo, missing, edit
     const s = ui.sheet({ title: 'Khoản này có lặp lại không?', content: `${chipsHTML([{ v: null, label: 'Không' }, ...FREQS.map((x) => ({ v: x.id, label: x.name }))], cur?.freq ?? null)}
       <label class="field cap-repeat-day" ${cur && cur.freq !== 'week' ? '' : 'hidden'}><span class="field-label">Vào ngày (1–31)</span>
         <input class="input" type="number" inputmode="numeric" min="1" max="31" data-day value="${cur?.day ?? (draft.date ? Number(draft.date.slice(8, 10)) : d0.getDate())}"></label>
-      <p class="hint">Bấm Lưu thì Jingle tạo khoản định kỳ và nhắc bạn trước hạn.</p>
+      <p class="hint">Bấm Lưu thì Kipi tạo khoản định kỳ và nhắc bạn trước hạn.</p>
       <div class="sheet__actions"><button class="btn btn--primary btn--block" data-ok>Xong</button></div>` });
     s.el.classList.add('cap-picker');
     let freq = cur?.freq ?? null;

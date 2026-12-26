@@ -3,10 +3,11 @@ import { escapeHTML, money, moneyShort } from '../format.js';
 import { icon } from '../ui.js';
 import { formulaBarHTML } from './formulas.js';
 import { openCategoriesManager } from './category-editor.js';
+import { BRAND } from '../brand.js';
 import { data, ring, switchHTML, monthlyOf, download } from './pf-kit.js';
 
 const esc = escapeHTML;
-const VERSION = '2.0';
+const VERSION = '2.3';
 
 // Module khóa của Team Nền tảng — tải lười, chưa có thì hiện "Sắp có".
 let lockMod; let lockTried = false;
@@ -147,8 +148,8 @@ export function render(root, ctx) {
       <input type="file" accept="application/json,.json" hidden data-file>
 
       <div class="set-about">
-        <div class="set-about__logo">Jingle</div>
-        <p>Nói là ghi, tiêu khéo mỗi ngày · Phiên bản ${VERSION}</p>
+        <div class="set-about__logo">${esc(BRAND.name)}</div>
+        <p>${BRAND.slogan ? `${esc(BRAND.slogan)} · ` : ''}Phiên bản ${VERSION}</p>
         <p>${icon('lock', 14)} Dữ liệu chỉ lưu trên máy của bạn · đã dùng ${String(stPct).replace('.', ',')}% bộ nhớ</p>
       </div>`;
   }
@@ -193,7 +194,7 @@ export function render(root, ctx) {
   function exportIcs() {
     const recs = D.recurrings({ active: true });
     if (!recs.length) { ui.toast('Chưa có khoản định kỳ nào để nhắc', { action: 'Thêm', onAction: () => navigate('recurring?new=1') }); return; }
-    try { download('jingle-nhac-han.ics', D.icsFor('all'), 'text/calendar;charset=utf-8'); ui.toast('Đã tải file lịch. Mở file để thêm vào Lịch điện thoại', { type: 'ok', duration: 4500 }); }
+    try { download('kipi-nhac-han.ics', D.icsFor('all'), 'text/calendar;charset=utf-8'); ui.toast('Đã tải file lịch. Mở file để thêm vào Lịch điện thoại', { type: 'ok', duration: 4500 }); }
     catch (e) { console.error(e); ui.toast('Chưa tạo được file lịch', { type: 'err' }); }
   }
 
@@ -218,7 +219,7 @@ export function render(root, ctx) {
       ${type === k ? `<span class="set-lock-on">${icon('check', 20)}</span>` : ''}</button>`;
     const sh = ui.sheet({
       title: 'Khóa ứng dụng',
-      content: `<p class="hint">Mỗi lần mở Jingle sẽ cần xác thực, để người khác không xem được chi tiêu của bạn.</p>
+      content: `<p class="hint">Mỗi lần mở Kipi sẽ cần xác thực, để người khác không xem được chi tiêu của bạn.</p>
         <div class="card card--flush set-lock-list">
           ${opt('passkey', icon('face', 22), 'Face ID / vân tay', passkeyOK ? 'Nhanh nhất, dùng khóa của điện thoại' : 'Máy hoặc trình duyệt này chưa hỗ trợ', !passkeyOK)}
           ${opt('pin', icon('lock', 22), 'Mã PIN', 'Dãy số chỉ bạn biết')}
@@ -243,7 +244,7 @@ export function render(root, ctx) {
       const blob = new Blob([store.exportJSON()], { type: 'application/json' });
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
-      a.download = `jingle-${store.todayStr()}.json`;
+      a.download = `kipi-${store.todayStr()}.json`;
       document.body.append(a); a.click(); a.remove();
       setTimeout(() => URL.revokeObjectURL(a.href), 4000);
       try { store.saveMeta?.({ lastBackupAt: new Date().toISOString() }); } catch { /* bỏ qua */ }
@@ -257,7 +258,7 @@ export function render(root, ctx) {
    */
   async function importData(file) {
     if (!file) return;
-    if (file.size > 20 * 1024 * 1024) { ui.toast('File quá lớn (trên 20MB), không phải file sao lưu của Jingle', { type: 'err' }); return; }
+    if (file.size > 20 * 1024 * 1024) { ui.toast('File quá lớn (trên 20MB), không phải file sao lưu của Kipi', { type: 'err' }); return; }
     let text;
     try { text = await file.text(); } catch (e) { console.warn(e); ui.toast('Không đọc được file này', { type: 'err' }); return; }
     const errMsg = (e) => (e && (e.name === 'ImportError' || (store.ImportError && e instanceof store.ImportError)) && e.message ? e.message : 'File sao lưu không hợp lệ. Dữ liệu hiện tại được giữ nguyên.');
@@ -273,7 +274,7 @@ export function render(root, ctx) {
         <p>${esc(summary)}</p>
         ${info?.warnings?.length ? `<ul class="set-restore__warn">${info.warnings.map((w) => `<li>${esc(w)}</li>`).join('')}</ul>` : ''}
         <p class="set-restore__q">Thay toàn bộ dữ liệu hiện tại (${curN} khoản) bằng file này?</p>
-        <p class="hint">Jingle cất bản hiện tại để bạn bấm <b>Hoàn tác</b> ngay sau khi khôi phục.</p>
+        <p class="hint">Kipi cất bản hiện tại để bạn bấm <b>Hoàn tác</b> ngay sau khi khôi phục.</p>
         <div class="sheet__actions"><button class="btn btn--danger btn--block" data-restore-ok>Thay toàn bộ dữ liệu</button>
           <button class="btn btn--ghost btn--block" data-restore-no>Thôi</button></div></div>`,
     });
@@ -322,7 +323,7 @@ export function render(root, ctx) {
       case 'formulas': navigate('formulas'); break;
       case 'categories': categoriesSheet(); break;
       case 'capture-mode': pickSheet({ title: 'Chế độ ghi', options: CAPTURE_MODES.map((m) => ({ id: m.id, name: m.name, desc: m.desc })), value: s.captureMode || 'can-bang', onPick: (v) => store.saveSettings({ captureMode: v }) }); break;
-      case 'ask-planned': pickSheet({ title: 'Hỏi “dự định hay ngẫu hứng”', intro: 'Với khoản mua vì thích từ mức này trở lên, Jingle hỏi 1 câu 1 chạm.', options: [100000, 200000, 500000, 1000000].map((v) => ({ id: v, name: `Từ ${moneyShort(v)}` })).concat([{ id: 0, name: 'Không hỏi' }]), value: s.askPlannedFrom ?? 200000, onPick: (v) => store.saveSettings({ askPlannedFrom: v || 1e15 }) }); break;
+      case 'ask-planned': pickSheet({ title: 'Hỏi “dự định hay ngẫu hứng”', intro: 'Với khoản mua vì thích từ mức này trở lên, Kipi hỏi 1 câu 1 chạm.', options: [100000, 200000, 500000, 1000000].map((v) => ({ id: v, name: `Từ ${moneyShort(v)}` })).concat([{ id: 0, name: 'Không hỏi' }]), value: s.askPlannedFrom ?? 200000, onPick: (v) => store.saveSettings({ askPlannedFrom: v || 1e15 }) }); break;
       case 'impulse': pickSheet({ title: 'Mức chi ngẫu hứng mong muốn', intro: 'Báo cáo nhắc khi khoản ngẫu hứng vượt mức này.', options: [5, 10, 15, 20].map((v) => ({ id: v / 100, name: `${v}% chi tiêu` })), value: s.impulseTarget ?? 0.1, onPick: (v) => store.saveSettings({ impulseTarget: v }) }); break;
       case 'days-before': pickSheet({ title: 'Báo trước hạn', options: [0, 1, 2, 3, 5, 7].map((v) => ({ id: v, name: v ? `${v} ngày trước` : 'Đúng ngày đến hạn' })), value: s.reminders?.daysBefore ?? 2, onPick: (v) => setRem({ daysBefore: v }) }); break;
       case 'backup-every': pickSheet({ title: 'Nhắc sao lưu', intro: 'Dữ liệu chỉ nằm trên máy này. Sao lưu định kỳ để không mất khi đổi máy.', options: [7, 14, 30, 60].map((v) => ({ id: v, name: `Mỗi ${v} ngày` })).concat([{ id: 0, name: 'Không nhắc' }]), value: s.reminders?.backupEveryDays ?? 30, onPick: (v) => setRem({ backupEveryDays: v }) }); break;
@@ -354,7 +355,7 @@ export function render(root, ctx) {
   // Hộp chọn file cần một lần chạm của người dùng nên mở qua sheet có nút.
   if (params.restore === '1') setTimeout(() => {
     root.querySelector('[data-act="import"]')?.scrollIntoView({ block: 'center' });
-    const sh = ui.sheet({ title: 'Khôi phục từ file sao lưu', content: `<p>Chọn file sao lưu Jingle (.json) đã tải trước đó. Jingle cho xem trước số khoản, và bạn bấm <b>Hoàn tác</b> được ngay sau khi khôi phục.</p>
+    const sh = ui.sheet({ title: 'Khôi phục từ file sao lưu', content: `<p>Chọn file sao lưu Kipi (.json) đã tải trước đó. Kipi cho xem trước số khoản, và bạn bấm <b>Hoàn tác</b> được ngay sau khi khôi phục.</p>
       <div class="sheet__actions"><button class="btn btn--primary btn--block" data-pick>Chọn file sao lưu</button></div>` });
     sh.body.querySelector('[data-pick]').addEventListener('click', () => { sh.close(); root.querySelector('[data-file]')?.click(); });
   }, 80);

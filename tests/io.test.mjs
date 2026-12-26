@@ -110,7 +110,7 @@ test('đủ cột, UTF-8 BOM, tiếng Việt giữ nguyên, phần của tôi = 
   assert.ok(csv.startsWith('\uFEFFNgày,Giờ,Loại,Số tiền,Phần của tôi'));
   assert.ok(csv.includes('"Lẩu, chia đôi"'));
   assert.equal(Buffer.from(csv, 'utf8').subarray(0, 3).toString('hex'), 'efbbbf');
-  assert.equal(exportFileName(new Date(2026, 11, 5)), 'jingle-20261205.csv');
+  assert.equal(exportFileName(new Date(2026, 11, 5)), 'kipi-20261205.csv');
 });
 
 test('đợt 2.1: xuất "Để dành" (cả dữ liệu cũ chi + tiet-kiem), mục tiêu, cột chia đều', () => {

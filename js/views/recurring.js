@@ -40,7 +40,7 @@ export function render(root, ctx) {
       </div>
       <div class="segmented pf-tabs" role="tablist"><button role="tab" data-tab="next" aria-pressed="${tab === 'next'}">Sắp tới</button><button role="tab" data-tab="all" aria-pressed="${tab === 'all'}">Tất cả</button></div>
       ${tab === 'next' ? nextHTML(up) : allHTML(all)}`
-      : `<div class="empty"><div class="empty__art">🔁</div><h3>Chưa có khoản định kỳ</h3><p>Thêm tiền nhà, điện nước, học phí… để Jingle nhắc trước hạn và dự báo dòng tiền.</p><button class="btn btn--soft" data-new>Thêm khoản đầu tiên</button></div>
+      : `<div class="empty"><div class="empty__art">🔁</div><h3>Chưa có khoản định kỳ</h3><p>Thêm tiền nhà, điện nước, học phí… để Kipi nhắc trước hạn và dự báo dòng tiền.</p><button class="btn btn--soft" data-new>Thêm khoản đầu tiên</button></div>
         <div class="chips pf-quick">${COMMON_FIXED.slice(0, 6).map((c) => `<button class="chip" data-quick="${c.id}">${c.icon} ${esc(c.name)}</button>`).join('')}</div>`}`;
   }
   function nextHTML(up) {
@@ -94,7 +94,7 @@ export function render(root, ctx) {
         <div class="segmented pf-seg" data-type><button type="button" data-v="chi" aria-pressed="${r.type !== 'thu'}">Khoản chi</button><button type="button" data-v="thu" aria-pressed="${r.type === 'thu'}">Khoản thu</button></div>
         ${textField('r-name', 'Tên', r.name, { placeholder: 'VD: Học phí bé Na, Netflix' })}
         ${moneyField('r-amt', r.amountVaries ? 'Số tiền ước tính' : 'Số tiền mỗi kỳ', r.amount)}
-        <div class="row pf-switch-row"><span class="row__main"><span class="row__title">Số tiền thay đổi mỗi kỳ</span><span class="row__sub">Điện, nước: Jingle hỏi số tiền khi ghi</span></span>${switchHTML('amountVaries', r.amountVaries, 'Số tiền thay đổi mỗi kỳ')}</div>
+        <div class="row pf-switch-row"><span class="row__main"><span class="row__title">Số tiền thay đổi mỗi kỳ</span><span class="row__sub">Điện, nước: Kipi hỏi số tiền khi ghi</span></span>${switchHTML('amountVaries', r.amountVaries, 'Số tiền thay đổi mỗi kỳ')}</div>
         ${chipGroup('freq', FREQ_UI, freqId(r), { label: 'Chu kỳ' })}
         ${r.freq === 'week' ? chipGroup('wday', WEEKDAYS, String(r.day % 7), { label: 'Vào thứ' })
           : `<div class="pf-2col">${textField('r-day', 'Ngày đóng (1–31)', r.day, { inputmode: 'numeric', max: 2 })}${r.freq === 'year' || r.freq === 'quarter' || freqId(r) === 'ky' ? textField('r-month', r.freq === 'year' ? 'Tháng đóng' : freqId(r) === 'ky' ? 'Tháng đóng kỳ' : 'Tháng bắt đầu', r.month || (r.startDate ? Number(r.startDate.slice(5, 7)) : 1), { inputmode: 'numeric', max: 2 }) : '<span></span>'}</div><p class="hint pf-hint-tight">31 nghĩa là ngày cuối tháng.${freqId(r) === 'ky' ? ' Khoản kỳ được chia đều 6 tháng khi tính hũ và tiêu được mỗi ngày.' : ''}</p>`}
@@ -161,7 +161,7 @@ export function render(root, ctx) {
   }
 
   function downloadIcs(ids) {
-    try { download('jingle-nhac-han.ics', D.icsFor(ids), 'text/calendar;charset=utf-8'); ui.toast('Đã tải file lịch. Mở file để thêm vào Lịch điện thoại', { type: 'ok', duration: 4500 }); }
+    try { download('kipi-nhac-han.ics', D.icsFor(ids), 'text/calendar;charset=utf-8'); ui.toast('Đã tải file lịch. Mở file để thêm vào Lịch điện thoại', { type: 'ok', duration: 4500 }); }
     catch (e) { console.error(e); ui.toast('Chưa tạo được file lịch', { type: 'err' }); }
   }
 

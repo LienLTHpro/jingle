@@ -60,7 +60,7 @@ export function render(root, ctx) {
         ${ring(comp.pct / 100, { size: 64 })}
         <div class="pf-comp__main">
           <p class="pf-comp__label">Hoàn thiện ${comp.pct}%</p>
-          <p class="pf-comp__why">${next ? `${esc(next.why)}.` : 'Tuyệt vời! Jingle đã đủ thông tin để phân tích chính xác.'}</p>
+          <p class="pf-comp__why">${next ? `${esc(next.why)}.` : 'Tuyệt vời! Kipi đã đủ thông tin để phân tích chính xác.'}</p>
           ${next ? `<a class="btn btn--primary btn--sm pf-comp__cta" href="${next.route}">Thêm ${esc(next.label.toLowerCase())}</a>` : ''}
         </div>
       </div>
@@ -83,7 +83,7 @@ export function render(root, ctx) {
 
   // ------------------------------------------------------------ sheets
   function nameSheet() {
-    const sh = ui.sheet({ title: 'Tên gọi', content: `${textField('pf-name', 'Jingle gọi bạn là', store.settings().name, { placeholder: 'Tên hoặc biệt danh', max: 30 })}
+    const sh = ui.sheet({ title: 'Tên gọi', content: `${textField('pf-name', 'Kipi gọi bạn là', store.settings().name, { placeholder: 'Tên hoặc biệt danh', max: 30 })}
       <div class="sheet__actions"><button class="btn btn--primary btn--block" data-save>Lưu</button></div>` });
     sh.body.querySelector('[data-save]').onclick = () => {
       const name = sh.body.querySelector('#pf-name').value.trim();
@@ -128,7 +128,7 @@ export function render(root, ctx) {
   function incomesSheet() {
     const p = D.profile() || {};
     listSheet({
-      title: 'Thu nhập', items: p.incomes || [], addLabel: 'Thêm nguồn thu', empty: 'Chưa có nguồn thu nào. Thêm lương kèm ngày nhận để Jingle dự báo dòng tiền.',
+      title: 'Thu nhập', items: p.incomes || [], addLabel: 'Thêm nguồn thu', empty: 'Chưa có nguồn thu nào. Thêm lương kèm ngày nhận để Kipi dự báo dòng tiền.',
       rowHTML: (x) => `<span class="row__icon set-ic">💼</span><span class="row__main"><span class="row__title">${esc(x.name)}</span><span class="row__sub">${x.day ? `Nhận ngày ${x.day}` : 'Chưa có ngày nhận'}${x.variable ? ' · dao động' : ''}</span></span><span class="row__end money">${esc(moneyShort(x.amount))}</span>`,
       onAdd: () => incomeForm(null), onOpen: (x) => incomeForm(x),
     });
@@ -168,7 +168,7 @@ export function render(root, ctx) {
       html: `${chipGroup('area', AREAS, area, { label: 'Bạn sống ở' })}
         ${textField('home-city', 'Thành phố, tỉnh (không bắt buộc)', p.city || '', { placeholder: 'VD: Hà Nội' })}
         ${chipGroup('status', HOUSING, h.status, { label: 'Nhà ở' })}
-        ${moneyField('home-cost', 'Tiền nhà mỗi tháng (thuê hoặc trả góp)', h.monthlyCost, { hint: 'Jingle tự tạo khoản định kỳ "Tiền nhà" để nhắc hạn.' })}`,
+        ${moneyField('home-cost', 'Tiền nhà mỗi tháng (thuê hoặc trả góp)', h.monthlyCost, { hint: 'Kipi tự tạo khoản định kỳ "Tiền nhà" để nhắc hạn.' })}`,
       onSave: (f) => {
         const cost = getCost();
         const housing = { ...h, monthlyCost: cost };
@@ -274,7 +274,7 @@ export function render(root, ctx) {
   function insuranceSheet() {
     const p = D.profile() || {};
     listSheet({
-      title: 'Bảo hiểm', items: p.insurances || [], addLabel: 'Thêm hợp đồng', empty: 'Thêm bảo hiểm đang có để Jingle nhắc ngày tái tục và xem ai trong nhà chưa có bảo hiểm.',
+      title: 'Bảo hiểm', items: p.insurances || [], addLabel: 'Thêm hợp đồng', empty: 'Thêm bảo hiểm đang có để Kipi nhắc ngày tái tục và xem ai trong nhà chưa có bảo hiểm.',
       noneKey: 'noInsurance', noneLabel: 'Nhà mình chưa có bảo hiểm',
       rowHTML: (x) => `<span class="row__icon set-ic">🛡️</span><span class="row__main"><span class="row__title">${esc(x.name)}</span><span class="row__sub">${(x.memberIds || []).map((id) => D.member(id)?.name).filter(Boolean).join(', ') || INS_KINDS.find((k) => k.id === x.kind)?.name || ''}${x.renewDate ? ` · tái tục ${x.renewDate.slice(8, 10)}/${x.renewDate.slice(5, 7)}` : ''}</span></span><span class="row__end money">${esc(moneyShort(x.premium))}</span>`,
       onAdd: () => insuranceForm(null), onOpen: (x) => insuranceForm(x),
@@ -320,7 +320,7 @@ export function render(root, ctx) {
     const habits = { ...(D.profile()?.habits || {}) };
     const sh = ui.sheet({
       title: 'Thói quen chi tiêu',
-      content: `<p class="hint pf-sheet-intro">Trả lời nhanh để Jingle gợi ý hạn mức hợp với nhà mình.</p>
+      content: `<p class="hint pf-sheet-intro">Trả lời nhanh để Kipi gợi ý hạn mức hợp với nhà mình.</p>
         ${HABIT_QS.map((q) => chipGroup(q.key, q.opts.map(([id, name]) => ({ id, name })), habits[q.key] ?? null, { label: q.q })).join('')}
         <div class="sheet__actions"><button class="btn btn--primary btn--block" data-save>Lưu</button></div>`,
     });

@@ -16,7 +16,7 @@ export function errorMessage(code) {
   switch (code) {
     case 'not-allowed':
     case 'service-not-allowed':
-      return 'Jingle chưa được dùng micro. Bạn cho phép micro trong cài đặt trình duyệt nhé.';
+      return 'Kipi chưa được dùng micro. Bạn cho phép micro trong cài đặt trình duyệt nhé.';
     case 'no-speech': return 'Mình chưa nghe thấy gì. Bạn thử nói lại gần máy hơn nhé.';
     case 'audio-capture': return 'Không tìm thấy micro trên máy này.';
     case 'network': return 'Nhận giọng nói cần mạng mà mạng đang chập chờn. Bạn gõ giúp mình nhé.';
