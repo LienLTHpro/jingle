@@ -1092,7 +1092,8 @@ function renderConfirm(ctx, box, { draft, meta, raw, input, photo, missing, edit
     if (ok('forWho') && !touched.has('forWho') && members.length >= 2) {
       const catOk = ASK_WHO_CATS.includes(draft.categoryId) && (draft.categoryId !== 'con-cai' || kids.length > 1);
       const low = !draft.forWho || (meta.conf.forWho ?? (draft.auto.includes('forWho') ? 0.3 : 1)) < 0.6;
-      if ((meta.childAmbiguous && kids.length > 1 && !draft.forWho) || (catOk && low)) {
+      // "cho 2 đứa": hỏi con nào kể cả khi luật đoán đã điền sẵn (VD hiếu hỉ → Người khác)
+      if ((meta.childAmbiguous && kids.length > 1 && (!draft.forWho || draft.auto.includes('forWho') || !kids.some((k) => k.id === draft.forWho))) || (catOk && low)) {
         const opts = [...(meta.childAmbiguous ? [] : [{ v: 'me', label: 'Mình', ic: '🙂' }]),
           ...members.filter((m) => !m.isSelf && (!meta.childAmbiguous || m.relation === 'con')).slice(0, 4).map((m) => ({ v: m.id, label: m.name, ic: whoIcon(m.id) })),
           ...(meta.childAmbiguous ? [] : [{ v: 'ca-nha', label: 'Cả nhà', ic: '🏠' }, { v: 'khac', label: 'Khác', ic: '👤' }])];
