@@ -360,24 +360,51 @@ export function icsLocal(list, now = new Date()) {
 }
 
 // ---------------------------------------------------------------- nguồn thu (2.2, 2.3) và nhóm khoản (3.1)
-/** 11 loại thu nhập (bảng 2.3). Ưu tiên presets.INCOME_KINDS của Gói A. */
-export const INCOME_KINDS = PRESETS.INCOME_KINDS || [
-  { id: 'luong', name: 'Lương', icon: '💼', categoryId: 'luong', legacy: 'luong', sched: { freq: 'month', day: 5 }, varies: false },
-  { id: 'thuong', name: 'Thưởng (Tết, quý, dự án)', icon: '🎁', categoryId: 'luong', legacy: 'luong', sched: { freq: 'months', months: [1], day: 20 }, varies: true },
-  { id: 'luong-13', name: 'Lương tháng 13', icon: '🧧', categoryId: 'luong', legacy: 'luong', sched: { freq: 'months', months: [12], day: 25 }, varies: false },
-  { id: 'phu-cap', name: 'Phụ cấp', icon: '🍱', categoryId: 'luong', legacy: 'luong', sched: { freq: 'month', day: 5 }, varies: false },
-  { id: 'lam-them', name: 'Làm thêm', icon: '✨', categoryId: 'thu-them', legacy: 'thu-them', sched: { freq: 'month', day: 20 }, varies: true },
-  { id: 'kinh-doanh', name: 'Kinh doanh', icon: '🏪', categoryId: 'thu-them', legacy: 'kinh-doanh', sched: { freq: 'month', day: 31 }, varies: true },
-  { id: 'cho-thue', name: 'Cho thuê', icon: '🏠', categoryId: 'thu-them', legacy: 'cho-thue', sched: { freq: 'month', day: 1 }, varies: false },
-  { id: 'lai-co-tuc', name: 'Lãi, cổ tức', icon: '📈', categoryId: 'dau-tu-thu', legacy: 'thu-them', sched: { freq: 'year', day: 1 }, varies: true },
-  { id: 'luong-huu', name: 'Lương hưu', icon: '👵', categoryId: 'luong', legacy: 'luong-huu', sched: { freq: 'month', day: 5 }, varies: false },
-  { id: 'duoc-cho', name: 'Con, bố mẹ cho', icon: '💝', categoryId: 'duoc-cho', legacy: 'khac', sched: { freq: 'month', day: 1 }, varies: false },
-  { id: 'khac', name: 'Khác', icon: '🪙', categoryId: 'khac-thu', legacy: 'khac', sched: { freq: 'month', day: 5 }, varies: false },
+/**
+ * Loại thu nhập V2 (INCOME_V2_CB_SPEC §1.2): nhóm, tính chất, mức chắc chắn mặc định, có vào thu nhập nền không,
+ * có bắt chạm tháng nhận không, gợi ý 1 câu. Gói A sở hữu presets.INCOME_KINDS; bảng dưới là dự phòng và bổ sung
+ * trường còn thiếu (presets có `group` thì giá trị của presets thắng).
+ */
+export const INCOME_GROUPS = [
+  { id: 'luong', name: 'Lương' }, { id: 'thuong', name: 'Thưởng' },
+  { id: 'dau-tu', name: 'Đầu tư & tiết kiệm' }, { id: 'kinh-doanh', name: 'Kinh doanh & khác' },
+];
+export const BONUS_HINT = 'Tháng nhận thưởng thường bị khấu trừ thuế thu nhập cá nhân nhiều hơn nên thực nhận có thể thấp hơn đáng kể. Nhập số về tài khoản, gần đúng là được.';
+const L = (id, name, icon, group, o = {}) => ({ id, name, icon, group, categoryId: 'luong', legacy: 'luong', variable: false, nature: 'co-dinh', certainty: 'chac-chan', inBase: false, askMonth: false, ...o });
+const KINDS_V2 = [
+  L('luong', 'Lương', '💼', 'luong', { sched: { freq: 'month', day: 5 }, inBase: true }),
+  L('phu-cap', 'Phụ cấp', '🍱', 'luong', { sched: { freq: 'month', day: 5 }, inBase: true }),
+  L('luong-13', 'Lương tháng 13', '🧧', 'thuong', { short: 'Lương 13', sched: { freq: 'months', months: [1], day: null }, certainty: 'du-kien', basis: 'salary-months', hint: BONUS_HINT }),
+  L('thuong-tet', 'Thưởng Tết', '🎁', 'thuong', { sched: { freq: 'months', months: [1], day: null }, nature: 'bien-dong', certainty: 'du-kien', hint: BONUS_HINT }),
+  L('thuong-quy', 'Thưởng quý', '📊', 'thuong', { sched: { freq: 'months', months: [3, 6, 9, 12], day: null }, nature: 'bien-dong', certainty: 'du-kien', hint: BONUS_HINT }),
+  L('thuong-nua-nam', 'Thưởng nửa năm', '🗓️', 'thuong', { sched: { freq: 'months', months: [6, 12], day: null }, nature: 'bien-dong', certainty: 'du-kien', hint: BONUS_HINT }),
+  L('thuong-kpi', 'Thưởng KPI năm', '🏆', 'thuong', { short: 'Thưởng KPI', sched: { freq: 'year', day: null }, nature: 'bien-dong', certainty: 'du-kien', askMonth: true, suggestMonths: [3], hint: BONUS_HINT }),
+  L('thuong-du-an', 'Thưởng dự án', '🚀', 'thuong', { sched: { freq: 'once', day: null }, nature: 'bat-dinh', certainty: 'chua-chac', askMonth: true, hint: BONUS_HINT }),
+  L('hoa-hong', 'Hoa hồng, thưởng doanh số', '🤝', 'thuong', { short: 'Hoa hồng', sched: { freq: 'month', day: 10 }, variable: true, nature: 'bien-dong', certainty: 'du-kien', inBase: 'floor', basis: 'avg' }),
+  L('thuong', 'Thưởng khác', '🎁', 'thuong', { short: 'Thưởng', sched: { freq: 'months', months: [1], day: null }, variable: true, nature: 'bien-dong', certainty: 'du-kien', askMonth: true, hidden: true, hint: BONUS_HINT }),
+  L('lai-tiet-kiem', 'Lãi tiết kiệm', '🏦', 'dau-tu', { categoryId: 'dau-tu-thu', legacy: 'thu-them', sched: { freq: 'month', interval: 6, day: null }, fromAsset: true }),
+  L('co-tuc', 'Cổ tức', '📈', 'dau-tu', { categoryId: 'dau-tu-thu', legacy: 'thu-them', sched: { freq: 'year', day: null }, nature: 'bat-dinh', certainty: 'chua-chac', askMonth: true, suggestMonths: [5, 6, 7, 8, 9] }),
+  L('trai-phieu', 'Lãi trái phiếu, chứng chỉ quỹ', '📜', 'dau-tu', { short: 'Lãi trái phiếu', categoryId: 'dau-tu-thu', legacy: 'thu-them', sched: { freq: 'month', interval: 6, day: null }, askMonth: true }),
+  L('lai-dau-tu', 'Lãi chứng khoán, coin đã chốt', '💹', 'dau-tu', { short: 'Lãi đầu tư', categoryId: 'dau-tu-thu', legacy: 'thu-them', sched: { freq: 'once', day: null }, nature: 'bat-dinh', certainty: 'chua-chac', noSchedule: true }),
+  L('lai-co-tuc', 'Lãi, cổ tức', '📈', 'dau-tu', { categoryId: 'dau-tu-thu', legacy: 'thu-them', sched: { freq: 'year', day: null }, variable: true, certainty: 'chua-chac', hidden: true }),
+  L('kinh-doanh', 'Lợi nhuận kinh doanh', '🏪', 'kinh-doanh', { short: 'Kinh doanh', categoryId: 'thu-them', legacy: 'kinh-doanh', sched: { freq: 'month', day: 31 }, variable: true, nature: 'bien-dong', certainty: 'du-kien', inBase: 'floor', basis: 'avg', hint: 'Nhập phần lợi nhuận rút về cho gia đình, không phải doanh thu.' }),
+  L('lam-them', 'Làm thêm, freelance', '✨', 'kinh-doanh', { short: 'Làm thêm', categoryId: 'thu-them', legacy: 'thu-them', sched: { freq: 'month', day: 20 }, variable: true, nature: 'bien-dong', certainty: 'du-kien', inBase: 'floor', basis: 'avg' }),
+  L('cho-thue', 'Cho thuê nhà', '🏠', 'kinh-doanh', { short: 'Cho thuê', categoryId: 'thu-them', legacy: 'cho-thue', sched: { freq: 'month', day: 1 }, inBase: true, hint: 'Tiền cọc không phải thu nhập.' }),
+  L('luong-huu', 'Lương hưu', '👵', 'kinh-doanh', { legacy: 'luong-huu', sched: { freq: 'month', day: 5 }, inBase: true }),
+  L('duoc-cho', 'Con, bố mẹ cho', '💝', 'kinh-doanh', { categoryId: 'duoc-cho', legacy: 'khac', sched: { freq: 'month', day: 1 }, inBase: true }),
+  L('khac', 'Khác', '🪙', 'kinh-doanh', { categoryId: 'khac-thu', legacy: 'khac', sched: { freq: 'once', day: null }, certainty: 'chua-chac' }),
+];
+const PRESET_KINDS = Array.isArray(PRESETS.INCOME_KINDS) ? PRESETS.INCOME_KINDS : [];
+const PRESET_V2 = PRESET_KINDS.some((k) => k.group);
+export const INCOME_KINDS = [
+  ...KINDS_V2.map((k) => { const p = PRESET_KINDS.find((x) => x.id === k.id); return p ? (PRESET_V2 ? { ...k, ...p } : { ...k, categoryId: p.categoryId || k.categoryId, legacy: p.legacy || k.legacy }) : k; }),
+  ...PRESET_KINDS.filter((p) => !KINDS_V2.some((k) => k.id === p.id)).map((p) => ({ group: 'kinh-doanh', certainty: 'chua-chac', inBase: false, ...p })),
 ];
 export const incomeKind = (id) => INCOME_KINDS.find((k) => k.id === id) || INCOME_KINDS.find((k) => k.id === 'khac');
 const LEGACY_TO_KIND = { luong: 'luong', 'kinh-doanh': 'kinh-doanh', 'thu-them': 'lam-them', 'cho-thue': 'cho-thue', 'luong-huu': 'luong-huu', khac: 'khac' };
-/** Ngắn gọn loại thu (cho tên tự sinh): "Thưởng (Tết, quý, dự án)" → "Thưởng". */
-export const kindShort = (id) => incomeKind(id).name.replace(/\s*\(.*\)$/, '');
+/** Tên ngắn của loại (cho tên tự sinh, dòng tóm tắt): "Lợi nhuận kinh doanh" → "Kinh doanh". */
+export const kindShort = (id) => { const k = incomeKind(id); return k.short || k.name.replace(/\s*\(.*\)$/, ''); };
+export const isBonusKind = (id) => incomeKind(id).group === 'thuong';
 /** Nguồn thu đủ trường (mục 5.4 bước 1), không đụng dữ liệu gốc. */
 export function normIncome(x = {}) {
   const k = incomeKind(x.incomeKind || LEGACY_TO_KIND[x.kind] || 'luong');
@@ -549,6 +576,36 @@ export function data(store) {
       if (!inc.length) return (api.profile().incomes || []).length ? 0 : Number(S.settings().monthlyIncome) || 0;
       if (o.mode === 'regular') return inc.filter((x) => x.freq === 'month' && (Number(x.interval) || 1) === 1).reduce((s, x) => s + (x.variable ? Number(x.amountMin ?? x.amount) || 0 : sched.perMonth(x)), 0);
       return inc.reduce((s, x) => s + sched.perMonth(x), 0);
+    },
+    // --- thu nhập V2 (INCOME_V2_CB_SPEC §2, §4.2): ưu tiên API Gói A, dự phòng tại chỗ
+    isBaseIncome: (x) => (has(S, 'isBaseIncome') ? S.isBaseIncome(x) : isBaseLocal(x)),
+    expectedAmount: (x, due, o = {}) => (has(S, 'expectedAmount') ? S.expectedAmount(x, due, o) : expectedLocal(x, due, o.scenario || 'thuong', api.incomes({ active: null }))),
+    /** Thu nhập nền: cơ sở duy nhất của ngân sách hằng tháng (hũ, hạn mức, mục tiêu, công thức). */
+    incomeBase: (o = {}) => {
+      if (has(S, 'incomeBase')) return Number(S.incomeBase(o)) || 0;
+      const inc = api.incomes();
+      if (!inc.length) return (api.profile().incomes || []).length ? 0 : Number(S.settings().monthlyIncome) || 0;
+      return Math.round(inc.filter((x) => isBaseLocal(x)).reduce((s, x) => s + baseAmountLocal(x), 0));
+    },
+    incomeSummary: (o = {}) => {
+      if (has(S, 'incomeSummary')) { const r = S.incomeSummary(o); if (r) return { ...r, text: r.text || incomeSummaryText(r) }; }
+      return incomeSummaryLocal(api.incomes(), { ...o, expected: has(S, 'expectedAmount') ? (x, due, sc) => S.expectedAmount(x, due, { scenario: sc }) : null });
+    },
+    savingsInterest: (a) => (has(S, 'savingsInterest') ? S.savingsInterest(a) : savingsInterestLocal(a)),
+    maturityOf: (a) => (has(S, 'maturityOf') ? S.maturityOf(a) : maturityLocal(a)),
+    /** Lưu tài sản; sổ tiết kiệm thì tạo/cập nhật nguồn lãi (store.saveAsset của Gói A tự gọi syncAssetIncome). */
+    saveAssetSynced: (a) => {
+      const saved = api.saveAsset(a) || a;
+      if (has(S, 'syncAssetIncome')) return api.assets().find((x) => x.id === saved.id) || saved;
+      if (saved.kind !== 'tien-gui-co-ky-han') return saved;
+      const prev = (saved.incomeId && api.income(saved.incomeId)) || api.incomes({ active: null }).find((x) => x.linkedAssetId === saved.id) || null;
+      const inc = savingsIncomeOf(saved, prev);
+      if (!inc) return saved;
+      const si = api.saveIncome(inc);
+      const mat = maturityLocal(saved);
+      const out = { ...saved, incomeId: si?.id || prev?.id || null, maturityDate: mat };
+      if (out.incomeId !== saved.incomeId || mat !== saved.maturityDate) return api.saveAsset(out) || out;
+      return out;
     },
     // --- nhóm hợp đồng (3.1, 3.4, 3.5)
     recurringGroups: call('recurringGroups', ({ type = 'chi' } = {}) => {
@@ -781,4 +838,241 @@ export function incomeAutoName(kindId, memberId, api, months = null) {
   if (!memberId || memberId === 'me') return `${base} của tôi`;
   const n = api?.member?.(memberId)?.name;
   return n ? `${base} của ${n}` : base;
+}
+
+// ================================================================ thu nhập V2 (INCOME_V2_CB_SPEC §1–§3)
+// Mọi hàm dưới đây có bản tại chỗ; data(store) ưu tiên API của Gói A (incomeBase, expectedAmount, incomeSummary,
+// savingsInterest, maturityOf, syncAssetIncome) khi đã có.
+export const CERTAINTY = [
+  { id: 'chac-chan', name: 'Chắc chắn', word: 'chắc chắn' },
+  { id: 'du-kien', name: 'Dự kiến', word: 'dự kiến' },
+  { id: 'chua-chac', name: 'Chưa chắc', word: 'chưa chắc' },
+];
+export const CERTAINTY_HINT = 'Ghi trong hợp đồng hoặc quy chế lương thì chọn Chắc chắn.';
+/** Lịch hằng tháng (kể cả 2 lần/tháng) hoặc hằng tuần: đủ điều kiện vào thu nhập nền (§2.2). */
+export const isMonthlySched = (x) => !!x && (x.freq === 'week' || ((x.freq || 'month') === 'month' && Math.max(1, Number(x.interval) || 1) === 1));
+/** Mức chắc chắn: lưu sẵn, không có thì theo luật migrate §4.4 bước 3. */
+export function certaintyOf(x = {}) {
+  if (x.certainty) return x.certainty;
+  const k = incomeKind(x.incomeKind);
+  if (k.group === 'thuong' && !['hoa-hong'].includes(k.id)) return x.variable ? 'du-kien' : 'chac-chan';
+  if (['luong', 'phu-cap', 'luong-huu', 'cho-thue'].includes(k.id)) return 'chac-chan';
+  if (['kinh-doanh', 'lam-them', 'hoa-hong'].includes(k.id)) return 'du-kien';
+  if (['duoc-cho', 'khac'].includes(k.id)) return isMonthlySched(x) ? 'chac-chan' : 'chua-chac';
+  return k.certainty || 'chua-chac';
+}
+/** Mức chắc chắn mặc định khi TẠO MỚI theo loại (+ lịch cho "được cho"). */
+export function defaultCertainty(kindId, s = null) {
+  const k = incomeKind(kindId);
+  if (kindId === 'duoc-cho') return s && !isMonthlySched(s) ? 'chua-chac' : 'chac-chan';
+  return k.certainty || 'du-kien';
+}
+/** Nguồn này có vào thu nhập nền không (§2.2). */
+export function isBaseLocal(x, today = ymd(new Date())) {
+  if (!x || x.active === false || x.cashflow === false) return false;
+  if (x.endDate && x.endDate < today) return false;
+  if (!isMonthlySched(x) || certaintyOf(x) !== 'chac-chan') return false;
+  const k = incomeKind(x.incomeKind);
+  const def = k.id === 'duoc-cho' ? true : k.inBase === true;
+  return (x.inBase ?? def) !== false;
+}
+/** Lý do không bật được "Tính vào thu nhập nền" (null = bật được). */
+export function baseBlockReason(x) {
+  if (!isMonthlySched(x)) return 'Chỉ khoản nhận hằng tháng mới tính vào thu nhập nền.';
+  if (certaintyOf(x) !== 'chac-chan') return 'Chọn "Chắc chắn" thì mới tính vào thu nhập nền.';
+  return null;
+}
+const isFloorKind = (x) => incomeKind(x.incomeKind).inBase === 'floor';
+/** Phần của nguồn vào thu nhập nền mỗi tháng. */
+export function baseAmountLocal(x) {
+  if (x.variable || isFloorKind(x)) return Number(x.amountMin) || 0;
+  return sched.perMonth({ ...x, type: 'thu' });
+}
+/** Ước tính số tiền một kỳ (§2.3 `est`, bản tại chỗ: theo lương → số từng ngày của lịch 2 kỳ → số nhập). */
+export function estLocal(x, due, all = []) {
+  if (x.basis === 'salary-months' && Number(x.salaryMonths) > 0) {
+    const ref = all.find((y) => y.id && y.id === x.salaryRefId);
+    if (ref && Number(ref.amount)) return Math.round(Number(x.salaryMonths) * Number(ref.amount));
+  }
+  if (Array.isArray(x.dayAmounts) && Array.isArray(x.days) && due) {
+    const i = x.days.map(Number).indexOf(Number(due.slice(8, 10)));
+    if (i >= 0 && x.dayAmounts[i] != null) return Number(x.dayAmounts[i]) || 0;
+  }
+  return Number(x.amount) || 0;
+}
+/** Số tiền kỳ `due` theo kịch bản (§2.3). */
+export function expectedLocal(x, due, scenario = 'thuong', all = []) {
+  const est = estLocal(x, due, all);
+  const c = certaintyOf(x);
+  const max = x.amountMax != null && x.amountMax !== '' ? Number(x.amountMax) : null;
+  const min = x.amountMin != null && x.amountMin !== '' ? Number(x.amountMin) : null;
+  if (scenario === 'lac-quan') return max ?? est;
+  if (c === 'chac-chan') return scenario === 'than-trong' && x.variable ? (min ?? est) : est;
+  if (c === 'du-kien') return scenario === 'than-trong' ? (min ?? 0) : est;
+  return 0;
+}
+const ymStart = (now) => ymd(new Date(now.getFullYear(), now.getMonth(), 1));
+const ymEnd12 = (now) => ymd(new Date(now.getFullYear(), now.getMonth() + 12, 0));
+/** Thẻ tổng thu nhập (§2.5) tính tại chỗ trên một danh sách nguồn (cả bản nháp ở khởi tạo). */
+export function incomeSummaryLocal(list = [], { now = new Date(), expected = null } = {}) {
+  const today = ymd(now);
+  const live = list.filter((x) => x && x.active !== false && !(x.endDate && x.endDate < today) && x.incomeKind !== 'lai-dau-tu');
+  const exp = expected || ((x, due, sc) => expectedLocal(x, due, sc, list));
+  let base = 0, extrasYear = 0, extrasCertain = 0, extrasUnsure = 0;
+  const months = new Set(); const variableMonthly = [];
+  const a = ymStart(now), b = ymEnd12(now);
+  for (const x of live) {
+    const inBase = isBaseLocal(x, today);
+    if (inBase) base += baseAmountLocal(x);
+    if (x.cashflow === false) continue;
+    const floor = inBase && (x.variable || isFloorKind(x)) ? Number(x.amountMin) || 0 : 0;
+    if (inBase && !floor) continue;
+    const monthly = isMonthlySched(x);
+    const c = certaintyOf(x);
+    let sum = 0, n = 0;
+    for (const due of sched.dueDates({ ...x, type: 'thu' }, a, b)) {
+      const amt = Math.max(0, exp(x, due, 'thuong') - floor);
+      if (c === 'chua-chac') { extrasUnsure += Math.max(0, exp(x, due, 'lac-quan') - floor); continue; }
+      sum += amt; n++;
+      if (c === 'chac-chan') extrasCertain += amt;
+      if (amt > 0 && !monthly) months.add(Number(due.slice(5, 7)));
+    }
+    extrasYear += sum;
+    if (monthly && c !== 'chua-chac' && n) variableMonthly.push({ id: x.id || null, name: kindShort(x.incomeKind).toLowerCase(), avg: Math.round(sum / n) });
+  }
+  const sum = { base: Math.round(base), extrasYear: Math.round(extrasYear), extrasCertain: Math.round(extrasCertain), extrasUnsure: Math.round(extrasUnsure),
+    extraMonths: [...months].sort((p, q) => p - q), variableMonthly };
+  sum.text = incomeSummaryText(sum);
+  return sum;
+}
+/** "Thu nhập nền ~45tr/tháng · Thưởng & thu khác dự kiến 158tr/năm (T1, T3; kinh doanh ~4tr/tháng) · chưa tính 3tr chưa chắc". */
+export function incomeSummaryText(sum = {}) {
+  const out = [`Thu nhập nền ~${moneyShort(sum.base || 0)}/tháng`];
+  const ex = extrasLine(sum);
+  if (ex) out.push(ex);
+  if (sum.extrasUnsure > 0) out.push(`chưa tính ${moneyShort(sum.extrasUnsure)} chưa chắc`);
+  return out.join(' · ');
+}
+/** Vế thu thêm: "Thưởng & thu khác dự kiến 45tr/năm (T1, T2)" hoặc ''. */
+export function extrasLine(sum = {}) {
+  if (!(sum.extrasYear > 0)) return '';
+  const parts = [];
+  if (sum.extraMonths?.length) parts.push(sum.extraMonths.map((m) => `T${m}`).join(', '));
+  for (const v of sum.variableMonthly || []) parts.push(`${v.name} ~${moneyShort(v.avg)}/tháng`);
+  return `Thưởng & thu khác dự kiến ${moneyShort(sum.extrasYear)}/năm${parts.length ? ` (${parts.join('; ')})` : ''}`;
+}
+/** Thẻ tổng thu nhập dùng chung cho khởi tạo và Hồ sơ (§2.5): nhãn, 1 số to, 1 dòng thu thêm, 1 dòng ghi chú. */
+export function incomeCardHTML(sum, { cls = '', strip = '' } = {}) {
+  const ex = extrasLine(sum);
+  return `<div class="card pf-isum ${cls}" aria-live="polite">
+    <p class="pf-isum__label">Thu nhập nền</p>
+    <p class="pf-isum__big money">~${esc(moneyShort(sum.base || 0))}<small>/tháng</small></p>
+    ${ex ? `<p class="pf-isum__extra">${esc(ex)}${sum.extrasUnsure > 0 ? ` · chưa tính ${esc(moneyShort(sum.extrasUnsure))} chưa chắc` : ''}</p>` : sum.extrasUnsure > 0 ? `<p class="pf-isum__extra">Chưa tính ${esc(moneyShort(sum.extrasUnsure))} chưa chắc</p>` : ''}
+    ${strip}
+    ${ex || sum.extrasUnsure > 0 ? '<p class="pf-isum__note">Không tính vào tiền chi hằng tháng. Khi về, Kipi gợi ý chia.</p>' : '<p class="pf-isum__note">Là tiền chi tiêu hằng tháng: lương, phụ cấp và khoản chắc chắn nhận mỗi tháng.</p>'}
+  </div>`;
+}
+/** Dòng ngắn: "3 nguồn · nền 45tr/tháng · +45tr thưởng/năm". */
+export function incomeFootText(n, sum) {
+  if (!n) return '';
+  return `${n} nguồn · nền ${moneyShort(sum.base || 0)}/tháng${sum.extrasYear > 0 ? ` · +${moneyShort(sum.extrasYear)} thưởng/năm` : ''}`;
+}
+
+// ---------------------------------------------------------------- tháng mặc định theo loại (§3.1)
+const TET_FALLBACK = { 2026: '2026-02-17', 2027: '2027-02-06', 2028: '2028-01-26', 2029: '2029-02-13', 2030: '2030-02-03', 2031: '2031-01-23', 2032: '2032-02-11' };
+export const TET_DATES = PRESETS.TET_DATES || TET_FALLBACK;
+/** Tháng nhận thưởng Tết/lương 13 sắp tới = tháng chứa (mùng 1 Tết − 10 ngày) của Tết kế tiếp. */
+export function tetMonth(now = new Date()) {
+  const today = ymd(now);
+  for (const y of [now.getFullYear(), now.getFullYear() + 1]) {
+    const t = TET_DATES[y]; if (!t) continue;
+    const d = addDays(t, -10);
+    if (d >= today.slice(0, 7) + '-01') return Number(d.slice(5, 7));
+  }
+  return 1;
+}
+/** Lịch mặc định của loại cho tầng nhanh. Loại `askMonth` trả months rỗng (chưa chọn, bắt buộc chạm). */
+export function kindScheduleDefault(kindId, now = new Date()) {
+  const k = incomeKind(kindId);
+  if (k.askMonth) return { freq: k.sched?.freq || 'year', months: [], month: null, day: null };
+  if (kindId === 'luong-13' || kindId === 'thuong-tet') return toSchedule('months', { day: null, months: [tetMonth(now)] }, now);
+  const s = k.sched || { freq: 'month', day: 5 };
+  if (s.freq === 'months') return toSchedule('months', { day: s.day ?? null, months: s.months }, now);
+  if (s.freq === 'once') return toSchedule('once', { date: ymd(new Date(now.getFullYear(), now.getMonth() + 1, 0)) }, now);
+  if (s.freq === 'month' && Number(s.interval) > 1) return toSchedule('everyN', { n: s.interval, day: null, month: ((now.getMonth() + 1) % 12) + 1 }, now);
+  if (s.freq === 'year') return toSchedule('year', { day: null, month: ((now.getMonth() + 1) % 12) + 1 }, now);
+  return toSchedule('month', { day: s.day ?? null }, now);
+}
+/** Lịch từ tháng chọn cho loại askMonth: KPI/cổ tức = hằng năm, dự án = một lần (cuối tháng đó), trái phiếu = mỗi 6 tháng. */
+export function scheduleForMonth(kindId, m, now = new Date()) {
+  const k = incomeKind(kindId);
+  if (k.sched?.freq === 'once') {
+    const y = m >= now.getMonth() + 1 ? now.getFullYear() : now.getFullYear() + 1;
+    return toSchedule('once', { date: ymd(new Date(y, m, 0)) }, now);
+  }
+  if (k.sched?.freq === 'month' && Number(k.sched.interval) === 6) return toSchedule('ky', { day: null, month: m }, now);
+  if (k.sched?.freq === 'months') return toSchedule('months', { day: null, months: [m] }, now);
+  return toSchedule('year', { day: null, month: m }, now);
+}
+/** Có tháng nhận chưa (để chặn "Xong" với KPI, dự án, cổ tức). */
+export function hasMonthPicked(r) {
+  if (!r) return false;
+  if (r.freq === 'months') return (r.months || []).length > 0;
+  if (r.freq === 'year' || (r.freq === 'month' && Number(r.interval) > 1)) return !!r.month;
+  if (r.freq === 'once') return !!r.startDate;
+  return true;
+}
+
+// ---------------------------------------------------------------- sổ tiết kiệm (§3.4)
+export const TERM_CHIPS = [1, 3, 6, 12];
+export const PAYOUTS = [{ id: 'cuoi-ky', name: 'Cuối kỳ' }, { id: 'hang-thang', name: 'Hằng tháng' }];
+export const ON_MATURITY = [{ id: 'rut-lai', name: 'Rút lãi, gửi tiếp gốc' }, { id: 'tai-tuc-goc-lai', name: 'Gửi tiếp cả gốc lẫn lãi' }, { id: 'rut-het', name: 'Rút hết' }];
+const addMonths = (s, n) => { const d = parseYmd(s); const day = d.getDate(); const t = new Date(d.getFullYear(), d.getMonth() + n, 1); t.setDate(Math.min(day, daysIn(t.getFullYear(), t.getMonth()))); return ymd(t); };
+export function maturityLocal(a) {
+  if (!a?.openDate || !(Number(a.termMonths) > 0)) return null;
+  return addMonths(a.openDate, Number(a.termMonths));
+}
+export function savingsInterestLocal(a) {
+  const p = Number(a?.value) || 0, r = Number(a?.ratePct) || 0, t = Number(a?.termMonths) || 0;
+  if (!p || !r) return 0;
+  const v = a.payout === 'hang-thang' ? p * r / 100 / 12 : p * r / 100 * t / 12;
+  return Math.round(v / 1000) * 1000;
+}
+/** Nguồn lãi sinh từ sổ (bản tại chỗ của store.syncAssetIncome). */
+export function savingsIncomeOf(a, prev = null) {
+  const mat = maturityLocal(a); if (!mat || !(Number(a.ratePct) > 0)) return null;
+  const term = Number(a.termMonths);
+  const day = Number(a.openDate.slice(8, 10));
+  const base = { ...(prev || {}), type: 'thu', incomeKind: 'lai-tiet-kiem', kind: 'thu-them', categoryId: 'dau-tu-thu', memberId: prev?.memberId || 'me',
+    name: `Lãi sổ ${a.bank || a.name || 'tiết kiệm'}`.replace(/^Lãi sổ Sổ /, 'Lãi sổ '), linkedAssetId: a.id, autoFromAsset: true, certainty: 'chac-chan',
+    accountId: a.payoutAccountId || prev?.accountId || null, amount: savingsInterestLocal(a), variable: false, amountMin: null, amountMax: null,
+    cashflow: a.onMaturity !== 'tai-tuc-goc-lai', active: !a.closed, inBase: prev?.inBase ?? false, days: null, months: null, endDate: null };
+  if (a.payout === 'hang-thang') return { ...base, freq: 'month', interval: 1, day, month: null, startDate: addMonths(a.openDate, 1) };
+  if (a.onMaturity === 'rut-het') return { ...base, freq: 'once', interval: 1, day, month: null, startDate: mat };
+  if (term === 12) return { ...base, freq: 'year', interval: 1, day, month: Number(mat.slice(5, 7)), startDate: mat };
+  return { ...base, freq: 'month', interval: term, day, month: Number(mat.slice(5, 7)), startDate: mat };
+}
+/** "Sổ VCB · 500tr · 5%/năm · đáo hạn 15/06/2027 · lãi ~12,5tr". */
+export function savingsLine(a, { interest, maturity } = {}) {
+  const mat = maturity ?? maturityLocal(a);
+  const it = interest ?? savingsInterestLocal(a);
+  const parts = [moneyShort(a.value || 0)];
+  if (Number(a.ratePct)) parts.push(`${String(a.ratePct).replace('.', ',')}%/năm`);
+  if (mat) parts.push(`đáo hạn ${fmtDMY(mat)}`);
+  if (it) parts.push(`lãi ~${moneyShort(it)}${a.payout === 'hang-thang' ? '/tháng' : ''}`);
+  return parts.join(' · ');
+}
+/** Dải 12 ô cho thu thêm (không gồm nguồn hằng tháng): tổng kỳ vọng (kịch bản Thường) theo tháng lịch. */
+export function extrasStripHTML(list, { now = new Date(), expected = null } = {}) {
+  const a = ymStart(now), b = ymEnd12(now);
+  const exp = expected || ((x, due) => expectedLocal(x, due, 'thuong', list));
+  const sum = Array(12).fill(0); const cnt = Array(12).fill(0);
+  for (const x of list) {
+    if (x.active === false || x.cashflow === false || isMonthlySched(x) || isBaseLocal(x) || x.incomeKind === 'lai-dau-tu') continue;
+    for (const d of sched.dueDates({ ...x, type: 'thu' }, a, b)) { const v = exp(x, d, 'thuong'); if (!v) continue; const m = Number(d.slice(5, 7)) - 1; sum[m] += v; cnt[m]++; }
+  }
+  if (!cnt.some(Boolean)) return '';
+  const on = sum.map((v, i) => ({ m: i + 1, v, c: cnt[i] })).filter((c) => c.c);
+  return `<div class="pf-strip pf-strip--in" role="img" aria-label="Thưởng và thu khác theo tháng: ${esc(on.map((c) => `tháng ${c.m} ${moneyShort(c.v)}`).join(', '))}">
+    ${sum.map((v, i) => `<span class="pf-strip__cell${cnt[i] ? ' is-on' : ''}"><b>T${i + 1}</b><i>${cnt[i] ? esc(moneyShort(v).replace('tr', '')) : ''}</i></span>`).join('')}</div>`;
 }

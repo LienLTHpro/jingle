@@ -25,7 +25,7 @@ export function render(root, ctx) {
 
   function draw() {
     const st = D.budgetStatus();
-    const inc = D.monthlyIncome();
+    const inc = D.incomeBase();
     const monthly = st.filter((x) => x.budget.period !== 'event' && x.budget.scope === 'category');
     const totalB = st.find((x) => x.budget.scope === 'total');
     const sum = totalB ? totalB.limit : monthly.reduce((s, x) => s + x.limit, 0);
@@ -33,7 +33,7 @@ export function render(root, ctx) {
       ${st.length ? `<div class="card card--hero pf-hero">
         <p class="pf-hero__label">${totalB ? 'Hạn mức tổng mỗi tháng' : 'Tổng hạn mức các hạng mục'}</p>
         <p class="pf-hero__big money">${esc(money(sum))}</p>
-        <p class="pf-hero__sub">${inc ? `${Math.round(sum / inc * 100)}% thu nhập ${esc(moneyShort(inc))}` : 'Thêm thu nhập trong Hồ sơ để so sánh'}</p>
+        <p class="pf-hero__sub">${inc ? `${Math.round(sum / inc * 100)}% thu nhập nền ${esc(moneyShort(inc))}` : 'Thêm thu nhập trong Hồ sơ để so sánh'}</p>
       </div>
       <div class="card card--flush set-group">${st.map(rowHTML).join('')}</div>
       <button class="btn btn--soft btn--block pf-gap" data-suggest>✨ Gợi ý từ thói quen</button>`
@@ -95,7 +95,7 @@ export function render(root, ctx) {
     const p = D.profile() || {};
     const habits = p.habits || {};
     const answered = Object.values(habits).filter((v) => v != null).length;
-    const list = suggestBudgets({ habits, members: D.members(), monthlyIncome: D.monthlyIncome(), actuals: actuals() });
+    const list = suggestBudgets({ habits, members: D.members(), monthlyIncome: D.incomeBase(), actuals: actuals() });
     if (!list.length) {
       ui.toast(answered ? 'Chưa đủ thông tin để gợi ý' : 'Trả lời vài câu thói quen để Kipi gợi ý nhé', { action: 'Trả lời', onAction: () => ctx.navigate('profile?section=habits'), duration: 5000 });
       return;

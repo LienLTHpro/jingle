@@ -27,7 +27,7 @@ export function paceLabel(p) {
 export function render(root, ctx) {
   const { store, ui, navigate, params } = ctx;
   const D = data(store);
-  const income = () => D.monthlyIncome();
+  const income = () => D.incomeBase();
   const riskA = () => { const r = D.profile()?.riskProfile; return r && RISK_RETURN[r] ? { returnRate: RISK_RETURN[r] } : {}; };
 
   function progress() {
@@ -72,7 +72,7 @@ export function render(root, ctx) {
         <span class="pf-goal__text"><span class="pf-goal__title">${esc(g.icon || '🎯')} ${esc(g.title)}</span>
           <span class="pf-goal__sub">${esc(moneyShort(p.saved))} / ${esc(moneyShort(g.targetAmount))}${g.targetDate ? ` · hạn ${esc(g.targetDate.slice(5, 7))}/${esc(g.targetDate.slice(0, 4))}` : ''}</span>
           <span class="pf-goal__need">${p.needMonthly ? `Cần <b class="money">${esc(moneyShort(p.needMonthly))}</b>/tháng` : ''} ${status}</span>
-          ${heavy ? `<span class="pf-goal__heavy">⚠️ Bằng ${Math.round(p.needMonthly / inc * 100)}% thu nhập, nên lùi hạn hoặc giảm mục tiêu</span>` : ''}</span>
+          ${heavy ? `<span class="pf-goal__heavy">⚠️ Bằng ${Math.round(p.needMonthly / inc * 100)}% thu nhập nền, nên lùi hạn hoặc giảm mục tiêu</span>` : ''}</span>
       </button>
       ${heavy && GOAL_TYPES.some((t) => t.id === g.type) && g.inputs && Object.keys(g.inputs).length ? `<div class="goal-warn__acts pf-goal__acts"><button type="button" class="btn btn--soft btn--sm" data-quick-adjust="delay" data-gid="${esc(g.id)}">Lùi hạn 1 năm</button><button type="button" class="btn btn--soft btn--sm" data-quick-adjust="reduce" data-gid="${esc(g.id)}">Giảm mục tiêu</button></div>` : ''}
       ${i >= 0 && n > 1 ? `<span class="pf-goal__order"><span class="pf-prio" aria-label="Ưu tiên ${i + 1}">${i + 1}</span>

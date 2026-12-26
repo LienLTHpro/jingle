@@ -218,13 +218,13 @@ export function render(root, ctx) {
     const all = D.recurrings();
     const active = all.filter((r) => r.active !== false && r.type !== 'thu');
     const outM = active.reduce((s, r) => s + sched.perMonth(r), 0);
-    const inc = D.monthlyIncome();
+    const inc = D.incomeBase();
     const pct = inc > 0 ? Math.round((outM / inc) * 100) : null;
     root.innerHTML = `${pageHead('Khoản định kỳ', { action: `<button class="icon-btn" data-new aria-label="Thêm khoản định kỳ">${icon('plus', 20)}</button>` })}
       ${all.length ? `<div class="card card--hero pf-hero">
         <p class="pf-hero__label">Mỗi tháng cố định chi khoảng</p>
         <p class="pf-hero__big money">${esc(money(Math.round(outM / 1000) * 1000))}</p>
-        <p class="pf-hero__sub">${active.length} khoản đang theo dõi${pct != null ? ` · ${pct}% thu nhập` : ''}</p>
+        <p class="pf-hero__sub">${active.length} khoản đang theo dõi${pct != null ? ` · ${pct}% thu nhập nền` : ''}</p>
         <div class="pf-hero__actions"><button class="btn btn--outline btn--sm" data-ics-all>📅 Thêm tất cả vào Lịch</button></div>
       </div>
       <div class="segmented pf-tabs pf-tabs--3" role="tablist"><button role="tab" data-tab="next" aria-pressed="${tab === 'next'}">Sắp tới</button><button role="tab" data-tab="all" aria-pressed="${tab === 'all'}">Tất cả</button><button role="tab" data-tab="cal" aria-pressed="${tab === 'cal'}">Lịch năm</button></div>
@@ -273,7 +273,7 @@ export function render(root, ctx) {
   function incomeLinkHTML() {
     const inc = D.incomes();
     return `<div class="card card--flush set-group pf-inc-link"><a class="row row--tap set-row" href="#/profile?section=incomes"><span class="row__icon set-ic">💼</span>
-      <span class="row__main"><span class="row__title">Nguồn thu</span><span class="row__sub">${inc.length ? `${inc.length} nguồn · ~${esc(moneyShort(D.monthlyIncome()))}/tháng · sửa trong Hồ sơ` : 'Chưa có, thêm lương và ngày nhận trong Hồ sơ'}</span></span>
+      <span class="row__main"><span class="row__title">Nguồn thu</span><span class="row__sub">${inc.length ? `${inc.length} nguồn · nền ~${esc(moneyShort(D.incomeBase()))}/tháng · sửa trong Hồ sơ` : 'Chưa có, thêm lương và ngày nhận trong Hồ sơ'}</span></span>
       <span class="set-chev">${icon('chevron', 18)}</span></a></div>`;
   }
   function itemRowHTML(r, { child = false } = {}) {
@@ -310,7 +310,7 @@ export function render(root, ctx) {
   // ---------------- Lịch năm: 12 dòng tháng co gọn
   function calHTML() {
     const cal = D.calendar({ from: `${ymd(new Date()).slice(0, 7)}-01`, months: 12, type: calType === 'all' ? undefined : calType }) || [];
-    const inc = D.monthlyIncome({ mode: 'regular' }) || D.monthlyIncome();
+    const inc = D.incomeBase();
     const chip = (id, name) => `<button type="button" class="chip chip--sm" data-cal="${id}" aria-pressed="${calType === id}">${name}</button>`;
     return `<div class="chips pf-cal-filter" role="group" aria-label="Lọc lịch năm">${chip('chi', 'Chi')}${chip('thu', 'Thu')}${chip('all', 'Cả hai')}</div>
       <div class="card card--flush pf-cal">${cal.map((m) => {
