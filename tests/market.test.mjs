@@ -13,7 +13,8 @@ let pass = 0, fail = 0;
 function test(name, fn) {
   try { fn(); pass++; console.log('  ✓', name); } catch (e) { fail++; console.log('  ✗', name, '\n    ', e.message); }
 }
-const sample = JSON.parse(readFileSync(new URL('../data/market/latest.json', import.meta.url), 'utf8'));
+// Dùng bản mẫu cố định: data/market/latest.json được tác vụ hằng ngày ghi đè bằng số thật.
+const sample = JSON.parse(readFileSync(new URL('./fixtures/market/sample-latest.json', import.meta.url), 'utf8'));
 const fx = (n) => readFileSync(new URL('./fixtures/market/' + n, import.meta.url), 'utf8');
 const clone = (o) => JSON.parse(JSON.stringify(o));
 const NOW = new Date('2026-12-26T02:30:00Z'); // 09:30 giờ VN, 2,5 giờ sau generatedAt mẫu (07:00)
