@@ -107,5 +107,19 @@ check('AC-I11: store.dueDates ≡ analysis.duesBetween ≡ schedule.dueDates', (
   }
 });
 
+// ---- V2 (INCOME_V2_CB_SPEC §4.1): số tiền từng kỳ, hạn đã lùi
+check('V2 amountAt: lương 2 kỳ (tạm ứng 15 + quyết toán 30) mỗi kỳ một số; ngày 30 tháng 2 → 28/2 vẫn đúng kỳ 2; không có dayAmounts → amount', () => {
+  const s = { freq: 'month', days: [15, 30], day: 15, amount: 10e6, dayAmounts: [8e6, 12e6] };
+  assert.equal(S.amountAt(s, '2027-01-15'), 8e6); assert.equal(S.amountAt(s, '2027-01-30'), 12e6); assert.equal(S.amountAt(s, '2027-02-28'), 12e6);
+  assert.equal(S.amountAt({ freq: 'month', day: 5, amount: 25e6 }, '2027-01-05'), 25e6);
+  assert.equal(S.dueDates(s, '2027-02-01', '2027-02-28').map((d) => S.amountAt(s, d)).reduce((a, b) => a + b, 0), 20e6);
+});
+check('V2 dueDatesShifted: hạn 31/3 lùi sang 30/4 → bỏ 31/3, thêm 30/4; không có shifted → như dueDates', () => {
+  const s = { type: 'thu', freq: 'months', months: [3, 6, 9, 12], day: null, startDate: '2027-01-01', shifted: { '2027-03-31': '2027-04-30' } };
+  assert.deepEqual(S.dueDatesShifted(s, '2027-01-01', '2027-06-30'), ['2027-04-30', '2027-06-30']);
+  assert.deepEqual(S.dueDatesShifted(s, '2027-03-01', '2027-03-31'), []);
+  assert.deepEqual(S.dueDatesShifted({ ...s, shifted: {} }, '2027-03-01', '2027-03-31'), ['2027-03-31']);
+});
+
 console.log(`schedule: ${pass} đạt, ${fail} lỗi`);
 if (fail) process.exit(1);

@@ -1367,9 +1367,13 @@ function incomeCandidates(draft) {
   const amt = Number(draft.amount) || 0;
   const nk = noteKey(draft.note || '');
   const out = [];
+  const hint = draft.incomeKindHint && KIND_IDS.has(draft.incomeKindHint) ? incomeKindOf(draft.incomeKindHint) : null;
+  if (hint && hint.noForecast) return []; // lãi đầu tư đã chốt: không cần nguồn (V2 §3.3)
   for (const x of incomes()) {
     const w = incomeWindow(x);
     if (incomeKindOf(x.incomeKind).noForecast) continue;
+    // loại thu parser nhận ra khác nhóm (VD "bán cổ phiếu lãi" với nguồn kinh doanh) → không khớp
+    if (hint && hint.group !== incomeKindOf(x.incomeKind).group && !(hint.group === 'luong' && incomeKindOf(x.incomeKind).group === 'thuong')) continue;
     const dues = SCH.dueDatesShifted(x, addDays(date, -w), addDays(date, w)).filter((d) => !handled(x, d));
     if (!dues.length) continue;
     const due = dues.sort((a, b) => Math.abs(dayDiff(date, a)) - Math.abs(dayDiff(date, b)) || a.localeCompare(b))[0];
@@ -2350,6 +2354,7 @@ export function importJSON(str, { dryRun = false } = {}) {
   const counts = { transactions: next.transactions.length, accounts: next.accounts.length, members: next.members.length, goals: next.goals.length, recurrings: next.recurrings.length };
   if (dryRun) return { counts, dropped, warnings };
   try { ls()?.setItem(KEY_BEFORE_RESTORE, JSON.stringify(state)); } catch { warnings.push('Không cất được bản dữ liệu cũ để hoàn tác (bộ nhớ đầy).'); }
+  next.rev = Math.max(Number(state?.rev) || 0, Number(next.rev) || 0); // rev tăng đơn điệu: bộ đệm phân tích theo rev không trả dữ liệu cũ
   state = next;
   if (!persist()) warnings.push('Chưa lưu được dữ liệu mới vào máy (bộ nhớ đầy).');
   return { counts, dropped, warnings };
@@ -2362,12 +2367,14 @@ export function undoRestore() {
   try { raw = ls()?.getItem(KEY_BEFORE_RESTORE); } catch { return false; }
   if (!raw) return false;
   let s; try { s = JSON.parse(raw); } catch { return false; }
+  const prevRev = Number(state?.rev) || 0;
   state = withMirrors(ensureShape(s));
+  state.rev = Math.max(prevRev, Number(state.rev) || 0);
   const ok = persist();
   if (ok) { try { ls()?.removeItem(KEY_BEFORE_RESTORE); } catch { /* bỏ qua */ } }
   return true;
 }
-export function resetAll() { state = withMirrors(defaults()); persist(); }
+export function resetAll() { const r = Number(state?.rev) || 0; state = withMirrors(defaults()); state.rev = r; persist(); }
 
 // ---- Dữ liệu mẫu (Could): tách khóa 'jingle:demo', dữ liệu thật không bị đụng
 export function isDemo() { return demo; }
@@ -2376,7 +2383,9 @@ export function enterDemo(data) {
   if (!s) throw new Error('Thiếu dữ liệu mẫu');
   demo = true;
   try { ls()?.setItem(KEY_DEMO_ON, '1'); } catch { /* bỏ qua */ }
+  const prevRev = Number(state?.rev) || 0;
   state = withMirrors(ensureShape(s.version === 2 ? clone(s) : migrateV1(s)));
+  state.rev = Math.max(prevRev, Number(state.rev) || 0);
   state.settings.onboarded = true;
   persist();
 }
