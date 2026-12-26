@@ -305,13 +305,32 @@ export function openCapture(ctx, mode = 'voice') {
   }
 
   // ---------------- Hiểu câu → thẻ xác nhận ----------------
+  let lastText = '', lastInput = 'text';
   async function process(text, input) {
+    lastText = text; lastInput = input;
     const list = await understand(text, store);
     if (closed) return;
     const onSaved = (again) => { if (again) go(voice.isSupported() ? 'voice' : 'text'); else shell.close(); };
     if (list.length > 1) { renderMulti(ctx, box, { list, raw: text, input, onClose: shell.close, onSaved }); return; }
     const r = list[0];
+    // V2 §3.3: lỗ đầu tư không tạo giao dịch; đáo hạn sổ tách gốc/lãi; bán cổ phiếu chưa nói lãi thì hỏi phần lãi
+    if (r.loss) {
+      shell.close();
+      ui.toast('Lỗ đầu tư không tính là chi tiêu. Cập nhật giá trị tài sản Chứng khoán?', { action: 'Cập nhật', duration: 6500, onAction: () => { location.hash = '#/profile?section=assets'; } });
+      return;
+    }
+    if (r.type === 'chuyen' && r.incomeKindHint === 'lai-tiet-kiem') { renderMaturity(ctx, box, { r, raw: text, input, onClose: shell.close, onSaved }); return; }
+    if (r.type === 'thu' && r.needsSplit && r.amount) {
+      renderGainSplit(ctx, box, { r, onClose: shell.close, onPick: (gain, capital) => confirmWith({ ...r, amount: gain, needsSplit: false }, capital) });
+      return;
+    }
+    confirmWith(r, 0);
+  }
+  function confirmWith(r, capitalBack) {
+    const text = lastText, input = lastInput;
+    const onSaved = (again) => { if (again) go(voice.isSupported() ? 'voice' : 'text'); else shell.close(); };
     const { draft, meta } = draftFromParse(store, r, text, input);
+    if (capitalBack > 0) meta.capitalBack = capitalBack;
     const missing = new Set(r.missing || []);
     if (!draft.amount) missing.add('amount');
     if (!draft.type) missing.add('type');
@@ -382,6 +401,9 @@ function draftFromParse(store, r, text, input) {
     place: r.place || null, tags: [...(r.tags || [])], mood: r.mood || null, split: null, goalId: r.goalId || null,
     recurringId: null, repeat: r.repeat || null, auto: [], toAccountId: null,
     spreadMonths: r.spreadHint && r.spreadHint > 1 ? r.spreadHint : null,
+    // thu nhập V2 (INCOME_V2_CB_SPEC §3.3): loại thu, mã cổ phiếu; lãi đầu tư đã chốt là thu thêm, không cần nguồn
+    incomeKindHint: r.type === 'thu' ? r.incomeKindHint || null : null, ticker: r.ticker || null,
+    extra: r.type === 'thu' && r.incomeKindHint === 'lai-dau-tu' ? true : null,
   };
   const conf = {}, src = {};
   const parsed = new Set();
@@ -416,7 +438,7 @@ function draftFromParse(store, r, text, input) {
   applySuggest(store, draft, conf, src, bare ? ['categoryId'] : []);
   // Khoản thu: khớp nguồn thu (Gói A store.matchIncomeDue; hòa điểm → hỏi "Lương của ai?")
   let incMatch = null, incTie = null;
-  if (draft.type === 'thu' && draft.amount) {
+  if (draft.type === 'thu' && draft.amount && draft.incomeKindHint !== 'lai-dau-tu') {
     try { ({ match: incMatch, tie: incTie } = findIncome(store, draft)); } catch (e) { console.warn('matchIncome', e); }
     if (incMatch) { draft.incomeId = incMatch.income.id; draft.incomeDue = incMatch.due; }
   }
@@ -430,6 +452,20 @@ function draftFromParse(store, r, text, input) {
 }
 
 // ---------- Khớp khoản thu với nguồn thu (đặc tả 2.7) ----------
+// Nhóm loại thu (V2 §1.2) — dự phòng khi presets chưa có trường group
+const BONUS_KINDS = ['thuong', 'luong-13', 'thuong-tet', 'thuong-quy', 'thuong-nua-nam', 'thuong-kpi', 'thuong-du-an', 'hoa-hong'];
+const INVEST_KINDS = ['lai-tiet-kiem', 'co-tuc', 'trai-phieu', 'lai-dau-tu', 'lai-co-tuc'];
+function kindGroup(k) {
+  if (!k) return null;
+  if (BONUS_KINDS.includes(k)) return 'thuong';
+  if (INVEST_KINDS.includes(k)) return 'dau-tu';
+  if (['luong', 'phu-cap'].includes(k)) return 'luong';
+  return 'kinh-doanh';
+}
+const isWideWindow = (k) => kindGroup(k) === 'thuong' || ['co-tuc', 'trai-phieu'].includes(k);
+/** Thưởng theo kỳ (không phải thu biến động hằng tháng): lệch > 10% thì hỏi "Các quý sau cũng khoảng…?" */
+const PERIODIC_BONUS = ['thuong', 'luong-13', 'thuong-tet', 'thuong-quy', 'thuong-nua-nam', 'thuong-kpi'];
+const BONUS_PERIOD_WORD = { 'thuong-quy': 'quý', 'thuong-nua-nam': 'kỳ', 'thuong-kpi': 'năm', 'thuong-tet': 'năm', 'luong-13': 'năm', thuong: 'lần' };
 const foldTxt = (t) => strip(String(t || '')).replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
 function incomeList(store) {
   try { if (typeof store.incomes === 'function') return store.incomes({ active: true }) || []; } catch { /* bỏ qua */ }
@@ -451,7 +487,7 @@ function incomeCandidates(store, draft) {
   }
   const out = [];
   for (const inc of incomeList(store)) {
-    const w = (inc.freq || 'month') === 'month' && Math.max(1, Number(inc.interval) || 1) === 1 && !['thuong', 'luong-13'].includes(inc.incomeKind) ? 10 : 30;
+    const w = (inc.freq || 'month') === 'month' && Math.max(1, Number(inc.interval) || 1) === 1 && !isWideWindow(inc.incomeKind) ? 10 : 30;
     const d0 = new Date(date); const lo = new Date(d0); lo.setDate(lo.getDate() - w); const hi = new Date(d0); hi.setDate(hi.getDate() + w);
     const dues = duesOf(inc, today(lo), today(hi), 'in').filter((d) => !((inc.lastLoggedDue && d <= inc.lastLoggedDue) || (inc.skipped || []).includes(d)));
     if (!dues.length) continue;
@@ -465,6 +501,16 @@ function incomeCandidates(store, draft) {
     if (draft.categoryId && inc.categoryId === draft.categoryId) score += 2;
     if (draft.accountId && inc.accountId && inc.accountId === draft.accountId) score += 2;
     if (inc.memberId && who === inc.memberId) score += 2;
+    // V2 §3.3: đúng loại thu +3, cùng nhóm +1; mã cổ phiếu có trong tên nguồn/tài sản gắn +3
+    if (draft.incomeKindHint) {
+      if (draft.incomeKindHint === inc.incomeKind) score += 3;
+      else if (kindGroup(draft.incomeKindHint) && kindGroup(draft.incomeKindHint) === kindGroup(inc.incomeKind)) score += 1;
+    }
+    if (draft.ticker) {
+      const tk = draft.ticker.toLowerCase();
+      const an = inc.linkedAssetId ? (store.asset?.(inc.linkedAssetId)?.name || '') : '';
+      if (` ${foldTxt(inc.name)} ${foldTxt(inc.ticker)} ${foldTxt(an)} `.includes(` ${tk} `)) score += 3;
+    }
     out.push({ income: inc, due, score, dist: Math.abs(new Date(due) - d0) });
   }
   return out.filter((c) => c.score >= 4).sort((x, y) => y.score - x.score || x.dist - y.dist);
@@ -1130,6 +1176,12 @@ function renderConfirm(ctx, box, { draft, meta, raw, input, photo, missing, edit
   }
   function renderMatch() {
     const inc = draft.type === 'thu' ? incomeById(draft.incomeId) : null;
+    // lãi đầu tư đã chốt: thu thêm, không cần nguồn, không vào dự báo (V2 §2.1 f)
+    if (!inc && draft.type === 'thu' && draft.extra && draft.incomeKindHint === 'lai-dau-tu') {
+      matchEl.hidden = false;
+      matchEl.innerHTML = '<span class="cap-match__chip cap-match__chip--extra"><span aria-hidden="true">🎁</span><span class="cap-match__t">Thu thêm · không tính vào tiền chi hằng tháng</span></span>';
+      return;
+    }
     matchEl.hidden = !inc;
     if (!inc) { matchEl.innerHTML = ''; return; }
     const d = draft.incomeDue;
@@ -1333,7 +1385,8 @@ function renderConfirm(ctx, box, { draft, meta, raw, input, photo, missing, edit
       fixed: draft.fixed ?? null, planned: chi ? draft.planned ?? null : null, place: draft.place || null,
       tags: draft.tags || [], mood: chi ? draft.mood ?? null : null, split: sp, goalId: draft.goalId || null,
       recurringId: draft.recurringId || null, auto: (draft.auto || []).filter((f) => !touched.has(f)),
-      ...(draft.type === 'thu' ? { incomeId: draft.incomeId || null, incomeDue: draft.incomeId ? draft.incomeDue || null : null, ...(incomeUnlinked ? { noIncomeMatch: true } : {}) } : {}),
+      ...(draft.type === 'thu' ? { incomeId: draft.incomeId || null, incomeDue: draft.incomeId ? draft.incomeDue || null : null, ...(incomeUnlinked ? { noIncomeMatch: true } : {}),
+        ...(draft.incomeKindHint ? { incomeKindHint: draft.incomeKindHint } : {}), ...(draft.extra ? { extra: true } : {}) } : {}),
     };
   }
   /** NT-10: lưu thất bại (bộ nhớ đầy…) thì không báo "Đã ghi" — app.js hiện toast lỗi. */
@@ -1386,6 +1439,12 @@ function renderConfirm(ctx, box, { draft, meta, raw, input, photo, missing, edit
       console.warn(e); ui.toast('Chưa lưu được: số tiền không hợp lệ', { type: 'danger' }); return;
     }
     const createdRec = V2 && store.recurrings && store.recurrings().length > recBefore ? tx.recurringId : null;
+    // bán cổ phiếu: phần vốn rút về là chuyển từ ví Đầu tư (không phải thu nhập)
+    let capTx = null;
+    if (p.type === 'thu' && meta.capitalBack > 0) {
+      const inv = accounts.find((a) => a.kind === 'dau-tu' && a.id !== p.accountId);
+      if (inv && p.accountId) { try { capTx = store.transfer({ fromId: inv.id, toId: p.accountId, amount: meta.capitalBack, date: p.date, note: 'Rút vốn đầu tư' }); } catch (e) { console.warn(e); } }
+    }
     // store chưa có matchIncomeDue (trước Gói A): tự đánh dấu kỳ đã nhận của nguồn thu
     let incPrev;
     if (p.incomeId && p.incomeDue && typeof store.matchIncomeDue !== 'function') {
@@ -1400,7 +1459,7 @@ function renderConfirm(ctx, box, { draft, meta, raw, input, photo, missing, edit
     ui.toast(toastText(p) + (createdRec ? ' · 🔁 đã đặt lặp lại' : ''), {
       type: 'ok', action: 'Hoàn tác', duration: 4500,
       onAction: () => {
-        store.deleteTransaction(tx.id); if (createdRec) store.deleteRecurring?.(createdRec);
+        store.deleteTransaction(tx.id); if (createdRec) store.deleteRecurring?.(createdRec); if (capTx) store.deleteTransaction(capTx.id);
         if (incPrev !== undefined) store.saveProfile({ incomes: (store.profile().incomes || []).map((x) => (x.id === p.incomeId ? { ...x, lastLoggedDue: incPrev } : x)) });
         ui.toast('Đã bỏ khoản vừa ghi');
       },
@@ -1410,8 +1469,11 @@ function renderConfirm(ctx, box, { draft, meta, raw, input, photo, missing, edit
     } else if (lim && lim.after / lim.limit >= 0.85) {
       setTimeout(() => ui.toast(`${cap1(lim.name)} chỉ còn ${moneyShort(lim.remaining)} cho tháng này`, { duration: 4200 }), 700);
     }
+    // V2 §3.3 (e): thưởng theo kỳ thực nhận lệch dự kiến > 10% → hỏi 1 chạm "Các quý sau cũng khoảng…?"
+    const dev = p.type === 'thu' && tx.incomeId ? estimateGap(store, tx) : null;
+    if (dev) setTimeout(() => askEstimate(ctx, dev), 650);
     // Gợi ý theo ngữ cảnh (4.4): toast thứ hai sau 3,5 giây
-    try {
+    if (!dev) try {
       const nudge = store.nudgeFor?.(tx);
       if (nudge) {
         setTimeout(() => {
@@ -1441,6 +1503,183 @@ function renderConfirm(ctx, box, { draft, meta, raw, input, photo, missing, edit
   // ---------- Khởi tạo ----------
   renderType(); showAmount(); document.fonts?.ready?.then(() => { if (amt.isConnected) fitAmount(); });
   renderAmtChips(); renderCats(); renderPills(); refresh();
+}
+
+// ======================================================================
+//  Thu nhập V2 (INCOME_V2_CB_SPEC §3.3): lệch dự kiến, đáo hạn sổ, bán cổ phiếu
+// ======================================================================
+const fnOr = (store, name, ...args) => { try { return typeof store[name] === 'function' ? store[name](...args) : undefined; } catch (e) { console.warn(name, e); return undefined; } };
+
+/** Ước tính của kỳ cho nguồn thu (store.incomeEstimate của Gói A; dự phòng: estimate.value → amount). */
+function incomeEst(store, inc, due) {
+  const e = fnOr(store, 'expectedAmount', inc, due, { scenario: 'thuong' });
+  if (Number(e) > 0) return Number(e);
+  const v = fnOr(store, 'incomeEstimate', inc);
+  if (v && Number(v.value) > 0) return Number(v.value);
+  return Number(inc.estimate?.value) || Number(inc.amount) || 0;
+}
+/** Giao dịch thu đã khớp nguồn thưởng theo kỳ mà |thực nhận − dự kiến| > 10% → { inc, amount, est, word }. */
+export function estimateGap(store, tx) {
+  const inc = fnOr(store, 'income', tx.incomeId) || ((store.profile?.() || {}).incomes || []).find((x) => x.id === tx.incomeId);
+  if (!inc || !PERIODIC_BONUS.includes(inc.incomeKind)) return null;
+  const est = incomeEst(store, inc, tx.incomeDue);
+  const amount = Math.abs(Number(tx.amount) || 0);
+  if (!(est > 0) || Math.abs(amount - est) <= est * 0.1) return null;
+  return { inc, amount, est, word: BONUS_PERIOD_WORD[inc.incomeKind] || 'lần' };
+}
+const capFirst = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
+function askEstimate(ctx, { inc, amount, est, word }) {
+  const { store, ui } = ctx;
+  const el = document.createElement('div');
+  el.className = 'cap-est';
+  const name = capFirst(String(inc.name || 'Khoản thưởng').replace(/\s*\(.*\)$/, ''));
+  const after = word === 'quý' ? 'Các quý sau' : word === 'năm' ? 'Năm sau' : word === 'kỳ' ? 'Các kỳ sau' : 'Lần sau';
+  el.innerHTML = `<p class="cap-est__q">${escapeHTML(name)} lần này <b>${escapeHTML(moneyShort(amount))}</b>, dự kiến ${escapeHTML(moneyShort(est))}.</p>
+    <p class="cap-est__ask">${after} cũng khoảng ${escapeHTML(moneyShort(amount))}?</p>
+    <div class="cap-est__acts"><button type="button" class="btn btn--primary" data-upd>Cập nhật</button>
+    <button type="button" class="btn btn--outline" data-keep>Giữ ${escapeHTML(moneyShort(est))}</button></div>`;
+  const sh = ui.sheet({ title: 'Cập nhật dự kiến?', content: el });
+  el.querySelector('[data-upd]').addEventListener('click', () => {
+    if (typeof store.reviewEstimate === 'function') fnOr(store, 'reviewEstimate', inc.id, amount, { apply: true });
+    else if (typeof store.saveIncome === 'function') fnOr(store, 'saveIncome', { ...inc, amount, basis: 'fixed', estimate: { source: 'last', value: amount, at: today() } });
+    sh.close(); ui.toast(`Đã cập nhật: ${after.toLowerCase()} khoảng ${moneyShort(amount)}`, { type: 'ok' });
+  });
+  el.querySelector('[data-keep]').addEventListener('click', () => { fnOr(store, 'reviewEstimate', inc.id, amount, { apply: false }); sh.close(); });
+}
+
+// ---- Sổ tiết kiệm đáo hạn ----
+function addMonthsYMD(ymd, n) {
+  const [y, m, d] = ymd.split('-').map(Number);
+  const t = new Date(y, m - 1 + n, 1);
+  const last = new Date(t.getFullYear(), t.getMonth() + 1, 0).getDate();
+  return today(new Date(t.getFullYear(), t.getMonth(), Math.min(d, last)));
+}
+function maturityOf(store, a) {
+  const m = fnOr(store, 'maturityOf', a);
+  if (m) return m;
+  if (a.maturityDate) return a.maturityDate;
+  return a.openDate && a.termMonths ? addMonthsYMD(a.openDate, Number(a.termMonths)) : null;
+}
+function interestOf(store, a) {
+  const v = fnOr(store, 'savingsInterest', a);
+  if (Number(v) > 0) return Number(v);
+  return a.ratePct && a.termMonths ? Math.round((Number(a.value) * a.ratePct / 100 * a.termMonths / 12) / 1000) * 1000 : 0;
+}
+/** Sổ hợp nhất với câu "đáo hạn X": ưu tiên sổ đến hạn gần ngày ghi (± 31 ngày), rồi sổ có gốc gần X nhất. */
+function pickSavings(store, amount, date) {
+  const list = (fnOr(store, 'assets') || []).filter((a) => a && a.kind === 'tien-gui-co-ky-han' && !a.closed && Number(a.value) > 0);
+  if (!list.length) return null;
+  const d0 = new Date(date);
+  const sc = (a) => {
+    const m = maturityOf(store, a);
+    const days = m ? Math.abs(new Date(m) - d0) / 864e5 : 999;
+    const gap = Math.abs(amount - Number(a.value)) / Math.max(1, amount);
+    return (days <= 31 ? 0 : 10) + gap;
+  };
+  return list.slice().sort((a, b) => sc(a) - sc(b))[0];
+}
+function renderMaturity(ctx, box, { r, raw, input, onClose, onSaved }) {
+  const { store, ui } = ctx;
+  const accs = (fnOr(store, 'accounts') || []).filter((a) => a.kind !== 'the-tin-dung');
+  const s = store.settings();
+  const date = r.date || today();
+  const total = Number(r.amount) || 0;
+  const a = pickSavings(store, total, date);
+  let principal = a ? Number(a.value) : null;
+  // nói cả gốc lẫn lãi ("đáo hạn 512tr") → rút hết; nói số nhỏ hơn gốc → đó là lãi, gốc gửi tiếp
+  let action = a ? (total > principal * 0.9 ? 'rut-het' : (a.onMaturity && a.onMaturity !== 'rut-het' ? a.onMaturity : 'rut-lai')) : 'rut-het';
+  let interest = a ? (action === 'rut-het' ? Math.max(0, total - principal) : total) : null;
+  if (a && action === 'rut-het' && !(interest > 0)) interest = interestOf(store, a);
+  let accountId = a?.payoutAccountId || s.defaultAccountId || accs[0]?.id || null;
+  const ACTS = [['rut-lai', 'Rút lãi, gửi tiếp gốc'], ['tai-tuc-goc-lai', 'Gửi tiếp cả gốc lẫn lãi'], ['rut-het', 'Rút hết']];
+  const name = a ? a.name || (a.bank ? `Sổ ${a.bank}` : 'Sổ tiết kiệm') : 'Sổ tiết kiệm';
+  box.innerHTML = `${headHTML('Đến hạn rồi, mình làm gì?', ctx)}
+    <div class="cap-mat">
+      <p class="cap-mat__lead">${escapeHTML(name)} đáo hạn${a ? ` · gốc ${escapeHTML(moneyShort(principal))}` : ''}</p>
+      ${a ? '' : `<label class="field"><span class="field-label">Gốc bao nhiêu?</span><div class="money-box"><input class="input" data-principal placeholder="VD 500.000.000"></div></label>`}
+      <div class="chips cap-mat__acts" role="group" aria-label="Đến hạn thì">${ACTS.map(([k, l]) => `<button type="button" class="chip" data-act="${k}" aria-pressed="${k === action}">${l}</button>`).join('')}</div>
+      <label class="field"><span class="field-label">Lãi thực nhận</span><div class="money-box"><input class="input" data-interest></div></label>
+      <div class="cap-mat__split" data-split></div>
+      ${accs.length > 1 ? `<div class="field"><span class="field-label">Về ví nào?</span><div class="chips" data-accs>${accs.map((x) => `<button type="button" class="chip" data-acc="${x.id}" aria-pressed="${x.id === accountId}">${escapeHTML(x.name)}</button>`).join('')}</div></div>` : ''}
+      <p class="cap-mat__note">Gốc là tiền của mình chuyển về, không tính là thu nhập. Chỉ phần lãi là thu.</p>
+      <button type="button" class="btn btn--primary btn--block" data-save>Lưu</button>
+    </div>`;
+  box.querySelector('[data-close]')?.addEventListener('click', onClose);
+  const intIn = box.querySelector('[data-interest]');
+  const intCtl = attachMoneyInput(intIn, { tools: false, onChange: (n) => { interest = n || 0; paint(); } });
+  intCtl?.set(interest || 0);
+  const prIn = box.querySelector('[data-principal]');
+  if (prIn) attachMoneyInput(prIn, { tools: false, onChange: (n) => { principal = n || 0; if (action === 'rut-het') { interest = Math.max(0, total - principal); intCtl?.set(interest); } paint(); } });
+  function paint() {
+    const el = box.querySelector('[data-split]');
+    const lines = [];
+    if (action === 'rut-het' && principal) lines.push(`<li><span>Gốc về ví</span><b>${escapeHTML(moneyShort(principal))}</b><em>chuyển tiền</em></li>`);
+    if (interest > 0) lines.push(`<li><span>Lãi</span><b>+${escapeHTML(moneyShort(interest))}</b><em>${action === 'tai-tuc-goc-lai' ? 'gửi tiếp vào sổ' : 'thu nhập'}</em></li>`);
+    el.innerHTML = lines.length ? `<ul class="cap-mat__lines">${lines.join('')}</ul>` : '';
+    box.querySelector('[data-save]').disabled = !(interest > 0 || (action === 'rut-het' && principal > 0));
+  }
+  box.querySelectorAll('[data-act]').forEach((b) => b.addEventListener('click', () => {
+    action = b.dataset.act;
+    box.querySelectorAll('[data-act]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+    if (action !== 'rut-het' && a && total < principal) { interest = total; intCtl?.set(interest); }
+    paint();
+  }));
+  box.querySelectorAll('[data-acc]').forEach((b) => b.addEventListener('click', () => {
+    accountId = b.dataset.acc; box.querySelectorAll('[data-acc]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+  }));
+  paint();
+  box.querySelector('[data-save]').addEventListener('click', () => {
+    let res = null;
+    if (a && typeof store.logMaturity === 'function') {
+      res = fnOr(store, 'logMaturity', a.id, { action, interest, date, accountId });
+    }
+    if (!res) {
+      // dự phòng (store chưa có logMaturity): ghi phần lãi là thu (store tự khớp nguồn lãi); gửi tiếp cả gốc lẫn lãi thì tăng giá trị sổ
+      if (interest > 0 && action !== 'tai-tuc-goc-lai') {
+        try { store.addTransaction({ type: 'thu', amount: interest, categoryId: 'dau-tu-thu', note: `Lãi ${name}`, date, accountId, sourceId: accountId, incomeKindHint: 'lai-tiet-kiem', input: input || 'text', raw: raw || '' }); } catch (e) { console.warn(e); }
+      }
+      if (a && action === 'tai-tuc-goc-lai') fnOr(store, 'saveAsset', { ...a, value: Number(a.value) + interest });
+      if (a && action === 'rut-het') fnOr(store, 'saveAsset', { ...a, closed: true });
+    }
+    ui.vibrate(15);
+    ui.toast(action === 'rut-het' ? `Đã ghi: gốc ${moneyShort(principal || 0)} về ví, lãi +${moneyShort(interest || 0)}` : action === 'tai-tuc-goc-lai' ? `Đã cộng lãi ${moneyShort(interest || 0)} vào sổ` : `Đã ghi lãi +${moneyShort(interest || 0)}`, { type: 'ok' });
+    onSaved(false);
+  });
+}
+
+// ---- Bán cổ phiếu/coin chưa nói lãi: hỏi phần lãi ----
+function renderGainSplit(ctx, box, { r, onClose, onPick }) {
+  const { store, ui } = ctx;
+  const total = Number(r.amount) || 0;
+  box.innerHTML = `${headHTML('Bán đầu tư', ctx)}
+    <div class="cap-mat">
+      <p class="cap-mat__lead">${escapeHTML(moneyShort(total))} này có bao nhiêu là lãi?</p>
+      <div class="cap-mat__gain" data-gainbox hidden><div class="money-box"><input class="input" data-gain placeholder="Số tiền lãi"></div>
+        <button type="button" class="btn btn--primary btn--block" data-gainok disabled>Tiếp</button></div>
+      <div class="cap-mat__choices">
+        <button type="button" class="btn btn--soft btn--block" data-g="part">Lãi …</button>
+        <button type="button" class="btn btn--outline btn--block" data-g="all">Toàn bộ là lãi</button>
+        <button type="button" class="btn btn--outline btn--block" data-g="none">Chỉ rút vốn</button>
+      </div>
+      <p class="cap-mat__note">Chỉ phần lãi đã chốt là thu nhập. Tiền vốn rút về không tính.</p>
+    </div>`;
+  box.querySelector('[data-close]')?.addEventListener('click', onClose);
+  let gain = 0;
+  const gIn = box.querySelector('[data-gain]');
+  attachMoneyInput(gIn, { tools: false, onChange: (n) => { gain = Math.min(total, n || 0); box.querySelector('[data-gainok]').disabled = !(gain > 0); } });
+  box.querySelector('[data-g="part"]').addEventListener('click', () => { box.querySelector('[data-gainbox]').hidden = false; gIn.focus(); });
+  box.querySelector('[data-gainok]').addEventListener('click', () => onPick(gain, total - gain));
+  box.querySelector('[data-g="all"]').addEventListener('click', () => onPick(total, 0));
+  box.querySelector('[data-g="none"]').addEventListener('click', () => {
+    const accs = fnOr(store, 'accounts') || [];
+    const inv = accs.find((a) => a.kind === 'dau-tu');
+    const to = store.settings().defaultAccountId || accs.find((a) => a.kind !== 'dau-tu')?.id;
+    if (inv && to && inv.id !== to) {
+      const tx = fnOr(store, 'transfer', { fromId: inv.id, toId: to, amount: total, date: r.date || today(), note: 'Rút vốn đầu tư' });
+      ui.toast(`Đã chuyển ${moneyShort(total)} từ ví ${inv.name} · không tính là thu nhập`, { type: 'ok', action: tx ? 'Hoàn tác' : undefined, onAction: () => tx && store.deleteTransaction(tx.id) });
+    } else ui.toast('Tiền vốn rút về không tính là thu nhập nên mình không ghi', { duration: 4200 });
+    onClose();
+  });
 }
 
 // ======================================================================
