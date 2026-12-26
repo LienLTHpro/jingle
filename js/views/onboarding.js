@@ -340,15 +340,15 @@ export function render(root, ctx) {
   const S = {
     welcome: () => ({
       label: 'Bắt đầu',
-      alt: D.hasEnterDemo ? '<button class="btn btn--ghost btn--block" data-demo>Xem thử với dữ liệu mẫu</button>' : '',
+      alt: '', // Nút xem dữ liệu mẫu đã bỏ theo yêu cầu chủ sản phẩm (26/12)
       html: `<div class="ob-welcome">
         <div class="brand-splash__logo ob-splash-logo"><img src="./icons/icon.svg" alt="" width="120" height="120"></div>
         <h1 class="brand-splash__title ob-splash-title">${esc(BRAND.name)}</h1>
         ${BRAND.slogan ? `<p class="brand-splash__tagline ob-splash-tag">${esc(BRAND.slogan)}</p>` : ''}
         <ul class="ob-perks">
-          <li><span>🗣️</span>Nói “ăn phở 50k” là ghi xong</li>
+          <li><span>🗣️</span>Ghi chi tiêu bằng giọng nói, không cần gõ</li>
           <li><span>🔔</span>Nhắc trước hạn tiền nhà, học phí</li>
-          <li><span>💡</span>Biết tiền đi đâu, nên bớt khoản nào</li>
+          <li><span>💡</span>Tổng kết cuối tháng, gợi ý chỗ tiết kiệm</li>
         </ul>
         <p class="ob-private">${icon('lock', 14)} Dữ liệu chỉ lưu trên máy của bạn</p>
       </div>`,
