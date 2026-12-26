@@ -156,7 +156,7 @@ export const sched = {
     return nx ? Math.max(1, ymOf(nx) - ymOf(due)) : 1;
   }),
 };
-/** Quy đều ra tháng (4.1). Giữ tên cũ cho settings.js. */
+/** Bình quân tháng của khoản chi (4.1). Giữ tên cũ cho settings.js. */
 export const monthlyOf = (r) => sched.perMonth(r);
 export const freqLabel = (r) => sched.label(r);
 /** Hạn đầu tiên ≥ after (giữ tên cũ). */
@@ -569,7 +569,7 @@ export function data(store) {
       const list = (api.profile().incomes || []).map((y) => (y.id === id && used ? { ...y, active: false } : y)).filter((y) => used || y.id !== id);
       api.saveProfile({ incomes: list });
     }),
-    // Thu nhập tháng quy đều (4.2). Hàm cũ của store cộng thẳng amount nên chỉ gọi khi Gói A đã nâng cấp (có store.incomes).
+    // Thu nhập bình quân năm (nội bộ, 4.2). Hàm cũ của store cộng thẳng amount nên chỉ gọi khi Gói A đã nâng cấp (có store.incomes).
     monthlyIncome: (o = {}) => {
       if (has(S, 'incomes') && has(S, 'monthlyIncome')) return S.monthlyIncome(o);
       const inc = api.incomes();
@@ -938,7 +938,7 @@ export function incomeSummaryLocal(list = [], { now = new Date(), expected = nul
       if (amt > 0 && !monthly) months.add(Number(due.slice(5, 7)));
     }
     extrasYear += sum;
-    if (monthly && c !== 'chua-chac' && n) variableMonthly.push({ id: x.id || null, name: kindShort(x.incomeKind).toLowerCase(), avg: Math.round(sum / n) });
+    if (monthly && c !== 'chua-chac' && n) variableMonthly.push({ id: x.id || null, name: x.name || '', label: kindShort(x.incomeKind).toLowerCase(), avg: Math.round(sum / n) });
   }
   const sum = { base: Math.round(base), extrasYear: Math.round(extrasYear), extrasCertain: Math.round(extrasCertain), extrasUnsure: Math.round(extrasUnsure),
     extraMonths: [...months].sort((p, q) => p - q), variableMonthly };
@@ -956,10 +956,9 @@ export function incomeSummaryText(sum = {}) {
 /** Vế thu thêm: "Thưởng & thu khác dự kiến 45tr/năm (T1, T2)" hoặc ''. */
 export function extrasLine(sum = {}) {
   if (!(sum.extrasYear > 0)) return '';
-  const parts = [];
-  if (sum.extraMonths?.length) parts.push(sum.extraMonths.map((m) => `T${m}`).join(', '));
-  for (const v of sum.variableMonthly || []) parts.push(`${v.name} ~${moneyShort(v.avg)}/tháng`);
-  return `Thưởng & thu khác dự kiến ${moneyShort(sum.extrasYear)}/năm${parts.length ? ` (${parts.join('; ')})` : ''}`;
+  const vm = (sum.variableMonthly || []).map((v) => `${v.label || v.name} ~${moneyShort(v.avg)}/tháng`).join(', ');
+  const inner = [(sum.extraMonths || []).map((m) => `T${m}`).join(', '), vm].filter(Boolean).join('; ');
+  return `Thưởng & thu khác dự kiến ${moneyShort(sum.extrasYear)}/năm${inner ? ` (${inner})` : ''}`;
 }
 /** Thẻ tổng thu nhập dùng chung cho khởi tạo và Hồ sơ (§2.5): nhãn, 1 số to, 1 dòng thu thêm, 1 dòng ghi chú. */
 export function incomeCardHTML(sum, { cls = '', strip = '' } = {}) {
