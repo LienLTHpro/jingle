@@ -1719,6 +1719,9 @@ export function savingsInterest(a) {
   return a.payout === 'hang-thang' ? r3(p * r / 100 / 12) : r3(p * r / 100 * n / 12);
 }
 /** Tạo/cập nhật MỘT nguồn lãi 'lai-tiet-kiem' gắn sổ (linkedAssetId, autoFromAsset). Sổ thiếu lãi suất/kỳ hạn/ngày gửi → null. */
+// Tên sổ để ghép vào "Lãi sổ …" — bỏ chữ "Sổ" ở đầu cho khỏi lặp ("Lãi sổ Sổ tiết kiệm").
+const assetLabel = (a) => String(a.bank || a.name || 'tiết kiệm').replace(/^\s*sổ\s+/i, '').trim() || 'tiết kiệm';
+
 export function syncAssetIncome(a, { silent = false } = {}) {
   if (typeof a === 'string') a = asset(a);
   if (!a || a.kind !== SAVINGS_KIND) return null;
@@ -1739,7 +1742,7 @@ export function syncAssetIncome(a, { silent = false } = {}) {
   else if (term % 12 === 0) sched = { freq: 'year', interval: term / 12, day, month: mm, days: null, months: null, startDate: mat, endDate: null };
   else sched = { freq: 'month', interval: term, day, month: mm, days: null, months: null, startDate: mat, endDate: null };
   const partial = {
-    ...(cur ? { id: cur.id } : {}), incomeKind: 'lai-tiet-kiem', name: `Lãi sổ ${a.bank || a.name || 'tiết kiệm'}`, amount: savingsInterest(a), variable: false, amountMin: null, amountMax: null,
+    ...(cur ? { id: cur.id } : {}), incomeKind: 'lai-tiet-kiem', name: `Lãi sổ ${assetLabel(a)}`, amount: savingsInterest(a), variable: false, amountMin: null, amountMax: null,
     linkedAssetId: a.id, autoFromAsset: true, certainty: 'chac-chan', basis: 'fixed', accountId: a.payoutAccountId || state.settings.defaultAccountId,
     memberId: a.memberId || cur?.memberId || 'me', cashflow: payout === 'cuoi-ky' && onMat === 'tai-tuc-goc-lai' ? false : true, remindDaysBefore: 7, active: true, ...sched,
   };
@@ -1766,12 +1769,12 @@ export function logMaturity(assetId, { action, interest, date, accountId } = {})
     a.value = (Number(a.value) || 0) + lai; a.valueDate = d;
     if (inc && (!inc.lastLoggedDue || due > inc.lastLoggedDue)) inc.lastLoggedDue = due;
   } else if (lai > 0) {
-    incomeTx = addTransaction({ type: 'thu', amount: lai, categoryId: 'dau-tu-thu', note: inc?.name || `Lãi sổ ${a.bank || a.name || ''}`.trim(), date: d, time: null, accountId: acc,
+    incomeTx = addTransaction({ type: 'thu', amount: lai, categoryId: 'dau-tu-thu', note: inc?.name || `Lãi sổ ${assetLabel(a)}`, date: d, time: null, accountId: acc,
       incomeId: inc?.id || null, incomeDue: inc ? due : null, incomeKindHint: 'lai-tiet-kiem', planned: true, input: 'recurring', raw: '' }, { learn: false });
   }
   if (act === 'rut-het') {
     const principal = Math.round(Number(a.value) || 0);
-    if (principal > 0) transferTx = addTransaction({ type: 'chuyen', amount: principal, categoryId: null, accountId: 'asset:' + a.id, toAccountId: acc, fromAssetId: a.id, note: `Gốc sổ ${a.bank || a.name || ''} về ví`.trim(), date: d, input: 'maturity-principal', raw: '' }, { learn: false });
+    if (principal > 0) transferTx = addTransaction({ type: 'chuyen', amount: principal, categoryId: null, accountId: 'asset:' + a.id, toAccountId: acc, fromAssetId: a.id, note: `Gốc sổ ${assetLabel(a)} về ví`, date: d, input: 'maturity-principal', raw: '' }, { learn: false });
     a.closedValue = principal; a.value = 0; a.closed = true; a.valueDate = d;
     if (inc) inc.active = false;
   } else if (due) {
