@@ -8,8 +8,10 @@ import { bindMoneyInput, fmtMoneyInput, parseMoney, formulaBarHTML, formulaLegen
 import {
   data as pfData, COMMON_FIXED, ymd, sched, toSchedule, pickSchedule, mountSchedulePicker, defaultScheduleFor, templateOf, slugOf, isMultiTemplate,
   monthStripHTML, NAME_HINT, INCOME_KINDS, incomeKind, incomeAutoName, whoName,
+  CERTAINTY, CERTAINTY_HINT, certaintyOf, defaultCertainty, isBonusKind, incomeSummaryLocal, incomeCardHTML, kindScheduleDefault, scheduleForMonth,
+  savingsIncomeOf, savingsInterestLocal, maturityLocal, fmtDMY, TERM_CHIPS, MONTHS_VN,
 } from './pf-kit.js';
-import { HABIT_QS, openIncomeForm } from './profile.js';
+import { HABIT_QS, openIncomeForm, openAssetForm, kindGridHTML } from './profile.js';
 import { aliasSuggest } from './members.js';
 import { openCategoryEditor, openCategoriesManager } from './category-editor.js';
 import * as voice from '../voice.js';
@@ -265,7 +267,13 @@ const WALLETS = [
 ];
 const PAYDAYS = [1, 5, 10, 15, 20, 25];
 const BONUS_MONTHS = [12, 1, 2];
-const isBonusKind = (k) => k === 'thuong' || k === 'luong-13';
+/** Chip loại thưởng ở thẻ mở (§3.1 bước 1), cuộn ngang. */
+const BONUS_QUICK = [
+  { id: 'luong-13', name: 'Lương 13 / Tết' }, { id: 'thuong-quy', name: 'Quý' }, { id: 'thuong-nua-nam', name: 'Nửa năm' },
+  { id: 'thuong-kpi', name: 'KPI năm' }, { id: 'thuong-du-an', name: 'Dự án' }, { id: 'hoa-hong', name: 'Hoa hồng' },
+];
+const SALARY_N = [0.5, 1, 1.5, 2];
+const BONUS_HINT_SHORT = 'Tháng có thưởng thường bị trừ thuế nhiều hơn nên thực nhận có thể thấp hơn. Nhập số về tài khoản, gần đúng là được.';
 const n0 = (v) => Number(v) || 0;
 
 export function render(root, ctx) {
@@ -282,7 +290,7 @@ export function render(root, ctx) {
     spouse: mems0.find((m) => m.relation === 'vo-chong') || null,
     parents: mems0.find((m) => m.relation === 'bo-me') || null,
     kids: mems0.filter((m) => m.relation === 'con').map((m) => ({ id: m.id, name: m.name, year: m.birthYear || '' })),
-    income: 0, incomes: [], openInc: null, removedInc: new Set(), incMore: false,
+    income: 0, incomes: [], openInc: null, removedInc: new Set(), removedAsset: new Set(), incMore: false,
     wallets: new Map(accs0.filter((a) => !a.archived).map((a) => [WALLETS.some((w) => w.id === a.kind) ? a.kind : a.id, { id: a.id, bal: n0(a.openingBalance) }])),
     fixed: [], openFixed: null, openGroup: null, customMeta: {}, askedCount: new Set(),
     habits: { ...(p0.habits || {}) },
@@ -297,11 +305,14 @@ export function render(root, ctx) {
   const newKey = (p = 'k') => `${p}${++rowSeq}`;
   const incRow = (x) => ({ key: newKey('i'), id: x.id || null, memberId: x.memberId || 'me', incomeKind: x.incomeKind || 'luong', name: x.name || '', amount: n0(x.amount),
     variable: !!x.variable, amountMin: x.amountMin ?? null, amountMax: x.amountMax ?? null, accountId: x.accountId || null, ...pickSchedule(x), type: 'thu', active: true,
+    certainty: certaintyOf(x), certaintyTouched: !!x.id, basis: x.basis || 'fixed', salaryMonths: x.salaryMonths ?? null, inBase: x.inBase ?? null,
+    dayAmounts: x.dayAmounts || null, ticker: x.ticker || null, fromAsset: !!(x.autoFromAsset && x.linkedAssetId), monthPicked: true,
     autoName: !x.name || x.name === incomeAutoName(x.incomeKind || 'luong', x.memberId || 'me', D, x.months), explicit: !!x.id });
   incs0.forEach((x) => st.incomes.push(incRow(x)));
   if (!st.incomes.length) st.incomes.push(incRow({ incomeKind: 'luong', memberId: 'me', amount: n0(s0.monthlyIncome), ...toSchedule('month', { day: 5 }) }));
   if (!incs0.length || st.incomes.length === 1) st.openInc = st.incomes[0].key;
-  st.income = Math.round(st.incomes.reduce((a, r) => a + sched.perMonth(r), 0)) || n0(s0.monthlyIncome);
+  // st.income = THU NHẬP NỀN (INCOME_V2_CB_SPEC §2.5): cơ sở cho gợi ý hạn mức, mục tiêu, công thức, màn Xong
+  st.income = (incs0.length ? D.incomeBase() : 0) || (incs0.length ? 0 : n0(s0.monthlyIncome));
 
   // khoản cố định đã tạo trước (quay lại khởi tạo): mỗi Recurring một dòng, nạp theo recId (3.3, AC-I9); khoản hằng tuần để nguyên ở màn Định kỳ
   st.removedRec = new Set();
@@ -422,7 +433,7 @@ export function render(root, ctx) {
         bindOpenInc(el);
         setFootSum(incFootText());
       },
-      next: (el) => { readOpenInc(el); st.openInc = null; saveIncomes(); },
+      next: (el) => { if (st.openInc && !tryClose(el)) return false; st.openInc = null; saveIncomes(); return true; },
       focus: '[data-iamt]',
     }),
 
@@ -591,12 +602,12 @@ export function render(root, ctx) {
   /** Thẻ tổng hợp những gì vừa thiết lập: thu nhập, ví, khoản cố định/tháng, mục tiêu. Mỗi dòng có ✎ để quay lại bước đó. */
   function doneSummaryHTML() {
     const rows = [];
-    rows.push(['income', '💼', 'Thu nhập', st.income ? incSumText() : 'Chưa nhập']);
+    rows.push(['income', '💼', 'Thu nhập', incSumText() || 'Chưa nhập']);
     const ws = [...st.wallets.entries()];
     const bal = ws.reduce((a, [k, v]) => a + (k === 'the-tin-dung' ? -n0(v?.bal) : n0(v?.bal)), 0);
     rows.push(['accounts', '👛', `${ws.length || 1} ví`, ws.some(([, v]) => n0(v?.bal)) ? `Đang có ${money(bal)}` : 'Chưa nhập số dư']);
     const nFx = st.fixed.length; const { g, gg, fixed: m, goal } = doneNumbers();
-    rows.push(['fixed', '🔁', nFx ? `${nFx} khoản cố định` : 'Khoản cố định', nFx ? (m ? `Tính đều ~${moneyShort(m)}/tháng` : 'Chưa có số tiền') : 'Chưa có']);
+    rows.push(['fixed', '🔁', nFx ? `${nFx} khoản cố định` : 'Khoản cố định', nFx ? (m ? `Bình quân ~${moneyShort(m)}/tháng` : 'Chưa có số tiền') : 'Chưa có']);
     rows.push(['goal', g?.icon || '🎯', 'Mục tiêu', g ? (gg?.monthlyNeed ? `${g.name} · ${moneyShort(gg.monthlyNeed)}/tháng` : g.name) : 'Chưa đặt']);
     const flex = flexMonthly({ income: st.income, fixedMonthly: m, goalMonthly: goal });
     if (flex != null && (m || goal)) rows.push([null, '✨', 'Còn lại cho chi linh hoạt', `≈ ${money(flex)}/tháng`]);
@@ -686,81 +697,146 @@ export function render(root, ctx) {
     if (first) store.saveSettings({ defaultAccountId: first, defaultSourceId: first });
   }
 
-  // ---------------- nguồn thu dạng danh sách co gọn (INCOME_SCHEDULE_SPEC 2.4): mỗi lúc 1 nguồn mở để nhập
+  // ---------------- nguồn thu 2 tầng (INCOME_V2_CB_SPEC §3.1): tầng nhanh = loại → số tiền → tháng/ngày nhận, mỗi lúc 1 nguồn mở
   const spouseM = () => st.spouse || D.members().find((m) => m.relation === 'vo-chong') || null;
-  const incName = (r) => (r.autoName || !r.name ? incomeAutoName(r.incomeKind, r.memberId, D, r.months) : r.name);
+  const incName = (r) => {
+    if (r.incomeKind === 'lai-tiet-kiem' && r.asset) return `Lãi sổ ${r.asset.bank || 'tiết kiệm'}`;
+    if (r.incomeKind === 'co-tuc' && r.ticker && (r.autoName || !r.name)) return `Cổ tức ${r.ticker}`;
+    return r.autoName || !r.name ? incomeAutoName(r.incomeKind, r.memberId, D, r.months) : r.name;
+  };
   const isRegular = (r) => r.freq === 'month' && (Number(r.interval) || 1) === 1;
   const incHas = (fn) => st.incomes.find(fn) || null;
-  const incTotals = () => {
-    const live = st.incomes.filter((r) => n0(r.amount));
-    const reg = live.filter(isRegular).reduce((a, r) => a + sched.perMonth(r), 0);
-    const yearly = live.filter((r) => !isRegular(r)).reduce((a, r) => a + sched.perMonth(r) * 12, 0);
-    return { n: live.length, reg, yearly, avg: live.reduce((a, r) => a + sched.perMonth(r), 0) };
+  const rowOf = (key) => st.incomes.find((x) => x.key === key) || null;
+  const twinOf = (r) => (r?.twinKey ? rowOf(r.twinKey) : null);
+  const peers = (r) => [r, twinOf(r)].filter(Boolean);
+  const salaryRow = (mid) => incHas((x) => x.incomeKind === 'luong' && x.memberId === mid && n0(x.amount));
+  const salaryAmt = (r) => { const s = salaryRow(r.memberId); return s ? Math.round(n0(r.salaryMonths) * n0(s.amount)) : 0; };
+  /** Bản nháp → nguồn thu (cho thẻ tổng và lưu). Sổ tiết kiệm nháp → nguồn lãi tính từ sổ. */
+  const draftIncome = (r) => {
+    if (r.incomeKind === 'lai-tiet-kiem' && r.asset) return savingsIncomeOf({ id: r.assetId || r.key, ...r.asset, payout: 'cuoi-ky', onMaturity: 'rut-lai' }) || { ...r, amount: 0 };
+    return { ...r, amount: r.basis === 'salary-months' ? salaryAmt(r) || n0(r.amount) : n0(r.amount) };
   };
-  /** "2 nguồn · ≈ 45tr/tháng · +45tr thưởng/năm" (dòng tổng, màn Xong). */
-  function incSumText() {
-    const t = incTotals(); if (!t.n) return '';
-    return `${t.n} nguồn · ≈ ${moneyShort(t.reg)}/tháng${t.yearly ? ` · +${moneyShort(t.yearly)} thưởng/năm` : ''}`;
-  }
+  const incLive = () => st.incomes.filter((r) => (r.fromAsset ? true : r.incomeKind === 'lai-tiet-kiem' ? savingsInterestLocal(r.asset || {}) > 0 : n0(r.amount) || (r.basis === 'salary-months' && salaryAmt(r))));
+  const incSum = () => incomeSummaryLocal(incLive().map(draftIncome));
+  /** Dòng tổng ở màn Xong: incomeSummary().text (§5). */
+  function incSumText() { const l = incLive(); return l.length ? incSum().text : ''; }
   function incFootText() {
-    const t = incTotals(); if (!t.n) return '';
-    return `<span>${t.n} nguồn</span><b class="money">≈ ${esc(moneyShort(t.reg))}/tháng</b>${t.yearly ? `<span class="ob-foot__pct">+${esc(moneyShort(t.yearly))} thưởng/năm</span>` : ''}`;
+    const l = incLive(); if (!l.length) return '';
+    const s = incSum();
+    return `<span>${l.length} nguồn</span><b class="money">nền ${esc(moneyShort(s.base))}/tháng</b>${s.extrasYear > 0 ? `<span class="ob-foot__pct">+${esc(moneyShort(s.extrasYear))} thưởng/năm</span>` : ''}`;
   }
   function incChips() {
     const sp = spouseM();
     const mine = incHas((r) => r.memberId === 'me' && r.incomeKind === 'luong');
     const his = sp ? incHas((r) => r.memberId === sp.id && r.incomeKind === 'luong') : incHas((r) => r.memberId === 'ca-nha' && r.incomeKind === 'luong');
-    const tet = incHas((r) => r.incomeKind === 'thuong');
-    const nTet = st.incomes.filter((r) => r.incomeKind === 'thuong').length;
+    const nB = st.incomes.filter((r) => isBonusKind(r.incomeKind)).length;
     return `<button type="button" class="chip" data-ichip="me" aria-pressed="${!!mine}">💼 Lương của tôi</button>
       <button type="button" class="chip" data-ichip="spouse" aria-pressed="${!!his}">${sp ? `💑 Lương của ${esc(sp.name)}` : '👥 Lương người khác'}</button>
-      <button type="button" class="chip" data-ichip="tet" aria-pressed="${!!tet}">🎁 Thưởng Tết${nTet > 1 ? ` · ${nTet}` : ''}</button>
+      <button type="button" class="chip" data-ichip="bonus" aria-pressed="${nB > 0}">🎁 Thưởng${nB > 1 ? ` · ${nB}` : ''}</button>
       <button type="button" class="chip chip--add" data-ichip="more" aria-expanded="${st.incMore}">${icon('plus', 16)} Nguồn khác</button>
-      ${st.incMore ? `<div class="chips ob-inc-kinds" role="group" aria-label="Loại thu nhập">${INCOME_KINDS.filter((k) => k.id !== 'luong').map((k) => `<button type="button" class="chip chip--sm" data-ikind="${k.id}">${k.icon} ${esc(k.id === 'thuong' ? 'Thưởng' : k.name)}</button>`).join('')}</div>` : ''}`;
+      ${st.incMore ? `<div class="ob-inc-kinds">${kindGridHTML(null, { exclude: ['luong', 'lai-dau-tu'], attr: 'data-ikind' })}</div>` : ''}`;
   }
   function incRowHTML(r) {
     if (st.openInc === r.key) return incOpenHTML(r);
-    const k = incomeKind(r.incomeKind); const nm = incName(r);
+    if (twinOf(rowOf(st.openInc))?.key === r.key) return ''; // dòng "Cả hai" đang nhập chung trong thẻ mở
+    const k = incomeKind(r.incomeKind); const nm = incName(r); const d = draftIncome(r);
+    const cw = CERTAINTY.find((c) => c.id === (r.certainty || certaintyOf(r)));
+    const sub = r.incomeKind === 'lai-tiet-kiem' && r.asset ? (maturityLocal(r.asset) ? `Đáo hạn ${fmtDMY(maturityLocal(r.asset))}` : 'Chưa đủ thông tin sổ')
+      : `${sched.label(d)}${isBonusKind(r.incomeKind) && cw && cw.id !== 'chac-chan' ? ` · ${cw.word}` : ''}`;
+    const amt = n0(d.amount);
     return `<li class="ob-fx__item"><div class="row ob-fx__row">
-        <button type="button" class="ob-fx__tap" data-inc-open="${esc(r.key)}" aria-label="Sửa ${esc(nm)}: ${r.amount ? esc(money(r.amount)) : 'chưa có số tiền'}, ${esc(sched.label(r))}">
+        <button type="button" class="ob-fx__tap" data-inc-open="${esc(r.key)}" aria-label="Sửa ${esc(nm)}: ${amt ? esc(money(amt)) : 'chưa có số tiền'}, ${esc(sub)}">
           <span class="row__icon" aria-hidden="true">${k.icon}</span>
-          <span class="row__main"><span class="row__title">${esc(nm)}</span><span class="row__sub">${esc(sched.label(r))}</span></span>
-          <span class="row__end ob-fx__amt${r.amount ? ' amt-thu' : ' is-empty'}">${r.amount ? esc(moneyShort(r.amount)) : 'Chưa có số tiền'}</span>
+          <span class="row__main"><span class="row__title">${esc(nm)}</span><span class="row__sub">${esc(sub)}</span></span>
+          <span class="row__end ob-fx__amt${amt ? ' amt-thu' : ' is-empty'}">${amt ? esc(moneyShort(amt)) : 'Chưa có số tiền'}</span>
         </button>
         <button type="button" class="icon-btn ob-fx__del" data-inc-del="${esc(r.key)}" aria-label="Bỏ ${esc(nm)}">${icon('close', 18)}</button>
       </div></li>`;
   }
+  const chip = (attr, v, on, label) => `<button type="button" class="chip chip--sm" ${attr}="${esc(v)}" aria-pressed="${!!on}">${esc(label)}</button>`;
+  const moneyBox = (key, label, val, { attr = 'data-iamt', ph = 'Bỏ trống nếu chưa rõ' } = {}) => `<label class="field-label" for="inc-${attr}-${esc(key)}">${esc(label)}</label>
+      <span class="pf-money ob-fx__money"><input id="inc-${attr}-${esc(key)}" class="input num" ${attr} inputmode="numeric" placeholder="${esc(ph)}" value="${val ? fmtMoneyInput(val) : ''}" enterkeyhint="done"><span>đ</span></span>`;
+  /** Chip tháng nhận theo loại thưởng (§3.1 bước 3). */
+  function monthPickHTML(r) {
+    const nm = incName(r);
+    const ms = r.freq === 'months' ? (r.months || []).map(Number) : r.month ? [Number(r.month)] : [];
+    const same = (a) => a.length === ms.length && a.every((m) => ms.includes(m));
+    const opt = (id, arr, label) => chip('data-mset', arr.join(','), same(arr), label);
+    let body;
+    if (r.incomeKind === 'thuong-quy') body = `${opt('q', [3, 6, 9, 12], 'Cuối quý · T3, 6, 9, 12')}${opt('q2', [1, 4, 7, 10], 'Tháng sau quý · T1, 4, 7, 10')}`;
+    else if (r.incomeKind === 'thuong-nua-nam') body = `${opt('h', [6, 12], 'T6, T12')}${opt('h2', [1, 7], 'T7, T1')}`;
+    else if (incomeKind(r.incomeKind).askMonth) body = MONTHS_VN.map((t, i) => chip('data-m', i + 1, r.monthPicked && ms.includes(i + 1), t)).join('');
+    else body = `${BONUS_MONTHS.map((m) => chip('data-m', m, ms.includes(m), `T${m}`)).join('')}<input class="input ob-fixed__day" data-imonth-other inputmode="numeric" maxlength="2" placeholder="Tháng khác" value="${ms[0] && !BONUS_MONTHS.includes(ms[0]) ? ms[0] : ''}" aria-label="Tháng nhận khác">`;
+    const k = incomeKind(r.incomeKind);
+    const hint = k.askMonth && !r.monthPicked ? (k.suggestMonths?.length > 1 ? `Thường T${k.suggestMonths[0]}–T${k.suggestMonths[k.suggestMonths.length - 1]}` : k.suggestMonths ? `Thường T${k.suggestMonths[0]}` : 'Chạm để chọn') : '';
+    return `<p class="field-label ob-fx__lbl">Nhận tháng${hint ? ` <span class="muted">· ${esc(hint)}</span>` : ''}</p>
+      <div class="chips ob-inc-days${k.askMonth ? ' ob-inc-m12' : ''}" data-imonth role="group" aria-label="Tháng nhận ${esc(nm)}">${body}</div>`;
+  }
+  const dayPickHTML = (r, nm) => `<p class="field-label ob-fx__lbl">Nhận ngày</p>
+        <div class="chips ob-inc-days" data-iday role="group" aria-label="Ngày nhận ${esc(nm)}">${PAYDAYS.map((d) => chip('data-d', d, Number(r.day) === d, `Ngày ${d}`)).join('')}
+          <input class="input ob-fixed__day" data-iday-other inputmode="numeric" maxlength="2" placeholder="Khác" value="${r.day && !PAYDAYS.includes(Number(r.day)) ? r.day : ''}" aria-label="Ngày nhận khác"></div>`;
+  const certHTML = (r) => `<p class="field-label ob-fx__lbl">Mức chắc chắn</p><div class="chips" data-icert role="group" aria-label="Mức chắc chắn">${CERTAINTY.map((c) => chip('data-c', c.id, r.certainty === c.id, c.name)).join('')}</div>
+      <p class="hint ob-fx__hint">${esc(CERTAINTY_HINT)}</p>`;
+  /** Thẻ mở của Thưởng (§3.1): loại → số tiền (theo tháng lương) → tháng nhận → của ai → mức chắc chắn. */
+  function bonusOpenHTML(r) {
+    const sp = spouseM(); const tw = twinOf(r); const nm = incName(r);
+    const salOk = r.incomeKind !== 'hoa-hong' && peers(r).every((p) => salaryRow(p.memberId));
+    const sm = r.basis === 'salary-months' ? n0(r.salaryMonths) : null;
+    const who = sp ? [{ id: 'me', name: 'Tôi' }, { id: sp.id, name: sp.name }, { id: 'both', name: 'Cả hai' }] : null;
+    const whoSel = tw ? 'both' : r.memberId;
+    const amtLbl = (p) => (tw ? `Của ${p.memberId === 'me' ? 'tôi' : whoName(D, p.memberId)}` : 'Số tiền thưởng thực nhận');
+    return `<div class="chips ob-bkind" data-ibkind role="group" aria-label="Loại thưởng">${BONUS_QUICK.map((b) => chip('data-bk', b.id, r.incomeKind === b.id || (b.id === 'luong-13' && ['thuong-tet', 'thuong'].includes(r.incomeKind)), b.name)).join('')}</div>
+      ${r.incomeKind === 'hoa-hong' ? `<div class="pf-2col">${'<div>' + moneyBox(r.key, 'Thường khoảng', r.amount) + '</div>'}<div>${moneyBox(r.key, 'Thấp nhất', r.amountMin, { attr: 'data-imin', ph: '0' })}</div></div>`
+      : `${salOk ? `<p class="field-label ob-fx__lbl">Số tiền</p><div class="chips ob-sal" data-isal role="group" aria-label="Theo tháng lương">${SALARY_N.map((n) => chip('data-n', n, sm === n, n === 0.5 ? '½ tháng lương' : n === 1 ? '1 tháng lương' : String(n).replace('.', ','))).join('')}${chip('data-n', 'x', r.basis !== 'salary-months' && r.amountTouched, 'Số khác')}</div>` : ''}
+        ${peers(r).map((p) => `<div class="ob-bamt">${moneyBox(p.key, amtLbl(p), p.basis === 'salary-months' ? salaryAmt(p) : p.amount)}</div>`).join('')}`}
+      <p class="hint ob-fx__hint">${esc(BONUS_HINT_SHORT)}</p>
+      ${r.incomeKind === 'hoa-hong' ? dayPickHTML(r, nm) : monthPickHTML(r)}
+      ${who ? `<p class="field-label ob-fx__lbl">Của ai</p><div class="chips" data-iwho role="group" aria-label="Của ai">${who.map((w) => chip('data-w', w.id, whoSel === w.id, w.name)).join('')}</div>` : ''}
+      ${certHTML(r)}`;
+  }
+  /** Mini-form sổ tiết kiệm (§3.1): số gửi, lãi suất, kỳ hạn, ngày gửi → dòng xem trước lãi. */
+  function savingsOpenHTML(r) {
+    const a = r.asset || {};
+    return `${moneyBox(r.key, 'Số tiền gửi', a.value, { attr: 'data-sval' })}
+      <div class="pf-2col"><div><label class="field-label" for="inc-rate-${esc(r.key)}">Lãi suất %/năm</label><input id="inc-rate-${esc(r.key)}" class="input" data-srate inputmode="decimal" maxlength="5" placeholder="VD: 5,2" value="${a.ratePct ? String(a.ratePct).replace('.', ',') : ''}"></div>
+        <div><label class="field-label" for="inc-open-${esc(r.key)}">Ngày gửi</label><input id="inc-open-${esc(r.key)}" class="input" type="date" data-sopen value="${esc(a.openDate || '')}"></div></div>
+      <p class="field-label ob-fx__lbl">Kỳ hạn</p><div class="chips" data-sterm role="group" aria-label="Kỳ hạn">${TERM_CHIPS.map((t) => chip('data-t', t, n0(a.termMonths) === t, `${t} tháng`)).join('')}</div>
+      <p class="ob-sav-prev" data-sprev aria-live="polite">${esc(savPrev(a))}</p>`;
+  }
+  const savPrev = (a) => { const it = savingsInterestLocal(a); const m = maturityLocal(a); return it && m ? `Lãi ~${moneyShort(it)} về ${fmtDMY(m)}` : 'Nhập số gửi và lãi suất để xem tiền lãi.'; };
   function incOpenHTML(r) {
-    const k = incomeKind(r.incomeKind); const nm = incName(r); const sp = spouseM(); const mems = D.members();
+    const k = incomeKind(r.incomeKind); const nm = incName(r); const mems = D.members();
     const bonus = isBonusKind(r.incomeKind);
-    const curM = r.freq === 'months' ? (r.months || [])[0] : r.month;
-    const whoChips = bonus && sp
-      ? [{ id: 'me', name: 'Tôi' }, { id: sp.id, name: sp.name }, { id: 'both', name: 'Cả hai' }]
-      : (!bonus && r.incomeKind !== 'luong' && mems.length > 1 ? [...mems.map((m) => ({ id: m.id, name: m.isSelf ? 'Tôi' : m.name })), { id: 'ca-nha', name: 'Chung' }] : null);
+    const twice = Array.isArray(r.days) && r.days.length > 1;
+    const whoChips = !bonus && r.incomeKind !== 'luong' && r.incomeKind !== 'lai-tiet-kiem' && mems.length > 1 ? [...mems.map((m) => ({ id: m.id, name: m.isSelf ? 'Tôi' : m.name })), { id: 'ca-nha', name: 'Chung' }] : null;
+    let body;
+    if (bonus) body = bonusOpenHTML(r);
+    else if (r.incomeKind === 'lai-tiet-kiem') body = savingsOpenHTML(r);
+    else {
+      const ask = k.askMonth;
+      body = `${r.incomeKind === 'co-tuc' ? `<label class="field-label" for="inc-tk-${esc(r.key)}">Mã hoặc tên</label><input id="inc-tk-${esc(r.key)}" class="input" data-iticker maxlength="12" placeholder="VD: FPT" value="${esc(r.ticker || '')}">` : ''}
+        ${twice ? `<div class="pf-2col">${r.days.map((d, i) => `<div>${moneyBox(`${r.key}-${i}`, `Kỳ ngày ${d}`, r.dayAmounts?.[i], { attr: `data-iday-amt="${i}"` })}</div>`).join('')}</div>`
+        : r.variable ? `<div class="pf-2col"><div>${moneyBox(r.key, 'Thường khoảng', r.amount)}</div><div>${moneyBox(r.key, 'Thấp nhất', r.amountMin, { attr: 'data-imin', ph: '0' })}</div></div>`
+        : moneyBox(r.key, r.incomeKind === 'co-tuc' ? 'Ước nhận mỗi năm (sau thuế)' : 'Số tiền về tài khoản mỗi lần', r.amount)}
+        ${k.hint && !twice ? `<p class="hint ob-fx__hint">${esc(k.hint)}</p>` : ''}
+        <div data-ifloor>${floorHTML(r)}</div>
+        ${ask ? monthPickHTML(r) : isRegular(r) && !twice ? dayPickHTML(r, nm) : `<p class="hint ob-inc-sched">Nhận: <b>${esc(sched.label(r))}</b></p>`}`;
+    }
     return `<li class="ob-fx__item is-open" data-inc="${esc(r.key)}">
       <div class="ob-fx__head"><span class="row__icon" aria-hidden="true">${k.icon}</span><span class="ob-fx__name">${esc(nm)}</span>
         <button type="button" class="icon-btn ob-fx__del" data-inc-del="${esc(r.key)}" aria-label="Bỏ ${esc(nm)}">${icon('trash', 18)}</button></div>
-      <label class="field-label" for="inc-amt-${esc(r.key)}">${bonus ? 'Số tiền thưởng thực nhận' : 'Số tiền về tài khoản mỗi lần'}</label>
-      <span class="pf-money ob-fx__money"><input id="inc-amt-${esc(r.key)}" class="input num" data-iamt inputmode="numeric" placeholder="Bỏ trống nếu chưa rõ" value="${r.amount ? fmtMoneyInput(r.amount) : ''}" enterkeyhint="done"><span>đ</span></span>
-      ${bonus ? `<p class="field-label ob-fx__lbl">Nhận tháng</p>
-        <div class="chips ob-inc-days" data-imonth role="group" aria-label="Tháng nhận ${esc(nm)}">${BONUS_MONTHS.map((m) => `<button type="button" class="chip chip--sm" data-m="${m}" aria-pressed="${Number(curM) === m}">T${m}</button>`).join('')}
-          <input class="input ob-fixed__day" data-imonth-other inputmode="numeric" maxlength="2" placeholder="Tháng khác" value="${curM && !BONUS_MONTHS.includes(Number(curM)) ? curM : ''}" aria-label="Tháng nhận khác"></div>`
-      : isRegular(r) && !(r.days || []).length ? `<p class="field-label ob-fx__lbl">Nhận ngày</p>
-        <div class="chips ob-inc-days" data-iday role="group" aria-label="Ngày nhận ${esc(nm)}">${PAYDAYS.map((d) => `<button type="button" class="chip chip--sm" data-d="${d}" aria-pressed="${Number(r.day) === d}">Ngày ${d}</button>`).join('')}
-          <input class="input ob-fixed__day" data-iday-other inputmode="numeric" maxlength="2" placeholder="Khác" value="${r.day && !PAYDAYS.includes(Number(r.day)) ? r.day : ''}" aria-label="Ngày nhận khác"></div>`
-      : `<p class="hint ob-inc-sched">Nhận: <b>${esc(sched.label(r))}</b></p>`}
-      ${whoChips ? `<p class="field-label ob-fx__lbl">Của ai</p><div class="chips" data-iwho role="group" aria-label="Của ai">${whoChips.map((w) => `<button type="button" class="chip chip--sm" data-w="${esc(w.id)}" aria-pressed="${r.memberId === w.id}">${esc(w.name)}</button>`).join('')}</div>` : ''}
+      ${body}
+      ${whoChips ? `<p class="field-label ob-fx__lbl">Của ai</p><div class="chips" data-iwho role="group" aria-label="Của ai">${whoChips.map((w) => chip('data-w', w.id, r.memberId === w.id, w.name)).join('')}</div>` : ''}
       <div class="ob-fx__acts"><button type="button" class="btn btn--ghost btn--sm" data-inc-more>Thêm chi tiết</button>
         <button type="button" class="btn btn--soft btn--sm ob-fx__done" data-inc-done>${icon('check', 18)} Xong</button></div>
     </li>`;
   }
+  /** Loại có sàn (kinh doanh, làm thêm, hoa hồng): gợi ý tính phần thấp nhất vào thu nhập nền (§2.2). */
+  const floorHTML = (r) => (incomeKind(r.incomeKind).inBase === 'floor' && n0(r.amountMin) > 0 && isRegular(r)
+    ? (r.inBase ? `<p class="hint ob-fx__hint">✓ ${esc(moneyShort(r.amountMin))} mỗi tháng tính vào thu nhập nền.</p>` : `<p class="pf-floor">Mỗi tháng ít nhất ${esc(moneyShort(r.amountMin))}? <button type="button" class="btn btn--soft btn--sm" data-ifloor-yes>Tính ${esc(moneyShort(r.amountMin))} này vào thu nhập nền</button></p>`) : '');
   function incSummaryHTML() {
-    const t = incTotals(); if (!t.n) return '';
-    return `<div class="card ob-fx-sum ob-inc-sum" aria-live="polite">
-      <p class="ob-fx-sum__label">Thu nhập tháng (quy đều)</p>
-      <p class="ob-fx-sum__big money">~${esc(moneyShort(t.avg))}</p>
-      <p class="ob-fx-sum__note">Hằng tháng ${esc(moneyShort(t.reg))}${t.yearly ? ` · Thưởng, khoản theo năm ${esc(moneyShort(t.yearly))}/năm, đã chia đều 12 tháng` : ''}.</p>
-    </div>`;
+    if (!incLive().length) return '';
+    return incomeCardHTML(incSum(), { cls: 'ob-inc-sum' });
   }
   function incList() {
     if (!st.incomes.length) return '<p class="hint ob-fx__empty">Chạm vào nguồn gợi ý ở trên, hoặc “Nguồn khác”.</p>';
@@ -772,7 +848,7 @@ export function render(root, ctx) {
     setFootSum(incFootText());
     bindOpenInc(el);
     const it = el.querySelector('[data-inc]');
-    if (it && focusAmt) { try { it.querySelector('[data-iamt]')?.focus({ preventScroll: true }); } catch { /* bỏ qua */ } it.scrollIntoView({ block: 'nearest' }); }
+    if (it && focusAmt) { try { it.querySelector('[data-iamt], [data-sval]')?.focus({ preventScroll: true }); } catch { /* bỏ qua */ } it.scrollIntoView({ block: 'nearest' }); }
   }
   function refreshIncSummary(el) {
     setFootSum(incFootText());
@@ -781,67 +857,145 @@ export function render(root, ctx) {
     else if (!old && t.firstElementChild) el.querySelector('[data-inc-list]').append(t.firstElementChild);
     else if (old && !t.firstElementChild) old.remove();
   }
+  /** Gán cho cả dòng đang mở và dòng "Cả hai" đi kèm. */
+  const setAll = (r, patch) => peers(r).forEach((p) => Object.assign(p, typeof patch === 'function' ? patch(p) : patch));
   function bindOpenInc(el) {
     const it = el.querySelector('[data-inc]'); if (!it) return;
-    const r = st.incomes.find((x) => x.key === it.dataset.inc); if (!r) return;
-    bindMoneyInput(it.querySelector('[data-iamt]'), (n) => { r.amount = n; r.explicit = true; refreshIncSummary(el); });
-    it.querySelector('[data-iamt]').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopImmediatePropagation(); closeOpenInc(el); } });
-    it.querySelector('[data-iday]')?.addEventListener('click', (e) => {
-      const b = e.target.closest('[data-d]'); if (!b) return;
-      Object.assign(r, toSchedule('month', { day: b.dataset.d, startDate: r.startDate }));
-      it.querySelectorAll('[data-d]').forEach((x) => x.setAttribute('aria-pressed', String(x === b))); it.querySelector('[data-iday-other]').value = '';
-      refreshIncSummary(el);
+    const r = rowOf(it.dataset.inc); if (!r) return;
+    const reopen = () => { readOpenInc(el); redrawInc(el); };
+    // số tiền: mỗi ô gắn với một dòng (dòng "Cả hai" có ô riêng)
+    it.querySelectorAll('[data-iamt]').forEach((inp) => {
+      const key = inp.id.replace(/^inc-data-iamt-/, ''); const p = rowOf(key) || r;
+      bindMoneyInput(inp, (n) => {
+        p.amount = n; p.explicit = true;
+        if (p.basis === 'salary-months' && n !== salaryAmt(p)) { p.basis = 'fixed'; p.salaryMonths = null; p.amountTouched = true; it.querySelectorAll('[data-isal] [data-n]').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.n === 'x'))); }
+        refreshIncSummary(el);
+      });
+      inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopImmediatePropagation(); tryClose(el); } });
+    });
+    const mi = it.querySelector('[data-imin]');
+    if (mi) bindMoneyInput(mi, (n) => { r.amountMin = n || null; const f = it.querySelector('[data-ifloor]'); if (f) f.innerHTML = floorHTML(r); refreshIncSummary(el); });
+    it.querySelectorAll('[data-iday-amt]').forEach((inp) => bindMoneyInput(inp, (n) => { const i = Number(inp.dataset.idayAmt); r.dayAmounts = [...(r.dayAmounts || [0, 0])]; r.dayAmounts[i] = n; r.amount = r.dayAmounts.reduce((a, b) => a + n0(b), 0); r.explicit = true; refreshIncSummary(el); }));
+    it.querySelector('[data-iticker]')?.addEventListener('input', (e) => { r.ticker = e.target.value.trim().toUpperCase() || null; it.querySelector('.ob-fx__name').textContent = incName(r); });
+    it.addEventListener('click', (e) => {
+      const t = e.target;
+      const bk = t.closest('[data-bk]');
+      if (bk) { readOpenInc(el); setAll(r, (p) => bonusKindPatch(bk.dataset.bk, p)); redrawInc(el); return; }
+      const n = t.closest('[data-n]');
+      if (n) {
+        readOpenInc(el);
+        if (n.dataset.n === 'x') { setAll(r, { basis: 'fixed', salaryMonths: null, amountTouched: true }); redrawInc(el); el.querySelector('[data-inc] [data-iamt]')?.focus(); return; }
+        setAll(r, (p) => ({ basis: 'salary-months', salaryMonths: Number(n.dataset.n), amount: Math.round(Number(n.dataset.n) * n0(salaryRow(p.memberId)?.amount)), explicit: true }));
+        redrawInc(el); return;
+      }
+      const ms = t.closest('[data-mset]');
+      if (ms) { setAll(r, (p) => ({ ...toSchedule('months', { day: null, months: ms.dataset.mset.split(',').map(Number), startDate: p.startDate }), monthPicked: true })); markPressed(it, '[data-mset]', ms); refreshIncSummary(el); return; }
+      const m = t.closest('[data-imonth] [data-m]');
+      if (m) { setMonth(r, Number(m.dataset.m)); markPressed(it, '[data-imonth] [data-m]', m); const o = it.querySelector('[data-imonth-other]'); if (o) o.value = ''; it.querySelector('.ob-fx__name').textContent = incName(r); refreshIncSummary(el); return; }
+      const d = t.closest('[data-iday] [data-d]');
+      if (d) { Object.assign(r, toSchedule('month', { day: d.dataset.d, startDate: r.startDate })); markPressed(it, '[data-iday] [data-d]', d); const o = it.querySelector('[data-iday-other]'); if (o) o.value = ''; refreshIncSummary(el); return; }
+      const c = t.closest('[data-icert] [data-c]');
+      if (c) { setAll(r, { certainty: c.dataset.c, certaintyTouched: true }); markPressed(it, '[data-icert] [data-c]', c); refreshIncSummary(el); return; }
+      const tm = t.closest('[data-sterm] [data-t]');
+      if (tm) { r.asset = { ...(r.asset || {}), termMonths: Number(tm.dataset.t) }; markPressed(it, '[data-sterm] [data-t]', tm); updSav(it, r, el); return; }
+      if (t.closest('[data-ifloor-yes]')) { r.inBase = true; r.certainty = 'chac-chan'; const f = it.querySelector('[data-ifloor]'); if (f) f.innerHTML = floorHTML(r); refreshIncSummary(el); return; }
+      const w = t.closest('[data-iwho] [data-w]');
+      if (w) { onWho(el, r, w.dataset.w); return; }
     });
     it.querySelector('[data-iday-other]')?.addEventListener('input', (e) => {
-      const d = parseInt(e.target.value, 10); if (!(d >= 1 && d <= 31)) return;
-      Object.assign(r, toSchedule('month', { day: d, startDate: r.startDate }));
-      it.querySelectorAll('[data-d]').forEach((x) => x.setAttribute('aria-pressed', String(Number(x.dataset.d) === d)));
-    });
-    const setMonth = (m) => { Object.assign(r, toSchedule('months', { day: r.day ?? null, months: [m], startDate: r.startDate })); refreshIncSummary(el); it.querySelector('.ob-fx__name').textContent = incName(r); };
-    it.querySelector('[data-imonth]')?.addEventListener('click', (e) => {
-      const b = e.target.closest('[data-m]'); if (!b) return;
-      setMonth(Number(b.dataset.m)); it.querySelectorAll('[data-m]').forEach((x) => x.setAttribute('aria-pressed', String(x === b))); it.querySelector('[data-imonth-other]').value = '';
+      const dd = parseInt(e.target.value, 10); if (!(dd >= 1 && dd <= 31)) return;
+      Object.assign(r, toSchedule('month', { day: dd, startDate: r.startDate }));
+      it.querySelectorAll('[data-iday] [data-d]').forEach((x) => x.setAttribute('aria-pressed', String(Number(x.dataset.d) === dd)));
     });
     it.querySelector('[data-imonth-other]')?.addEventListener('input', (e) => {
-      const m = parseInt(e.target.value, 10); if (!(m >= 1 && m <= 12)) return;
-      setMonth(m); it.querySelectorAll('[data-m]').forEach((x) => x.setAttribute('aria-pressed', String(Number(x.dataset.m) === m)));
+      const mm = parseInt(e.target.value, 10); if (!(mm >= 1 && mm <= 12)) return;
+      setMonth(r, mm); it.querySelectorAll('[data-imonth] [data-m]').forEach((x) => x.setAttribute('aria-pressed', String(Number(x.dataset.m) === mm))); refreshIncSummary(el);
     });
-    it.querySelector('[data-iwho]')?.addEventListener('click', (e) => {
-      const b = e.target.closest('[data-w]'); if (!b) return;
-      const sp = spouseM();
-      if (b.dataset.w === 'both' && sp) {
-        // "Cả hai" → 2 dòng: dòng đang mở là của tôi, thêm dòng cho vợ/chồng cùng tháng nhận (AC-I2)
-        r.memberId = 'me';
-        if (!st.incomes.some((x) => x !== r && x.incomeKind === r.incomeKind && x.memberId === sp.id)) {
-          const twin = { ...r, key: newKey('i'), id: null, memberId: sp.id, amount: 0, autoName: true, explicit: true, name: '' };
-          st.incomes.splice(st.incomes.indexOf(r) + 1, 0, twin);
-        }
-        r.explicit = true; redrawInc(el);
-        ui.toast(`Đã thêm dòng thưởng cho ${sp.name}, nhập số tiền sau nhé`, { duration: 3000 });
-        return;
+    const sv = it.querySelector('[data-sval]');
+    if (sv) bindMoneyInput(sv, (v) => { r.asset = { ...(r.asset || {}), value: v }; r.explicit = true; updSav(it, r, el); });
+    it.querySelector('[data-srate]')?.addEventListener('input', (e) => { const v = parseFloat(String(e.target.value).replace(',', '.')); r.asset = { ...(r.asset || {}), ratePct: Number.isFinite(v) && v > 0 ? v : null }; updSav(it, r, el); });
+    it.querySelector('[data-sopen]')?.addEventListener('input', (e) => { r.asset = { ...(r.asset || {}), openDate: e.target.value || r.asset?.openDate }; updSav(it, r, el); });
+    void reopen;
+  }
+  const markPressed = (it, sel, on) => it.querySelectorAll(sel).forEach((x) => x.setAttribute('aria-pressed', String(x === on)));
+  function updSav(it, r, el) { const p = it.querySelector('[data-sprev]'); if (p) p.textContent = savPrev(r.asset || {}); refreshIncSummary(el); }
+  function setMonth(r, m) {
+    setAll(r, (p) => ({ ...(incomeKind(p.incomeKind).askMonth ? scheduleForMonth(p.incomeKind, m) : toSchedule('months', { day: p.day ?? null, months: [m], startDate: p.startDate })), monthPicked: true }));
+  }
+  /** Đổi loại thưởng: lịch, mức chắc chắn mặc định theo loại; giữ số tiền đã nhập. */
+  function bonusKindPatch(kid, p) {
+    const k = incomeKind(kid);
+    const out = { incomeKind: kid, ...kindScheduleDefault(kid), monthPicked: !k.askMonth, variable: !!k.variable, inBase: null };
+    if (!p.certaintyTouched) out.certainty = defaultCertainty(kid, out);
+    if (kid === 'hoa-hong') { out.basis = 'fixed'; out.salaryMonths = null; }
+    return out;
+  }
+  /** Của ai: "Cả hai" tạo dòng song song cho vợ/chồng (cùng loại, tháng, mức chắc chắn; số theo lương của người đó). */
+  function onWho(el, r, w) {
+    readOpenInc(el);
+    const sp = spouseM();
+    const bonus = isBonusKind(r.incomeKind);
+    if (bonus && w === 'both' && sp) {
+      r.memberId = 'me';
+      if (!twinOf(r)) {
+        const twin = { ...r, key: newKey('i'), id: null, memberId: sp.id, twinKey: null, autoName: true, explicit: true, name: '' };
+        twin.amount = r.basis === 'salary-months' ? salaryAmt(twin) : 0;
+        r.twinKey = twin.key;
+        st.incomes.splice(st.incomes.indexOf(r) + 1, 0, twin);
       }
-      r.memberId = b.dataset.w; r.explicit = true;
-      it.querySelectorAll('[data-w]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
-      it.querySelector('.ob-fx__name').textContent = incName(r);
-    });
+      r.explicit = true; redrawInc(el); return;
+    }
+    const tw = twinOf(r);
+    if (tw) { if (!tw.id) st.incomes = st.incomes.filter((x) => x !== tw); r.twinKey = null; }
+    r.memberId = w; r.explicit = true;
+    if (r.basis === 'salary-months') r.amount = salaryAmt(r);
+    redrawInc(el);
   }
   function readOpenInc(el) {
     const it = el?.querySelector?.('[data-inc]'); if (!it) return;
-    const r = st.incomes.find((x) => x.key === it.dataset.inc); if (!r) return;
-    r.amount = parseMoney(it.querySelector('[data-iamt]').value);
+    const r = rowOf(it.dataset.inc); if (!r) return;
+    it.querySelectorAll('[data-iamt]').forEach((inp) => {
+      const p = rowOf(inp.id.replace(/^inc-data-iamt-/, '')) || r;
+      const v = parseMoney(inp.value);
+      if (p.basis === 'salary-months' && v === salaryAmt(p)) return;
+      if (p.basis === 'salary-months' && inp.value) { p.basis = 'fixed'; p.salaryMonths = null; }
+      p.amount = v;
+    });
+    const mi = it.querySelector('[data-imin]'); if (mi) r.amountMin = parseMoney(mi.value) || null;
   }
-  function closeOpenInc(el) { readOpenInc(el); st.openInc = null; redrawInc(el); }
-  function openIncRow(el, r) { readOpenInc(el); st.openInc = r.key; redrawInc(el, true); }
-  function addIncRow(el, x) {
+  /** "Xong": loại bắt chạm tháng (KPI, dự án, cổ tức, trái phiếu) chưa chọn thì báo "Chọn tháng nhận". */
+  function openInvalid() {
+    const r = rowOf(st.openInc); if (!r) return null;
+    if (incomeKind(r.incomeKind).askMonth && !r.monthPicked) return 'Chọn tháng nhận';
+    return null;
+  }
+  function tryClose(el) {
     readOpenInc(el);
+    const err = openInvalid();
+    if (err) { ui.toast(err, { type: 'err' }); el.querySelector('[data-imonth]')?.classList.add('is-hl'); return false; }
+    st.openInc = null; redrawInc(el); return true;
+  }
+  function closeOpenInc(el) { return tryClose(el); }
+  function openIncRow(el, r) { if (st.openInc && st.openInc !== r.key && !tryClose(el)) return; readOpenInc(el); st.openInc = r.key; redrawInc(el, true); }
+  function addIncRow(el, x) {
+    if (st.openInc && !tryClose(el)) return;
     const k = incomeKind(x.incomeKind);
-    const sch = toSchedule(k.sched.freq || 'month', { day: k.sched.day ?? null, months: k.sched.months || [1], month: ((new Date().getMonth() + 1) % 12) + 1 });
-    const r = { key: newKey('i'), id: null, memberId: 'me', amount: 0, variable: !!(k.variable ?? k.varies), amountMin: null, amountMax: null, accountId: null, type: 'thu', active: true, autoName: true, explicit: true, name: '', ...sch, ...x };
+    const sch = x.freq ? {} : kindScheduleDefault(x.incomeKind);
+    const r = { key: newKey('i'), id: null, memberId: 'me', amount: 0, variable: !!k.variable, amountMin: null, amountMax: null, accountId: null, type: 'thu', active: true,
+      autoName: true, explicit: true, name: '', basis: 'fixed', salaryMonths: null, inBase: null, monthPicked: !k.askMonth, ...sch, ...x };
+    if (!r.certainty) r.certainty = defaultCertainty(r.incomeKind, r);
+    if (r.incomeKind === 'lai-tiet-kiem') r.asset = { value: 0, ratePct: null, termMonths: 6, openDate: ymd(new Date()), bank: null, ...(x.asset || {}) };
     st.incomes.push(r); st.openInc = r.key; redrawInc(el, true);
   }
   function onIncChip(el, e) {
     const kb = e.target.closest('[data-ikind]');
-    if (kb) { st.incMore = false; addIncRow(el, { incomeKind: kb.dataset.ikind }); return; }
+    if (kb) {
+      st.incMore = false;
+      const v = kb.dataset.ikind;
+      if (v === 'luong-2-ky') addIncRow(el, { incomeKind: 'luong', memberId: 'me', ...toSchedule('twice', { day: 15, day2: 30 }), dayAmounts: [0, 0], name: 'Lương 2 kỳ của tôi', autoName: false });
+      else addIncRow(el, { incomeKind: v });
+      return;
+    }
     const b = e.target.closest('[data-ichip]'); if (!b) return;
     const sp = spouseM();
     switch (b.dataset.ichip) {
@@ -852,8 +1006,8 @@ export function render(root, ctx) {
         if (r) openIncRow(el, r); else addIncRow(el, { incomeKind: 'luong', memberId: who, ...(sp ? {} : { name: 'Lương người thân', autoName: false }), ...toSchedule('month', { day: 5 }) });
         return;
       }
-      case 'tet': { const r = incHas((x) => x.incomeKind === 'thuong'); if (r) openIncRow(el, r); else addIncRow(el, { incomeKind: 'thuong', memberId: 'me', ...toSchedule('months', { day: null, months: [1] }) }); return; }
-      case 'more': readOpenInc(el); st.incMore = !st.incMore; el.querySelector('[data-inc-chips]').innerHTML = incChips(); return;
+      case 'bonus': addIncRow(el, { incomeKind: 'luong-13', memberId: 'me' }); return;
+      case 'more': if (st.openInc && !tryClose(el)) return; st.incMore = !st.incMore; el.querySelector('[data-inc-chips]').innerHTML = incChips(); return;
       default:
     }
   }
@@ -861,38 +1015,80 @@ export function render(root, ctx) {
     const del = e.target.closest('[data-inc-del]');
     if (del) {
       readOpenInc(el);
-      const i = st.incomes.findIndex((x) => x.key === del.dataset.incDel); if (i < 0) return;
-      const [r] = st.incomes.splice(i, 1); if (r.id) st.removedInc.add(r.id); if (st.openInc === r.key) st.openInc = null;
+      const r = rowOf(del.dataset.incDel); if (!r) return;
+      const gone = [r, ...(twinOf(r) && !twinOf(r).id ? [twinOf(r)] : [])];
+      const pos = gone.map((g) => st.incomes.indexOf(g));
+      st.incomes = st.incomes.filter((x) => !gone.includes(x));
+      st.incomes.forEach((x) => { if (x.twinKey === r.key) x.twinKey = null; });
+      gone.forEach((g) => { if (g.id) st.removedInc.add(g.id); if (g.assetId) st.removedAsset.add(g.assetId); });
+      if (gone.some((g) => g.key === st.openInc)) st.openInc = null;
       redrawInc(el);
-      ui.toast(`Đã bỏ “${incName(r)}”`, { action: 'Hoàn tác', duration: 4000, onAction: () => { if (r.id) st.removedInc.delete(r.id); st.incomes.splice(i, 0, r); redrawInc(el); } });
+      ui.toast(`Đã bỏ “${incName(r)}”`, { action: 'Hoàn tác', duration: 4000, onAction: () => { gone.forEach((g, i) => { if (g.id) st.removedInc.delete(g.id); if (g.assetId) st.removedAsset.delete(g.assetId); st.incomes.splice(Math.min(pos[i], st.incomes.length), 0, g); }); redrawInc(el); } });
       return;
     }
-    const op = e.target.closest('[data-inc-open]'); if (op) { const r = st.incomes.find((x) => x.key === op.dataset.incOpen); if (r) openIncRow(el, r); return; }
-    if (e.target.closest('[data-inc-done]')) { closeOpenInc(el); return; }
+    const op = e.target.closest('[data-inc-open]');
+    if (op) {
+      const r = rowOf(op.dataset.incOpen); if (!r) return;
+      if (r.fromAsset) { const x = D.income(r.id); if (x) openIncomeForm(ctx, x, { onDone: () => redrawInc(el) }); return; }
+      openIncRow(el, r); return;
+    }
+    if (e.target.closest('[data-inc-done]')) { tryClose(el); return; }
     if (e.target.closest('[data-inc-more]')) {
-      // "Thêm chi tiết": lưu nguồn này rồi mở form đầy đủ (dao động, ví, lịch khác, bắt đầu/kết thúc)
+      // "Thêm chi tiết": lưu nguồn này rồi mở form tầng chi tiết (dao động, mức chắc chắn, nền, ví, bắt đầu/kết thúc)
       readOpenInc(el);
-      const r = st.incomes.find((x) => x.key === st.openInc); if (!r) return;
+      const r = rowOf(st.openInc); if (!r) return;
+      if (incomeKind(r.incomeKind).askMonth && !r.monthPicked) { ui.toast('Chọn tháng nhận', { type: 'err' }); return; }
+      if (r.incomeKind === 'lai-tiet-kiem') {
+        const a = saveSavingsRow(r);
+        openAssetForm(ctx, a ? D.assets().find((y) => y.id === a.id) || a : null, { preset: { kind: 'tien-gui-co-ky-han', ...(r.asset || {}) }, onDone: (sa) => { if (sa) { r.assetId = sa.id; r.asset = pickAsset(sa); r.id = sa.incomeId || r.id; } redrawInc(el); } });
+        return;
+      }
       const saved = saveIncRow(r);
-      openIncomeForm(ctx, D.income(saved.id) || saved, { onDone: (x) => { Object.assign(r, incRow(x), { key: r.key }); st.income = incTotals().avg; redrawInc(el); }, onDelete: () => { st.incomes = st.incomes.filter((y) => y !== r); st.openInc = null; redrawInc(el); } });
+      openIncomeForm(ctx, D.income(saved.id) || saved, { onDone: (x) => { Object.assign(r, incRow(x), { key: r.key, twinKey: r.twinKey }); st.income = incSum().base; redrawInc(el); }, onDelete: () => { st.incomes = st.incomes.filter((y) => y !== r); st.openInc = null; redrawInc(el); } });
     }
   }
+  const pickAsset = (a) => ({ value: n0(a.value), ratePct: a.ratePct ?? null, termMonths: a.termMonths ?? 6, openDate: a.openDate || ymd(new Date()), bank: a.bank || null });
+  function saveSavingsRow(r) {
+    const a = r.asset || {};
+    if (!(n0(a.value) > 0)) return null;
+    const prev = r.assetId ? D.assets().find((y) => y.id === r.assetId) : null;
+    const saved = D.saveAssetSynced({ ...(prev || {}), id: r.assetId || undefined, kind: 'tien-gui-co-ky-han', name: prev?.name || `Sổ ${a.bank || 'tiết kiệm'}`, value: n0(a.value), valueDate: ymd(new Date()),
+      ratePct: a.ratePct ?? null, termMonths: a.termMonths ?? 6, openDate: a.openDate || ymd(new Date()), bank: a.bank || null,
+      payout: prev?.payout || 'cuoi-ky', onMaturity: prev?.onMaturity || 'rut-lai', payoutAccountId: prev?.payoutAccountId || defAcc(), liquid: true, emergency: !!prev?.emergency, note: prev?.note || '' });
+    r.assetId = saved?.id || r.assetId; r.id = saved?.incomeId || r.id;
+    if (D.profile().noAssets) D.saveProfile({ noAssets: false });
+    return saved;
+  }
   function saveIncRow(r) {
+    if (r.fromAsset) return D.income(r.id) || r;
+    if (r.incomeKind === 'lai-tiet-kiem') { saveSavingsRow(r); return r; }
     const k = incomeKind(r.incomeKind);
     const prev = r.id ? D.income(r.id) : null;
+    const ref = r.basis === 'salary-months' ? salaryRow(r.memberId) : null;
+    if (ref && !ref.id) saveIncRow(ref);
     const saved = D.saveIncome({
       ...(prev || {}), id: r.id || undefined, type: 'thu', incomeKind: r.incomeKind, kind: k.legacy || prev?.kind || 'khac', categoryId: prev?.categoryId || k.categoryId,
-      name: incName(r), memberId: r.memberId || 'me', amount: n0(r.amount), variable: !!r.variable, amountMin: r.amountMin ?? null, amountMax: r.amountMax ?? null,
+      name: incName(r), memberId: r.memberId || 'me', amount: r.basis === 'salary-months' ? salaryAmt(r) || n0(r.amount) : n0(r.amount),
+      variable: !!r.variable, amountVaries: !!r.variable, amountMin: r.amountMin ?? null, amountMax: r.amountMax ?? null,
       accountId: r.accountId || prev?.accountId || null, ...pickSchedule(r), active: true,
+      certainty: r.certainty || certaintyOf(r), certaintyConfirmed: true, inBase: r.inBase ?? prev?.inBase ?? null,
+      basis: ref ? 'salary-months' : r.basis === 'salary-months' ? 'fixed' : (r.basis || 'fixed'), salaryRefId: ref?.id || null, salaryMonths: ref ? n0(r.salaryMonths) : null,
+      dayAmounts: Array.isArray(r.days) && r.days.length > 1 && r.dayAmounts ? r.dayAmounts.map(n0) : null, ticker: r.ticker || null,
     });
     r.id = saved?.id || r.id;
     return saved || r;
   }
   function saveIncomes() {
     for (const id of st.removedInc) { try { D.deleteIncome(id); } catch (e) { console.warn(e); } }
-    st.removedInc.clear();
-    for (const r of st.incomes) if (n0(r.amount) || r.id || (r.explicit && isBonusKind(r.incomeKind))) saveIncRow(r);
-    st.income = Math.round(incTotals().avg);
+    for (const id of st.removedAsset) { try { const linked = D.incomes({ active: null }).filter((y) => y.linkedAssetId === id); D.deleteAsset(id); if (typeof store.syncAssetIncome !== 'function') linked.forEach((y) => D.deleteIncome(y.id)); } catch (e) { console.warn(e); } }
+    st.removedInc.clear(); st.removedAsset.clear();
+    // lương trước để thưởng "theo tháng lương" gắn được salaryRefId
+    const order = [...st.incomes].sort((a, b) => (a.incomeKind === 'luong' ? 0 : 1) - (b.incomeKind === 'luong' ? 0 : 1));
+    for (const r of order) {
+      if (incomeKind(r.incomeKind).askMonth && !r.monthPicked && !r.id) continue;
+      if (n0(r.amount) || r.id || r.assetId || (r.basis === 'salary-months' && salaryAmt(r)) || (r.incomeKind === 'lai-tiet-kiem' && n0(r.asset?.value)) || (r.explicit && isBonusKind(r.incomeKind))) saveIncRow(r);
+    }
+    st.income = Math.round(incSum().base);
   }
 
   // ---------------- khoản cố định (3.3): mỗi hợp đồng một dòng; nhóm ≥ 2 dòng co thành 1 dòng nhóm; mỗi lúc 1 dòng mở
@@ -992,14 +1188,14 @@ export function render(root, ctx) {
         <p class="ob-fx-ask__q">Khoản <b>${esc(fxName(askR))}</b> ${esc(money(askR.amount))} có phải đóng <b>hằng tháng</b> không?</p>
         <div class="chips"><button type="button" class="chip" data-fx-ok="${esc(ask)}">Đúng, hằng tháng</button>${[['ky', 'Mỗi kỳ (6 tháng)'], ['quarter', 'Hằng quý'], ['year', 'Hằng năm']].map(([f, n]) => `<button type="button" class="chip" data-fx-setfq="${f}" data-id="${esc(ask)}">${n}</button>`).join('')}</div>
       </div>` : ''}
-      <p class="ob-fx-sum__label">Khoản cố định mỗi tháng (tính đều)</p>
+      <p class="ob-fx-sum__label">Khoản cố định bình quân mỗi tháng</p>
       <p class="ob-fx-sum__big money">${esc(money(total))}</p>
       <div class="kpi-row ob-fx-sum__kpis">
         <div class="kpi"><span class="kpi__label">Số khoản</span><span class="kpi__value">${st.fixed.length}</span></div>
         <div class="kpi"><span class="kpi__label">So với thu nhập</span><span class="kpi__value">${pct == null ? '—' : `${pct}%`}</span></div>
       </div>
       <p class="ob-fx-sum__note">${esc(note)}</p>
-      ${spread || noAmt ? `<p class="ob-fx-sum__foot">${[spread ? 'Khoản theo kỳ, quý, năm đã chia đều ra tháng.' : '', noAmt ? `${noAmt} khoản chưa có số tiền, chưa tính vào tổng.` : ''].filter(Boolean).join(' ')}</p>` : ''}
+      ${spread || noAmt ? `<p class="ob-fx-sum__foot">${[spread ? 'Khoản theo kỳ, quý, năm đã tính bình quân theo tháng.' : '', noAmt ? `${noAmt} khoản chưa có số tiền, chưa tính vào tổng.` : ''].filter(Boolean).join(' ')}</p>` : ''}
     </div>`;
   }
   /** Dòng hằng tháng lớn nhất khi tổng cố định quy tháng > 80% thu nhập (có thể nhập nhầm chu kỳ), hoặc null. */
@@ -1329,7 +1525,9 @@ export function render(root, ctx) {
     idx = Math.min(idx + 1, steps().length - 1); dir = 'fwd'; draw('fwd');
   }
   function goNext() {
-    try { cur?.next?.(curEl); } catch (e) { console.error(e); }
+    let ok;
+    try { ok = cur?.next?.(curEl); } catch (e) { console.error(e); }
+    if (ok === false) return;
     if (steps()[idx] === 'done') return;
     advance();
   }
