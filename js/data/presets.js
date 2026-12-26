@@ -12,7 +12,7 @@ export const DEFAULT_CATEGORIES = [
   { id: 'bao-hiem', name: 'Bảo hiểm', icon: '🛡️', kind: 'chi', keywords: ['bảo hiểm', 'bhyt', 'bhxh', 'bảo hiểm y tế', 'bảo hiểm nhân thọ', 'prudential', 'manulife', 'aia', 'bảo việt'] },
   { id: 'suc-khoe', name: 'Sức khỏe', icon: '💊', kind: 'chi', keywords: ['thuốc', 'khám', 'bệnh viện', 'nha khoa', 'xét nghiệm', 'phòng khám', 'vitamin', 'gym', 'yoga', 'thể thao', 'răng', 'khám răng', 'nhổ răng', 'mắt kính'] },
   { id: 'hoc-tap', name: 'Học tập, phát triển', icon: '📚', kind: 'chi', keywords: ['sách', 'khóa học', 'học', 'lớp', 'tiếng anh', 'tiếng trung', 'hội thảo', 'workshop', 'udemy', 'coursera'] },
-  { id: 'mua-sam', name: 'Mua sắm', icon: '🛍️', kind: 'chi', keywords: ['quần áo', 'giày', 'túi', 'shopee', 'lazada', 'tiki', 'tiktok shop', 'mua', 'son', 'đồ', 'áo', 'quần', 'điện thoại mới', 'laptop'] },
+  { id: 'mua-sam', name: 'Mua sắm', icon: '🛍️', kind: 'chi', keywords: ['quần áo', 'giày', 'túi', 'shopee', 'sopi', 'shoppe', 'lazada', 'tiki', 'tiktok shop', 'mua', 'son', 'đồ', 'áo', 'quần', 'điện thoại mới', 'laptop'] },
   { id: 'giai-tri', name: 'Giải trí, du lịch', icon: '🎬', kind: 'chi', keywords: ['phim', 'xem phim', 'du lịch', 'khách sạn', 'karaoke', 'netflix', 'spotify', 'youtube', 'game', 'vé', 'đi chơi', 'resort', 'bar', 'pub', 'bi-a', 'bida', 'bi a'] },
   { id: 'hieu-hi', name: 'Hiếu hỉ, biếu tặng', icon: '🎁', kind: 'chi', keywords: ['đám cưới', 'mừng cưới', 'đám hiếu', 'phúng viếng', 'sinh nhật', 'quà', 'biếu', 'mừng', 'lì xì', 'tặng', 'viếng', 'đám ma', 'đám tang', 'phúng', 'tân gia', 'thôi nôi', 'đầy tháng'] },
   { id: 'tu-thien', name: 'Từ thiện, cho đi', icon: '🤲', kind: 'chi', keywords: ['từ thiện', 'ủng hộ', 'quyên góp', 'công đức', 'chùa', 'cúng dường', 'giúp đỡ'] },

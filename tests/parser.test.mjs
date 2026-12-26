@@ -255,6 +255,7 @@ e21('mừng cưới 1tr', { categoryId: 'hieu-hi' });
 e21('mua thuốc cho mẹ 150k', { categoryId: 'suc-khoe', forWho: 'm1' });
 e21('quà noel cho 2 đứa 500k', { forWho: 'child?' });
 e21('quà noel cho 2 đứa', { amount: null, forWho: 'child?' }); // vòng 2: "2 đứa" là số lượng, không phải 2.000đ
+e21('sopi 239k', { type: 'chi', categoryId: 'mua-sam' }); // vòng 2: cách gõ tắt Shopee
 e21('mua đồ chơi cho các con 300k', { forWho: 'child?', categoryId: 'con-cai' });
 // H2: gợi ý chia đều
 e21('học phí kỳ 1 48 triệu', { spreadHint: 6, categoryId: 'con-cai' });
