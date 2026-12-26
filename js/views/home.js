@@ -361,7 +361,8 @@ export function render(root, ctx) {
     const buckets = f?.buckets || [];
     if (!buckets.length) return '';
     let ok = 0, warn = 0, over = 0, withLimit = 0;
-    const savingJar = (b) => (has(store, 'isSavingBucket') ? store.isSavingBucket(b) : (b.categoryIds || []).every((id) => id === 'tiet-kiem'));
+    // hũ gộp có 'tiet-kiem' (VD 50/30/20 'Tiết kiệm & trả nợ') cũng là hũ để dành: góp nhiều không phải "vượt"
+    const savingJar = (b) => (has(store, 'isSavingBucket') && store.isSavingBucket(b)) || (b.categoryIds || []).includes('tiet-kiem');
     buckets.forEach((b) => {
       const { spent = 0, limit = 0 } = sum.byBucket[b.id] || {};
       if (!limit) return;
