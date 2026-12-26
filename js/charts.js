@@ -132,46 +132,55 @@ export function donut(data, { centerTitle = '', centerValue = '', legendMax = 6,
 // ============================================================ Cột theo thời gian
 /**
  * bars(series, opts)
- * series: [{ label (nhãn trục ngắn), value, title? (nhãn tooltip), highlight?: bool, future?: bool }]
- * opts: { height = 170, color = 'var(--expense)', limit (số tiền/cột, vẽ nét đứt), limitLabel, ariaLabel }
+ * series: [{ label (nhãn trục ngắn), value, title? (nhãn tooltip), highlight?: bool, color?: string (màu riêng cột), warn?: bool }]
+ * opts: { height = 170, color = 'var(--expense)', negColor = 'var(--danger)', limit (số tiền/cột, vẽ nét đứt), limitLabel, ariaLabel, fmt }
+ * Có giá trị âm → trục kéo xuống dưới 0, cột âm mọc xuống từ đường 0 (màu negColor), đường 0 đậm hơn.
  */
-export function bars(series, { height = 170, color = 'var(--expense)', limit = 0, limitLabel = 'Hạn mức', ariaLabel = 'Biểu đồ cột chi tiêu' } = {}) {
+export function bars(series, { height = 170, color = 'var(--expense)', negColor = 'var(--danger)', limit = 0, limitLabel = 'Hạn mức', ariaLabel = 'Biểu đồ cột chi tiêu', emptyText = 'Không chi' } = {}) {
   const wrap = h(`<div class="ch ch-bars"></div>`);
   const n = series.length;
   if (!n) return wrap;
   const padL = 38, padR = 6, padT = 18, padB = 22;
   const H = height, plotW = W - padL - padR, plotH = H - padT - padB;
-  const maxV = niceMax(Math.max(...series.map((s) => s.value), limit * 1.1));
-  const y = (v) => padT + plotH - (v / maxV) * plotH;
+  const maxV = niceMax(Math.max(0, ...series.map((s) => s.value), limit * 1.1));
+  const lo = Math.min(0, ...series.map((s) => s.value));
+  const minV = lo < 0 ? -niceMax(-lo) : 0;
+  const y = (v) => padT + plotH - ((v - minV) / (maxV - minV)) * plotH;
+  const y0 = y(0);
   const band = plotW / n, bw = Math.max(2, Math.min(24, band - 2));
   const hasHi = series.some((s) => s.highlight);
   const every = Math.ceil(n / 8);
   let g = '';
   // lưới + trục (mảnh, chìm)
-  [0, 0.5, 1].forEach((f) => {
-    const v = maxV * f, yy = y(v);
-    g += `<line x1="${padL}" x2="${W - padR}" y1="${yy}" y2="${yy}" class="ch-grid"/>`;
-    g += `<text x="${padL - 6}" y="${yy + 3.5}" class="ch-axis" text-anchor="end">${f === 0 ? '0' : esc(moneyShort(v))}</text>`;
+  const ticks = minV < 0 ? [minV, 0, maxV] : [0, maxV / 2, maxV];
+  ticks.forEach((v) => {
+    const yy = y(v);
+    g += `<line x1="${padL}" x2="${W - padR}" y1="${yy}" y2="${yy}" class="ch-grid${v === 0 && minV < 0 ? ' ch-zero' : ''}"/>`;
+    g += `<text x="${padL - 6}" y="${yy + 3.5}" class="ch-axis" text-anchor="end">${v === 0 ? '0' : esc(moneyShort(v))}</text>`;
   });
+  const hiIdx = series.findIndex((x) => x.highlight);
   series.forEach((s, i) => {
     const x = padL + i * band + (band - bw) / 2;
+    if (s.warn) g += `<rect class="ch-warnband" x="${padL + i * band + 1}" y="${padT - 6}" width="${band - 2}" height="${plotH + 6}" rx="4"/>`;
+    const op = hasHi && !s.highlight ? 0.5 : 1;
     if (s.value > 0) {
-      const top = y(s.value), hh = Math.max(1.5, padT + plotH - top);
-      const op = hasHi && !s.highlight ? 0.5 : 1;
-      g += `<path class="ch-bar${s.highlight ? ' is-hi' : ''}" data-i="${i}" d="${barPath(x, padT + plotH - hh, bw, hh)}" fill="${color}" fill-opacity="${op}" style="--i:${i}"/>`;
+      const top = y(s.value), hh = Math.max(1.5, y0 - top);
+      g += `<path class="ch-bar${s.highlight ? ' is-hi' : ''}" data-i="${i}" d="${barPath(x, y0 - hh, bw, hh)}" fill="${s.color || color}" fill-opacity="${op}" style="--i:${i}"/>`;
+    } else if (s.value < 0) {
+      const hh = Math.max(1.5, y(s.value) - y0);
+      g += `<path class="ch-bar ch-bar--neg${s.highlight ? ' is-hi' : ''}" data-i="${i}" d="${barPathDown(x, y0, bw, hh)}" fill="${s.color || negColor}" fill-opacity="${op}" style="--i:${i}"/>`;
     }
     // nhãn trục: cách đều; ngày nổi bật luôn có nhãn và các nhãn thường quá gần nó thì bỏ (tránh chồng chữ)
-    const hiIdx = series.findIndex((x) => x.highlight);
     const nearHi = hiIdx >= 0 && !s.highlight && Math.abs(i - hiIdx) < Math.max(2, every);
-    if ((i % every === 0 && !nearHi) || s.highlight) {
-      g += `<text x="${x + bw / 2}" y="${H - 6}" class="ch-axis${s.highlight ? ' is-hi' : ''}" text-anchor="middle">${esc(s.label)}</text>`;
+    if ((i % every === 0 && !nearHi) || s.highlight || s.warn) {
+      g += `<text x="${x + bw / 2}" y="${H - 6}" class="ch-axis${s.highlight ? ' is-hi' : ''}${s.warn ? ' is-warn' : ''}" text-anchor="middle">${esc(s.label)}</text>`;
     }
   });
   // giá trị trên cột nổi bật (chỉ một số)
-  const hi = series.findIndex((s) => s.highlight);
-  if (hi >= 0 && series[hi].value > 0) {
-    const x = padL + hi * band + band / 2;
-    g += `<text x="${Math.min(W - 16, Math.max(padL + 14, x))}" y="${y(series[hi].value) - 5}" class="ch-val" text-anchor="middle">${esc(moneyShort(series[hi].value))}</text>`;
+  const hi = hiIdx;
+  if (hi >= 0 && series[hi].value !== 0) {
+    const x = padL + hi * band + band / 2, v = series[hi].value;
+    g += `<text x="${Math.min(W - 16, Math.max(padL + 14, x))}" y="${v > 0 ? y(v) - 5 : y(v) + 12}" class="ch-val" text-anchor="middle">${esc(moneyShort(v))}</text>`;
   }
   // đường hạn mức (nét đứt, màu chữ phụ, có tên + số)
   if (limit > 0) {
@@ -199,10 +208,83 @@ export function bars(series, { height = 170, color = 'var(--expense)', limit = 0
     svg.querySelectorAll('.ch-bar').forEach((b) => b.classList.remove('is-tap'));
     svg.querySelector(`.ch-bar[data-i="${i}"]`)?.classList.add('is-tap');
     const p = toPx(svg, wrap, padL + i * band + band / 2, y(Math.max(s.value, 0)));
-    tip.show('b' + i, `<b>${esc(s.title || s.label)}</b><span>${s.value ? esc(money(s.value)) : 'Không chi'}</span>`, p.x, p.y);
+    tip.show('b' + i, `<b>${esc(s.title || s.label)}</b><span>${s.value ? esc(money(s.value)) : esc(emptyText)}</span>`, p.x, p.y);
   };
   svg.addEventListener('click', onTap);
   wrap.addEventListener('ch-hide', () => svg.querySelectorAll('.is-tap').forEach((b) => b.classList.remove('is-tap')));
+  return wrap;
+}
+/** Cột mọc xuống (giá trị âm): vuông ở đường 0, bo 4px ở đầu dưới. */
+function barPathDown(x, y, w, hgt) {
+  const r = Math.min(4, w / 2, hgt);
+  return `M${x},${y}V${y + hgt - r}Q${x},${y + hgt} ${x + r},${y + hgt}H${x + w - r}Q${x + w},${y + hgt} ${x + w},${y + hgt - r}V${y}Z`;
+}
+
+// ============================================================ Dòng tiền theo tháng (thu | chi chồng)
+/**
+ * flowBars(months, { height, ariaLabel, keys })
+ * months: [{ label, title, in, parts: [{ key, value }], warn?: bool, note?: string }]
+ * keys: [{ key, name, color }] — thứ tự chồng từ dưới lên của cột chi; thu luôn là cột trái (màu var(--income)).
+ * Mỗi tháng 2 cột sát nhau: Thu (trái) và Chi (phải, chồng các phần, khe 2px màu nền). Tháng warn: nền cột tô nhạt
+ * màu cảnh báo + nhãn tháng đậm màu cảnh báo + dấu "!" (không chỉ dựa vào màu). Chạm tháng → tooltip đủ số.
+ */
+export function flowBars(months, { height = 190, ariaLabel = 'Dòng tiền theo tháng', keys = [], inName = 'Thu', inColor = 'var(--income)' } = {}) {
+  const wrap = h(`<div class="ch ch-flow"></div>`);
+  const n = months.length;
+  if (!n) return wrap;
+  wrap.append(h(`<div class="ch-keys"><span class="ch-key"><i style="background:${inColor}"></i>${esc(inName)}</span>${keys.map((k) => `<span class="ch-key"><i style="background:${k.color}"></i>${esc(k.name)}</span>`).join('')}<span class="ch-key ch-key--warn"><i></i>Tháng thiếu</span></div>`));
+  const padL = 38, padR = 4, padT = 14, padB = 22, H = height;
+  const plotW = W - padL - padR, plotH = H - padT - padB;
+  const outOf = (m) => m.parts.reduce((s, p) => s + Math.max(0, p.value || 0), 0);
+  const maxV = niceMax(Math.max(1, ...months.map((m) => Math.max(m.in || 0, outOf(m)))));
+  const y = (v) => padT + plotH - (v / maxV) * plotH;
+  const base = y(0);
+  const band = plotW / n;
+  const bw = Math.max(3, Math.min(11, (band - 4) / 2));
+  const color = Object.fromEntries(keys.map((k) => [k.key, k.color]));
+  let g = '';
+  [0, maxV / 2, maxV].forEach((v) => {
+    const yy = y(v);
+    g += `<line x1="${padL}" x2="${W - padR}" y1="${yy}" y2="${yy}" class="ch-grid"/>`;
+    g += `<text x="${padL - 6}" y="${yy + 3.5}" class="ch-axis" text-anchor="end">${v === 0 ? '0' : esc(moneyShort(v))}</text>`;
+  });
+  const every = Math.ceil(n / 7);
+  months.forEach((m, i) => {
+    const cx = padL + i * band + band / 2;
+    if (m.warn) g += `<rect class="ch-warnband" x="${padL + i * band + 1}" y="${padT - 6}" width="${band - 2}" height="${plotH + 6}" rx="4"/>`;
+    const xi = cx - bw - 1, xo = cx + 1;
+    if (m.in > 0) { const hh = Math.max(1.5, base - y(m.in)); g += `<path class="ch-bar" d="${barPath(xi, base - hh, bw, hh)}" fill="${inColor}" style="--i:${i}"/>`; }
+    // cột chi chồng: phần dưới vuông, phần trên cùng bo 4px; khe 2px giữa phần
+    const parts = m.parts.filter((p) => p.value > 0);
+    let acc = 0;
+    parts.forEach((p, j) => {
+      const y1 = y(acc), y2 = y(acc + p.value);
+      let hh = y1 - y2 - (j ? 2 : 0);
+      acc += p.value;
+      if (hh < 0.8) return;
+      const top = j === parts.length - 1;
+      const yTop = y1 - (j ? 2 : 0) - hh;
+      g += top ? `<path class="ch-bar" d="${barPath(xo, yTop, bw, hh)}" fill="${color[p.key] || 'var(--ink-3)'}" style="--i:${i}"/>`
+        : `<rect class="ch-bar" x="${xo}" y="${yTop}" width="${bw}" height="${hh}" fill="${color[p.key] || 'var(--ink-3)'}" style="--i:${i}"/>`;
+    });
+    if (m.warn) g += `<text x="${cx}" y="${Math.max(padT + 2, y(Math.max(m.in || 0, outOf(m))) - 4)}" class="ch-warnmark" text-anchor="middle">!</text>`;
+    if (i % every === 0 || m.warn || i === n - 1) g += `<text x="${cx}" y="${H - 6}" class="ch-axis${m.warn ? ' is-warn' : ''}" text-anchor="middle">${esc(m.label)}</text>`;
+  });
+  months.forEach((m, i) => { g += `<rect class="ch-hit" data-i="${i}" x="${padL + i * band}" y="${padT - 8}" width="${band}" height="${plotH + 8}"/>`; });
+  const svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.setAttribute('class', 'ch-svg' + (reduced() ? '' : ' ch-anim'));
+  svg.setAttribute('role', 'img'); svg.setAttribute('aria-label', ariaLabel);
+  svg.innerHTML = g;
+  wrap.append(svg);
+  const tip = tooltip(wrap);
+  svg.addEventListener('click', (e) => {
+    const r = e.target.closest('.ch-hit'); if (!r) { tip.hide(); return; }
+    const i = Number(r.dataset.i), m = months[i];
+    const p = toPx(svg, wrap, padL + i * band + band / 2, y(Math.max(m.in || 0, outOf(m))));
+    const rows = [`<span><i class="ch-sw" style="background:${inColor}"></i>${esc(inName)} ${esc(moneyShort(m.in || 0))}</span>`,
+      ...keys.map((k) => { const v = m.parts.find((x) => x.key === k.key)?.value || 0; return v ? `<span><i class="ch-sw" style="background:${k.color}"></i>${esc(k.name)} ${esc(moneyShort(v))}</span>` : ''; })];
+    tip.show('f' + i, `<b>${esc(m.title || m.label)}</b>${rows.join('')}${m.note ? `<span>${esc(m.note)}</span>` : ''}`, p.x, p.y);
+  });
   return wrap;
 }
 
