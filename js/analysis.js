@@ -232,8 +232,9 @@ function helpers(D) {
 }
 function monthlyIncomeOf(D) {
   if (D.api.monthlyIncome) { const v = Number(D.api.monthlyIncome()); if (v > 0) return v; }
-  const inc = arr(D.profile.incomes).reduce((s, i) => s + (Number(i.amount) || 0), 0);
-  return inc || Number(D.settings.monthlyIncome) || 0;
+  // tính đều theo lịch (§4.2): thưởng theo năm chia 12, không cộng thẳng như hằng tháng (sửa G3)
+  const inc = arr(D.profile.incomes).reduce((s, i) => s + (i ? SCH.perMonth({ ...i, type: 'thu' }) : 0), 0);
+  return Math.round(inc) || Number(D.settings.monthlyIncome) || 0;
 }
 const activeMembers = (D) => D.members.filter((m) => !m.archived);
 
@@ -551,7 +552,7 @@ function isDueHandled(D, r, due) {
   return D.transactions.some((t) => t.recurringId === r.id && Math.abs(dayDiff(due, t.date)) <= win);
 }
 /** Quy đổi số tiền định kỳ ra tháng. */
-const perMonth = (r) => (Number(r.amount) || 0) * ({ week: 4.33, month: 1, quarter: 1 / 3, year: 1 / 12 }[r.freq] || 1) / Math.max(1, Number(r.interval) || 1);
+const perMonth = (r) => SCH.perMonth(r); // §4.1 — một công thức cho mọi tần suất
 
 /**
  * cashflow({ store, now, days=30 }) → { start, series:[{date,balance}], low:{date,balance}, events:[{date,label,amount}], dailyFlex, ok }
@@ -563,7 +564,7 @@ export function cashflow({ store, now = new Date(), days = 30 } = {}) {
   const today = ymd(now), end = ymd(addDays(now, days));
   const spendable = D.accounts.filter((a) => !a.archived && a.spendable !== false && !['tiet-kiem', 'dau-tu'].includes(a.kind));
   const start = sum(spendable, (a) => balanceOf(D, a));
-  const incomes = arr(D.profile.incomes).filter((i) => Number(i.amount) > 0 && Number(i.day) >= 1 && !i.recurringId);
+  const incomes = incomeSources(D).filter((i) => i._src === 'income');
   const recs = D.recurrings.filter((r) => r.active !== false && Number(r.amount) > 0);
   const ok = spendable.length > 0 && hasBalances(D) && (recs.length > 0 || incomes.length > 0);
   const events = [];
@@ -576,10 +577,10 @@ export function cashflow({ store, now = new Date(), days = 30 } = {}) {
     }
   }
   for (const inc of incomes) {
-    for (const due of duesBetween({ freq: 'month', day: inc.day, amount: inc.amount }, ymd(addDays(now, 1)), end)) {
-      // đã ghi khoản thu gần đúng số tiền trong 10 ngày trước hạn → coi như đã nhận
-      const got = flows(D).some((t) => isRealIncome(t) && Math.abs(dayDiff(due, t.date)) <= 10 && t.date <= today && Math.abs(t.amount - inc.amount) <= inc.amount * 0.1);
-      if (!got) events.push({ date: due, due, label: inc.name || 'Thu nhập', amount: Number(inc.amount), kind: 'in', income: true });
+    // mọi tần suất qua schedule.dueDates; kỳ đã nhận (khớp incomeId, lastLoggedDue, hoặc ghi gần đúng số tiền ± 10 ngày) thì bỏ
+    for (const due of SCH.dueDates(inc, ymd(addDays(now, 1)), end)) {
+      if (incomeDueHandled(D, inc, due, today)) continue;
+      events.push({ date: due, due, label: inc.name || 'Thu nhập', amount: Number(inc.amount), kind: 'in', income: true, incomeId: inc.id });
     }
   }
   events.sort((a, b) => a.date.localeCompare(b.date) || a.amount - b.amount);
@@ -603,6 +604,181 @@ export function cashflow({ store, now = new Date(), days = 30 } = {}) {
   }
   const low = series.reduce((a, b) => (b.balance < a.balance ? b : a), series[0]);
   return { ok, start: Math.round(start), series, low, events, dailyFlex, flexDays: span };
+}
+
+// ---------------------------------------------------------------- Dự báo dòng tiền 12 tháng (INCOME_SCHEDULE_SPEC §4.4, §4.5)
+const ymAddA = (ym, k) => { const [y, m] = ym.split('-').map(Number); const i = y * 12 + (m - 1) + k; return `${Math.floor(i / 12)}-${pad((i % 12) + 1)}`; };
+const monthEndA = (ym) => { const [y, m] = ym.split('-').map(Number); return `${ym}-${pad(daysInMonth(y, m - 1))}`; };
+const monthNo = (ym) => Number(ym.slice(5, 7));
+const isSavingRec = (r) => r.categoryId === SAVING || r.kind === 'saving';
+/** Nguồn thu đã chuẩn hóa từ profile.incomes (+ Recurring khoản thu của dữ liệu chưa migrate). */
+function incomeSources(D) {
+  const list = arr(D.profile.incomes).filter((x) => x && x.active !== false && Number(x.amount) > 0 && !x.recurringId)
+    .map((x) => ({ ...x, type: 'thu', freq: x.freq || 'month', _src: 'income' }));
+  for (const r of D.recurrings) if (r.type === 'thu' && r.active !== false && Number(r.amount) > 0) list.push({ ...r, _src: 'recurring' });
+  return list;
+}
+/** Kỳ `due` của nguồn thu đã nhận/bỏ qua chưa (AC-I15: khoản thu đã khớp không cộng lại). */
+function incomeDueHandled(D, x, due, today) {
+  if (x._src === 'recurring') return isDueHandled(D, x, due);
+  if (arr(x.skipped).includes(due)) return true;
+  if (x.lastLoggedDue && x.lastLoggedDue >= due) return true;
+  return flows(D).some((t) => isRealIncome(t) && ((t.incomeId === x.id && (t.incomeDue === due || !t.incomeDue && Math.abs(dayDiff(due, t.date)) <= 10))
+    || (!t.incomeId && t.date <= today && Math.abs(dayDiff(due, t.date)) <= 10 && Math.abs(t.amount - x.amount) <= x.amount * 0.1)));
+}
+/** Thu nhập tháng tính đều của dữ liệu (dùng khi không có store.monthlyIncome). */
+function incomeAvgPlain(D, today) { return incomeSources(D).filter((x) => x._src === 'income').reduce((s, x) => s + SCH.perMonth(x, { today }), 0); }
+/** Chi linh hoạt mỗi tháng: avg3 → budget → jars → none (§4.4). */
+function flexMonthlyOf(D, now, Favg) {
+  const today = ymd(now), fd = firstDate(D);
+  if (fd && dayDiff(fd, today) >= 30) {
+    const vals = [];
+    for (let i = 1; i <= 3; i++) {
+      const r = periodRange('month', new Date(now.getFullYear(), now.getMonth() - i, 1));
+      if (!(r.from >= fd || dayDiff(fd, r.from) >= -3)) continue;
+      vals.push(sum(spendIn(D, r.from, r.to).filter((t) => !isFixedTx(t) && !t.recurringId && spreadMonthsOf(t, D.recurrings) <= 1), D.eff));
+    }
+    if (vals.length) return { flexMonthly: Math.round(sum(vals) / vals.length), flexSource: 'avg3', flexMonths: vals.length };
+  }
+  const total = D.budgets.find((b) => b.scope === 'total' && Number(b.amount) > 0);
+  if (total) return { flexMonthly: Math.max(0, Math.round(Number(total.amount) - Favg)), flexSource: 'budget' };
+  const inc = D.api.monthlyIncome ? Number(D.api.monthlyIncome()) || 0 : incomeAvgPlain(D, today);
+  const buckets = (D.formula?.buckets || []).filter((b) => !isSavingBucket(b) && !arr(b.categoryIds).includes(SAVING));
+  const jars = sum(buckets, (b) => (b.mode === 'amount' ? Number(b.value) || 0 : Math.round(inc * (Number(b.value) || 0) / 100)));
+  if (jars > 0) return { flexMonthly: Math.max(0, Math.round(jars - Favg)), flexSource: 'jars' };
+  return { flexMonthly: 0, flexSource: 'none' };
+}
+const listNames = (xs) => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} và ${xs[xs.length - 1]}`);
+function warningText(w, months) {
+  const m = monthNo(w.ym), mo = months.find((x) => x.ym === w.ym);
+  const causes = w.causes.map((c) => `${c.name} (${moneyShort(c.amount)})`);
+  const many = w.causes.length > 1;
+  if (!w.plan.length) {
+    const first = w.causes[0];
+    const later = first ? mo.events.filter((e) => e.kind === 'in' && e.due > first.due).sort((a, b) => a.due.localeCompare(b.due))[0] : null;
+    const when = first ? ` đến hạn ${dm(first.due)}${later ? `, trước khi ${later.name} về (${dm(later.due)})` : ''}` : '';
+    const need = w.unfunded > 0 ? w.unfunded : w.shortfall;
+    return `Tháng ${m} thiếu ~${moneyShort(need)}: ${causes[0] || 'các khoản cố định'}${when}. ${w.fromBalance > 0 ? `Giữ lại ${moneyShort(need)} từ bây giờ` : 'Để dành trước'} hoặc dùng quỹ dự phòng.`;
+  }
+  const head = `Tháng ${m} cần ~${moneyShort(mo.fix)}: ${listNames(causes)} ${many ? 'cùng đến hạn' : 'đến hạn'}, thu nhập tháng ${m} chỉ ${moneyShort(mo.in)}.`;
+  const a = monthNo(w.plan[0].ym), b = monthNo(w.plan[w.plan.length - 1].ym);
+  const big = w.plan.filter((p) => p.amount > w.perMonth * 1.5).map((p) => `tháng ${monthNo(p.ym)} có thêm tiền thì để ${moneyShort(p.amount)}`);
+  let tail = ` Nên để dành ~${moneyShort(w.perMonth)}/tháng ${a === b ? `trong tháng ${a}` : `từ tháng ${a} đến tháng ${b}`}${big.length ? ` (${big.join(', ')})` : ''}.`;
+  if (w.unfunded > 0) tail += ` Dù để dành hết phần dư vẫn thiếu ${moneyShort(w.unfunded)}: cân nhắc lùi khoản linh hoạt, dùng quỹ dự phòng hoặc hỏi đóng chia kỳ.`;
+  return head + tail;
+}
+/**
+ * forecast12({ store, now, months = 12, scenario = 'thuong'|'than-trong', tet = false })
+ * → { start, today, flexMonthly, flexSource, months: [{ ym, in, fix, flex, goal, net, balance, events, tight, short, heavy }],
+ *     totals, warnings: [{ ym, shortfall, fromBalance, plan:[{ym, amount}], perMonth, unfunded, slack, close, causes, text }],
+ *     missed: [{ id, name, due, amount }], bigFund: { monthly, items }, lowCons }
+ * Tháng đầu (months[0]) là phần còn lại của tháng hiện tại; độ dài mảng = months.
+ */
+export function forecast12({ store, now = new Date(), months = 12, scenario = 'thuong', tet = false, _inner = false } = {}) {
+  const D = toData(store);
+  const today = ymd(now), ym0 = today.slice(0, 7);
+  const cautious = scenario === 'than-trong';
+  const buffer = Number(D.settings.forecastBuffer) || 0;
+  const spendable = D.accounts.filter((a) => !a.archived && a.spendable !== false && !['tiet-kiem', 'dau-tu'].includes(a.kind));
+  const start = Math.round(sum(spendable, (a) => balanceOf(D, a)));
+  const incs = incomeSources(D);
+  const recs = D.recurrings.filter((r) => r.active !== false && r.type !== 'thu' && Number(r.amount) > 0);
+  const Favg = sum(recs.filter((r) => !isSavingRec(r)), (r) => SCH.perMonth(r, { today }));
+  const { flexMonthly, flexSource, flexMonths } = flexMonthlyOf(D, now, Favg);
+  // mục tiêu: trừ mục tiêu đã có khoản để dành định kỳ gắn goalId (tránh tính 2 lần)
+  const fundedGoals = new Set(recs.filter((r) => r.goalId).map((r) => r.goalId));
+  const goalList = D.goals.filter((g) => (g.status || 'active') === 'active' && Number(g.monthlyNeed) > 0 && !fundedGoals.has(g.id));
+  const goalMonthly = sum(goalList, (g) => g.monthlyNeed);
+  const goalIds = new Set(goalList.map((g) => g.id));
+  const savedNow = sum(flows(D).filter((t) => t.date.startsWith(ym0) && t.goalId && goalIds.has(t.goalId) && isSaving(t)), (t) => t.amount)
+    + sum(D.transactions.filter((t) => t.type === 'chuyen' && t.date.startsWith(ym0) && t.goalId && goalIds.has(t.goalId)), (t) => t.amount);
+  const missed = [];
+  for (const x of incs) {
+    for (const due of SCH.dueDates(x, ymd(addDays(now, -45)), ymd(addDays(now, -11)))) {
+      if (!incomeDueHandled(D, x, due, today)) missed.push({ id: x.id, name: x.name, due, amount: Number(x.amount) });
+    }
+  }
+  const out = [];
+  let bal = start;
+  const n = Math.max(1, Math.round(Number(months) || 12));
+  for (let k = 0; k < n; k++) {
+    const ym = ymAddA(ym0, k);
+    const a = k === 0 ? ymd(addDays(now, -10)) : `${ym}-01`, b = monthEndA(ym);
+    const events = [];
+    for (const x of incs) {
+      for (const due of SCH.dueDates(x, a, b)) {
+        if (incomeDueHandled(D, x, due, today)) continue;
+        const amt = cautious && (x.variable || x.amountVaries) && x.amountMin != null ? Number(x.amountMin) : Number(x.amount);
+        events.push({ date: due < today ? today : due, due, id: x.id, name: x.name, amount: amt, kind: 'in' });
+      }
+    }
+    for (const r of recs) {
+      for (const due of SCH.dueDates(r, a, b)) {
+        if (isDueHandled(D, r, due)) continue;
+        const amt = cautious && r.amountVaries && r.amountMax != null ? Number(r.amountMax) : Number(r.amount);
+        events.push({ date: due < today ? today : due, due, id: r.id, name: r.name, amount: amt, kind: 'out', periodic: !SCH.isMonthly(r) });
+      }
+    }
+    events.sort((p, q) => p.date.localeCompare(q.date) || (p.kind === 'in' ? -1 : 1));
+    const inn = sum(events.filter((e) => e.kind === 'in'), (e) => e.amount);
+    const fix = sum(events.filter((e) => e.kind === 'out'), (e) => e.amount);
+    const [yy, mm] = ym.split('-').map(Number);
+    const dimM = daysInMonth(yy, mm - 1);
+    let factor = k === 0 ? (dimM - now.getDate() + 1) / dimM : 1;
+    if (cautious) factor *= 1.1;
+    if (tet) {
+      const td = PRESETS.TET_DATES?.[yy];
+      const lastYear = `${yy - 1}-${pad(mm)}`;
+      if (td && td.startsWith(ym) && !flows(D).some((t) => t.date.startsWith(lastYear))) factor *= 1.5;
+    }
+    const flex = Math.round(flexMonthly * factor);
+    const goal = Math.round(k === 0 ? Math.max(0, goalMonthly - savedNow) : goalMonthly);
+    const net = Math.round(inn - fix - flex - goal);
+    bal += net;
+    out.push({ ym, in: Math.round(inn), fix: Math.round(fix), flex, goal, net, balance: Math.round(bal), events, tight: net < 0, short: bal < buffer, heavy: fix > inn });
+  }
+  // §4.5 cảnh báo sớm + kế hoạch để dành (rải đều có trần)
+  const left = out.map((m) => (m.tight ? 0 : Math.max(0, m.net)));
+  let balLeft = Math.max(0, start - buffer);
+  const warnings = [];
+  out.forEach((m, i) => {
+    if (!m.tight) return;
+    const shortfall = -m.net;
+    const fromBalance = Math.min(shortfall, balLeft);
+    balLeft -= fromBalance;
+    let remaining = shortfall - fromBalance;
+    const need0 = remaining;
+    const sources = [];
+    for (let k = 0; k < i; k++) if (!out[k].tight && left[k] > 0) sources.push(k);
+    const take = new Map(sources.map((k) => [k, 0]));
+    let active = sources.slice();
+    while (remaining > 0.5 && active.length) {
+      const share = remaining / active.length;
+      const capped = active.filter((k) => left[k] - take.get(k) <= share);
+      if (capped.length) {
+        for (const k of capped) { const v = left[k] - take.get(k); take.set(k, take.get(k) + v); remaining -= v; }
+        active = active.filter((k) => !capped.includes(k));
+      } else { for (const k of active) take.set(k, take.get(k) + share); remaining = 0; }
+    }
+    for (const [k, v] of take) left[k] -= v;
+    const plan = sources.filter((k) => take.get(k) > 0.5).map((k) => ({ ym: out[k].ym, amount: Math.round(take.get(k)) }));
+    const slack = Math.round(sources.reduce((s, k) => s + left[k], 0));
+    // nguyên nhân: khoản theo kỳ (không hằng tháng) lớn nhất trước, thiếu thì thêm khoản hằng tháng
+    const causes = m.events.filter((e) => e.kind === 'out').sort((p, q) => (q.periodic ? 1 : 0) - (p.periodic ? 1 : 0) || q.amount - p.amount).slice(0, 3).map((e) => ({ id: e.id, name: e.name, amount: e.amount, due: e.due }));
+    const w = { ym: m.ym, shortfall: Math.round(shortfall), fromBalance: Math.round(fromBalance), plan, perMonth: sources.length ? Math.round(need0 / sources.length) : 0,
+      unfunded: Math.round(Math.max(0, remaining)), slack, close: plan.length > 0 && slack < shortfall * 0.1, causes };
+    w.text = warningText(w, out);
+    warnings.push(w);
+  });
+  const bigItems = recs.filter((r) => !isSavingRec(r) && !SCH.isMonthly(r));
+  const bigFund = { monthly: Math.round(sum(bigItems, (r) => SCH.perMonth(r, { today }))), items: bigItems.map((r) => r.id) };
+  const totals = ['in', 'fix', 'flex', 'goal', 'net'].reduce((o, key) => ({ ...o, [key]: sum(out, (m) => m[key]) }), {});
+  let lowCons = null;
+  if (!_inner && !cautious) {
+    const c = forecast12({ store: D, now, months: n, scenario: 'than-trong', tet, _inner: true });
+    lowCons = { minBalance: Math.min(...c.months.map((m) => m.balance)), net: c.totals.net, tight: c.months.filter((m) => m.tight).map((m) => m.ym), warnings: c.warnings.length };
+  }
+  return { start, today, scenario, flexMonthly, flexSource, flexMonths: flexMonths || 0, favg: Math.round(Favg), buffer, months: out, totals, warnings, missed, bigFund, lowCons };
 }
 
 /** Tài sản ròng (dự phòng khi store chưa có netWorth). */
@@ -647,7 +823,8 @@ export function emergencyMonths({ store, now = new Date() } = {}) {
   }
   monthlyEssential = Math.round(monthlyEssential);
   if (!monthlyEssential) return null;
-  const single = arr(D.profile.incomes).filter((i) => Number(i.amount) > 0).length <= 1;
+  // một người có thu nhập (đếm theo người nhận, không theo số nguồn: lương + thưởng của cùng một người vẫn là 1)
+  const single = new Set(arr(D.profile.incomes).filter((i) => i && i.active !== false && Number(i.amount) > 0).map((i) => i.memberId || 'me')).size <= 1;
   const smallKid = activeMembers(D).some((m) => m.relation === 'con' && m.birthYear && now.getFullYear() - m.birthYear < 12);
   return { months: fund / monthlyEssential, fund, monthlyEssential, target: single || smallKid ? 6 : 3, basis, marked };
 }

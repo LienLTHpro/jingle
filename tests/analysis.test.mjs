@@ -6,7 +6,7 @@ import { DEFAULT_CATEGORIES, PRESET_FORMULAS } from '../js/data/presets.js';
 import { covers, periodRange, shiftAnchor, summarize, compare, insights, suggestCuts, benchmarks, review, bucketUsage, _internal,
   byMember, byNecessity, fixedFlex, byPlace, cashflow, emergencyMonths, goalProgress, whatIf, detectRecurring, moodStats, coverage, childCosts,
   duesBetween, netWorth, budgetStatus, toData, monthsToReach,
-  isSaving, isRealIncome, spreadIn, monthShare, prevCompareRange, bucketOfTx, isFlexibleTx, otherShare } from '../js/analysis.js';
+  isSaving, isRealIncome, spreadIn, monthShare, prevCompareRange, bucketOfTx, isFlexibleTx, otherShare, forecast12 } from '../js/analysis.js';
 
 let pass = 0, fail = 0;
 function test(name, fn) {
@@ -598,6 +598,86 @@ test('NT-18: kỳ trước (offset −1) của tuần/tháng', () => {
   assert.equal(periodRange('month', shiftAnchor('month', D26, -1)).label, 'Tháng 11/2026');
 });
 
+
+console.log('Nhiều nguồn thu, dự báo 12 tháng (INCOME_SCHEDULE_SPEC 4.4–4.7)');
+const FI = JSON.parse(readFileSync(new URL('./fixtures/state-income.json', import.meta.url), 'utf8'));
+const NOW27 = new Date(2027, 0, 1, 9);
+const clone = (o) => JSON.parse(JSON.stringify(o));
+test('AC-I12: forecast12 trên fixture 4.7 đúng bảng In/Fix/Net/B từng tháng và tổng năm +22tr', () => {
+  const f = forecast12({ store: FI, now: NOW27 });
+  assert.equal(f.start, 10e6); assert.equal(f.flexMonthly, 15e6); assert.equal(f.flexSource, 'avg3');
+  const tr = (x) => Math.round(x / 1e6);
+  assert.deepEqual(f.months.map((m) => tr(m.in)), [70, 65, 45, 45, 45, 45, 45, 45, 45, 45, 45, 45]);
+  assert.deepEqual(f.months.map((m) => tr(m.fix)), [65, 14, 14, 17, 14, 14, 17, 101, 14, 17, 22, 14]);
+  assert.deepEqual(f.months.map((m) => tr(m.flex + m.goal)), Array(12).fill(20));
+  assert.deepEqual(f.months.map((m) => tr(m.net)), [-15, 31, 11, 8, 11, 11, 8, -76, 11, 8, 3, 11]);
+  assert.deepEqual(f.months.map((m) => tr(m.balance)), [-5, 26, 37, 45, 56, 67, 75, -1, 10, 18, 21, 32]);
+  for (const m of f.months) assert.equal(m.net, m.in - m.fix - m.flex - m.goal);
+  assert.equal(f.totals.in, 585e6); assert.equal(f.totals.fix, 323e6); assert.equal(f.totals.net, 22e6);
+  assert.deepEqual(f.months.filter((m) => m.tight).map((m) => m.ym), ['2027-01', '2027-08']);
+  assert.deepEqual(f.months.filter((m) => m.short).map((m) => m.ym), ['2027-01', '2027-08']);
+  assert.deepEqual(f.months.filter((m) => m.heavy).map((m) => m.ym), ['2027-08']);
+});
+test('AC-I13: cảnh báo T1 thiếu 5tr sau khi dùng số dư; T8 76tr, kế hoạch T2 27 · T3 11 · T4 8 · T5 11 · T6 11 · T7 8; không cảnh báo tháng khác', () => {
+  const f = forecast12({ store: FI, now: NOW27 });
+  assert.equal(f.warnings.length, 2);
+  const [a, b] = f.warnings;
+  assert.equal(a.ym, '2027-01'); assert.equal(a.shortfall, 15e6); assert.equal(a.fromBalance, 10e6); assert.equal(a.unfunded, 5e6); assert.deepEqual(a.plan, []);
+  assert.match(a.text, /^Tháng 1 thiếu ~5tr: Học phí Uyên \(48tr\) đến hạn 10\/1/);
+  assert.equal(b.ym, '2027-08'); assert.equal(b.shortfall, 76e6); assert.equal(b.fromBalance, 0); assert.equal(b.unfunded, 0);
+  assert.deepEqual(b.plan.map((p) => [p.ym.slice(5), p.amount / 1e6]), [['02', 27], ['03', 11], ['04', 8], ['05', 11], ['06', 11], ['07', 8]]);
+  assert.ok(Math.abs(b.perMonth - 12666667) <= 1000); assert.equal(b.slack, 4e6); assert.equal(b.close, true);
+  assert.deepEqual(b.causes.map((c) => c.amount / 1e6), [48, 18, 15]);
+  assert.match(b.text, /Tháng 8 cần ~101tr: .*thu nhập tháng 8 chỉ 45tr\. Nên để dành ~12,7tr\/tháng từ tháng 2 đến tháng 7/);
+  assert.equal(Math.round(f.bigFund.monthly / 1e5) / 10, 12.9); // (96 + 59) / 12
+});
+test('AC-I15: khoản thu đã khớp trong tháng không cộng lại vào dự báo', () => {
+  const d = clone(FI);
+  d.transactions.push(T({ type: 'thu', amount: 25e6, categoryId: 'luong', note: 'Lương', date: '2027-01-05', accountId: 'ngan-hang', incomeId: 'i-li', incomeDue: '2027-01-05' }));
+  const f = forecast12({ store: d, now: new Date(2027, 0, 6, 9) });
+  assert.equal(f.months[0].in, 45e6); // còn lương anh Tuấn 20 + thưởng chị 25
+  assert.equal(f.start, 35e6);
+  // dữ liệu cũ chưa có incomeId: ghi gần đúng số tiền ± 10 ngày cũng coi như đã nhận
+  const e = clone(FI); e.transactions.push(T({ type: 'thu', amount: 25e6, categoryId: 'luong', note: 'Lương', date: '2027-01-04', accountId: 'ngan-hang' }));
+  assert.equal(forecast12({ store: e, now: new Date(2027, 0, 6, 9) }).months[0].in, 45e6);
+  // hạn đã qua > 10 ngày chưa ghi → bỏ khỏi dự báo, báo "chưa ghi nhận"
+  const g = forecast12({ store: FI, now: new Date(2027, 0, 20, 9) });
+  assert.ok(g.missed.some((x) => x.id === 'i-li' && x.due === '2027-01-05'));
+  assert.equal(g.months[0].in, 20e6 + 25e6); // lương anh 10/1 (≤ 10 ngày, coi là sắp nhận) + thưởng 20/1
+});
+test('AC-I4: nguồn dao động 3tr (2–6tr): thận trọng dùng 2tr, thường dùng 3tr; lowCons trả kèm', () => {
+  const d = clone(FI);
+  d.profile.incomes.push({ id: 'i-ft', name: 'Làm thêm', incomeKind: 'lam-them', type: 'thu', memberId: 'me', amount: 3e6, variable: true, amountMin: 2e6, amountMax: 6e6, freq: 'month', interval: 1, day: 20, startDate: '2027-01-01' });
+  const n = forecast12({ store: d, now: NOW27 }), c = forecast12({ store: d, now: NOW27, scenario: 'than-trong' });
+  assert.equal(n.months[2].in, 48e6); assert.equal(c.months[2].in, 47e6);
+  assert.equal(c.months[2].flex, 16.5e6); // chi linh hoạt × 1,1
+  assert.ok(n.lowCons && n.lowCons.minBalance < Math.min(...n.months.map((m) => m.balance)));
+  assert.equal(c.lowCons, null);
+});
+test('forecast12: chi linh hoạt dự phòng budget → jars → none; mục tiêu có Recurring để dành không tính 2 lần', () => {
+  const d = clone(FI); d.transactions = [];
+  d.budgets = [{ id: 'b', scope: 'total', amount: 40e6, period: 'month' }];
+  let f = forecast12({ store: d, now: NOW27 });
+  assert.equal(f.flexSource, 'budget'); assert.equal(f.flexMonthly, Math.round(40e6 - f.favg));
+  d.budgets = []; d.formula = PRESET_FORMULAS.find((x) => x.id === 'preset-50-30-20');
+  f = forecast12({ store: d, now: NOW27 });
+  assert.equal(f.flexSource, 'jars'); assert.equal(f.flexMonthly, Math.round(48.75e6 * 0.8 - f.favg));
+  d.formula = null;
+  f = forecast12({ store: d, now: NOW27 });
+  assert.equal(f.flexSource, 'none'); assert.equal(f.flexMonthly, 0);
+  d.recurrings.push({ id: 'r-sv', name: 'Để dành du học', type: 'chi', kind: 'saving', categoryId: 'tiet-kiem', amount: 5e6, freq: 'month', day: 5, startDate: '2027-01-01', goalId: 'g-duhoc' });
+  f = forecast12({ store: d, now: NOW27 });
+  assert.equal(f.months[1].goal, 0); assert.equal(f.months[1].fix, 19e6);
+});
+test('monthlyIncome tính đều cho dữ liệu thuần: thưởng theo năm không cộng thẳng (G3); cashflow đọc nguồn thu mọi tần suất', () => {
+  const d = clone(FI); delete d.settings.monthlyIncome;
+  const b = benchmarks({ store: d, now: NOW27 });
+  assert.ok(b); // không vỡ
+  const cf = cashflow({ store: d, now: new Date(2027, 0, 15, 9) });
+  assert.ok(cf.events.some((e) => e.incomeId === 'i-tet-li' && e.due === '2027-01-20' && e.amount === 25e6));
+  assert.ok(cf.events.some((e) => e.incomeId === 'i-tet-tuan' && e.due === '2027-02-01'));
+  assert.ok(cf.events.some((e) => e.recurringId === 'r-gop' && e.due === '2027-01-25'));
+});
 console.log('v2: fixture Gói A (nếu có)');
 const FX = new URL('./fixtures/state-v2.json', import.meta.url);
 if (existsSync(FX)) {
