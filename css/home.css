@@ -515,3 +515,28 @@ button.cap-limit:active { background: var(--surface-2); }
 .cap-mat__choices { display: grid; gap: var(--sp-2); }
 .cap-mat__gain { display: grid; gap: var(--sp-2); }
 .cap-mat__gain[hidden] { display: none; }
+
+/* Trang chủ V2: thẻ chia thu thêm, quá hạn chưa về, sheet sửa phần chia (INCOME_V2_CB_SPEC §2.4, §5) */
+.home-wf { display: grid; gap: var(--sp-2); }
+.home-wf__t { display: flex; align-items: flex-start; gap: var(--sp-2); margin: 0; font-size: 15px; line-height: 1.4; color: var(--ink); }
+.home-wf__t b { font-weight: var(--fw-semibold); color: var(--income-ink); white-space: nowrap; }
+.home-wf__ic { flex: none; width: 28px; height: 28px; margin-top: -3px; display: grid; place-items: center; border-radius: 50%; background: var(--accent-50, var(--warn-50)); font-size: 16px; }
+.home-wf__s { margin: 0 0 0 36px; font-size: var(--fs-sm); color: var(--ink-2); line-height: 1.45; }
+.home-wf__acts { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin: var(--sp-1) 0 0 36px; }
+.home-wf__more { margin: 0 0 0 36px; font-size: var(--fs-xs); color: var(--ink-3); }
+.home-hero__wf { font-weight: var(--fw-regular, 400); opacity: .85; }
+.home-mp__split { font-size: var(--fs-xs); color: var(--ink-3); font-weight: var(--fw-regular, 400); white-space: nowrap; }
+.home-due__row--late { align-items: flex-start; }
+.home-due__acts { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-2); margin-top: var(--sp-2); }
+.home-wfe { display: grid; gap: var(--sp-3); }
+.home-wfe__lead { margin: 0; font-size: var(--fs-md); color: var(--ink-2); }
+.home-wfe__lead b { color: var(--income-ink); }
+.home-wfe__list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-2); }
+.home-wfe__row { display: grid; grid-template-columns: minmax(0, 1fr) 132px; gap: var(--sp-2); align-items: center; }
+.home-wfe__lbl { display: grid; gap: 2px; font-size: var(--fs-sm); color: var(--ink); }
+.home-wfe__lbl small { font-size: var(--fs-xs); color: var(--ink-3); line-height: 1.35; }
+.home-wfe__in .input { text-align: right; font-variant-numeric: tabular-nums; }
+.home-wfe__sum { margin: 0; font-size: var(--fs-sm); color: var(--ink-2); text-align: right; }
+.home-wfe__sum.is-off { color: var(--warn-ink); font-weight: var(--fw-medium); }
+.home-wf { margin-top: var(--sp-4); }
+.home-hero__wf { flex-basis: 100%; font-size: var(--fs-xs); opacity: .8; }

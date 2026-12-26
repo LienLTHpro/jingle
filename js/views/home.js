@@ -1,7 +1,7 @@
 // Trang chủ bản 2 (docs/PRODUCT_V2.md 8.2): thoáng — hôm nay tiêu được bao nhiêu, mic, việc sắp đến hạn,
 // 1 gợi ý duy nhất, 3 khoản gần đây, các hũ thu gọn 1 dòng. Không hiện khối rỗng.
 import { money, moneyShort, dateLabel, greeting, monthLabel, escapeHTML } from '../format.js';
-import { upcomingOf, monthPlanOf, forecastOf, warningText, shownWarnings } from './reports.js';
+import { upcomingOf, monthPlanOf, warningText, cautiousOf, inSplit, isBaseSrc } from './reports.js';
 import { marketTeaser } from './market.js';
 
 const WD = ['Chủ nhật', 'Thứ 2', 'Thứ 3', 'Thứ 4', 'Thứ 5', 'Thứ 6', 'Thứ 7'];
@@ -49,8 +49,17 @@ export function render(root, ctx) {
     const f = store.activeFormula();
     const jars = (f?.buckets || []).reduce((a, b) => a + (sum.byBucket[b.id]?.limit || 0), 0);
     if (jars) return { limit: jars, kind: 'hạn mức' };
-    const inc = has(store, 'monthlyIncome') ? store.monthlyIncome() : Number(s.monthlyIncome) || 0;
+    // V2 §2.5: ngân sách hằng tháng chỉ dựa thu nhập nền (thưởng, thu thêm không vào)
+    const inc = baseIncome();
     return inc ? { limit: inc, kind: 'thu nhập' } : { limit: 0, kind: null };
+  }
+  function baseIncome() {
+    const s = store.settings();
+    try {
+      if (has(store, 'incomeBase')) return Number(store.incomeBase()) || 0;
+      if (has(store, 'monthlyIncome')) return Number(store.monthlyIncome({ mode: 'base' })) || 0;
+    } catch { /* bỏ qua */ }
+    return Number(s.monthlyIncome) || 0;
   }
   /** Định kỳ chi chưa trả từ hôm nay tới cuối tháng (trừ trước khỏi tiền tiêu được). */
   function unpaidRest(now) {
@@ -125,7 +134,12 @@ export function render(root, ctx) {
     const daysBefore = Number(s.reminders?.daysBefore ?? 2);
     let upcoming = [];
     try { upcoming = upcomingOf(store, { days: daysBefore, now }); } catch (e) { console.warn(e); }
+    // V2 §3.3–3.4: thưởng/cổ tức quá hạn chưa về, sổ tiết kiệm sắp đáo hạn — đứng đầu "Sắp đến hạn"
+    const extraDue = [...overdueIncomeRows(now), ...maturityRows(now)];
+    upcoming = [...extraDue, ...upcoming.filter((u) => !extraDue.some((x) => x.kind === 'late-in' && x.source.id === u.source.id && x.due === u.due))];
     const overdue = upcoming.filter((u) => u.status === 'qua-han' || u.status === 'tre').length;
+    // V2 §2.4: thu thêm (thưởng, lãi, cổ tức…) chưa chia → thẻ gợi ý chia thay chỗ thẻ "Tháng này"
+    const wfs = isNew ? [] : windfallsOf(ym, now);
     try { if ('setAppBadge' in navigator) { if (overdue) navigator.setAppBadge(overdue); else navigator.clearAppBadge?.(); } } catch { /* bỏ qua */ }
 
     const tip = isNew || !allTx.length ? null : pickTip(now, sum);
@@ -143,7 +157,7 @@ export function render(root, ctx) {
         <a class="icon-btn" href="#/settings" aria-label="Cài đặt">${ui.icon('settings', 22)}</a>
       </header>
 
-      ${isNew ? '' : heroHTML({ ym, sum, plan })}
+      ${isNew ? '' : heroHTML({ ym, sum, plan, wfs })}
 
       <section class="home-quick" aria-label="Ghi nhanh">
         <button class="home-mic" data-cap="voice">
@@ -163,10 +177,10 @@ export function render(root, ctx) {
       <section class="home-sec-wrap" aria-label="Sắp đến hạn">
         <div class="home-sec"><h2 class="section-title">Sắp đến hạn</h2>
           ${upcoming.length >= 3 ? `<a class="home-link" href="#/recurring">Xem tất cả (${upcoming.length}) ${ui.icon('chevron', 14)}</a>` : ''}</div>
-        <div class="card card--flush home-due"><ul class="list">${upcoming.slice(0, 2).map(dueHTML).join('')}</ul></div>
+        <div class="card card--flush home-due"><ul class="list">${upcoming.slice(0, 2).map((u) => (u.kind === 'late-in' ? lateHTML(u) : u.kind === 'maturity' ? maturityHTML(u) : dueHTML(u))).join('')}</ul></div>
       </section>` : ''}
 
-      ${isNew ? '' : monthCardHTML(ym, now)}
+      ${isNew ? '' : wfs.length ? windfallHTML(wfs) : monthCardHTML(ym, now)}
 
       ${tip ? tipHTML(tip) : ''}
 
@@ -192,6 +206,13 @@ export function render(root, ctx) {
     root.querySelector('[data-hero]')?.addEventListener('click', (e) => { if (!e.target.closest('a')) ctx.navigate('reports'); });
     root.querySelectorAll('[data-paid]').forEach((b) => b.addEventListener('click', () => (b.dataset.in ? markReceived(b.dataset.paid, b.dataset.due) : markPaid(b.dataset.paid, b.dataset.due))));
     root.querySelectorAll('[data-more]').forEach((b) => b.addEventListener('click', () => (b.dataset.in ? incomeMenu(b.dataset.more, b.dataset.due) : dueMenu(b.dataset.more, b.dataset.due))));
+    root.querySelectorAll('[data-late]').forEach((b) => b.addEventListener('click', () => lateAction(b.dataset.late, b.dataset.id, b.dataset.due)));
+    root.querySelectorAll('[data-mature]').forEach((b) => b.addEventListener('click', async () => {
+      try { (await import('./capture.js')).openMaturity(ctx, b.dataset.mature); } catch (e) { console.error(e); }
+    }));
+    root.querySelector('[data-wf-ok]')?.addEventListener('click', () => allocate(wfs[0], wfs[0].suggested));
+    root.querySelector('[data-wf-edit]')?.addEventListener('click', () => editAllocation(wfs[0]));
+    root.querySelector('[data-wf-later]')?.addEventListener('click', () => deferWf(wfs[0]));
     root.querySelector('[data-tip-close]')?.addEventListener('click', (e) => {
       const k = e.currentTarget.dataset.tipClose;
       if (has(store, 'snooze')) store.snooze(k, 7);
@@ -246,12 +267,16 @@ export function render(root, ctx) {
     return `<div class="banner ${err ? 'banner--danger' : 'banner--warn'} home-strip" role="alert"><span class="banner__msg">${escapeHTML(text)}</span><a class="banner__action" href="#/settings?backup=1">Sao lưu ngay</a></div>`;
   }
 
-  function heroHTML({ ym, sum, plan }) {
+  function heroHTML({ ym, sum, plan, wfs = [] }) {
     const saved = Number(sum.saved) || 0;
     const income = Number(plan.incomeLogged ?? sum.income) || 0;
+    // V2 §5: thu thêm chưa chia không cộng vào "có thể tiêu", chỉ ghi chú ở chân thẻ
+    const wfTotal = wfs.reduce((a, w) => a + (Number(w.amount) || 0), 0);
+    const wfWord = wfs.length && wfs.every((w) => w.group === 'thuong') ? 'thưởng' : 'thu thêm';
     const foot = income || saved ? `<div class="home-hero__foot">
         ${income ? `<span class="home-hero__in"><span class="home-hero__dot"></span>Thu tháng này <b class="money">${money(income, { sign: true })}</b></span>` : ''}
         ${saved ? `<span class="home-hero__save">Để dành <b class="money">→${moneyShort(saved)}</b></span>` : ''}
+        ${wfTotal ? `<span class="home-hero__wf">Gồm ${wfWord} ${moneyShort(wfTotal)} chưa chia, chưa tính vào tiền tiêu</span>` : ''}
       </div>` : '';
     // Chưa đủ dữ liệu (chưa có thu nhập và < 3 khoản)
     if (plan.enoughData === false) {
@@ -368,15 +393,26 @@ export function render(root, ctx) {
     if (!p || (!p.incomeExpected && !p.fixedExpected && !p.incomeReceived)) return '';
     let warn = null;
     try {
-      const fc = forecastOf(store, now);
+      // cảnh báo luôn theo kịch bản Thận trọng (kể cả khi thưởng không về)
+      const { fc, warnings } = cautiousOf(store, now);
       const limit = fc.months[Math.min(3, fc.months.length - 1)]?.ym;
-      const w = shownWarnings(fc).find((x) => x.ym <= limit);
+      const w = warnings.find((x) => x.ym <= limit);
       if (w) warn = warningText(w, fc).short;
     } catch (e) { console.warn('forecast', e); }
-    const line = (label, total, done, doneLabel, kind) => {
+    // V2 §2.5: "Thu tháng 1 dự kiến 94tr (nền 45tr + thêm 49tr)" — store.monthIncome hoặc tách từ kế hoạch tháng
+    let mi = null;
+    if (has(store, 'monthIncome')) { try { mi = store.monthIncome(ym, { scenario: 'thuong' }); } catch (e) { console.warn('monthIncome', e); } }
+    if (!mi) {
+      const ev = (p.items || []).filter((i) => i.kind === 'in').map((i) => ({ kind: 'in', amount: i.amount, source: i.source }));
+      const sp = inSplit(store, { in: p.incomeExpected, events: ev });
+      mi = { base: sp.base, extra: sp.extra, expected: p.incomeExpected, received: p.incomeReceived };
+    }
+    const inExp = Number(mi.expected ?? p.incomeExpected) || 0, inGot = Number(mi.received ?? p.incomeReceived) || 0;
+    const inSub = Number(mi.extra) > 0 ? ` <span class="home-mp__split">(nền ${moneyShort(mi.base)} + thêm ${moneyShort(mi.extra)})</span>` : '';
+    const line = (label, total, done, doneLabel, kind, sub = '') => {
       const pct = total > 0 ? Math.min(100, (done / total) * 100) : done > 0 ? 100 : 0;
       return `<div class="home-mp__row home-mp__row--${kind}">
-        <p class="home-mp__line"><span class="home-mp__label">${label} <b class="home-mp__val money">${moneyShort(total)}</b></span>
+        <p class="home-mp__line"><span class="home-mp__label">${label} <b class="home-mp__val money">${moneyShort(total)}</b>${sub}</span>
           <span class="home-mp__sub">${doneLabel} <span class="money">${moneyShort(done)}</span></span></p>
         <div class="home-mp__bar" role="progressbar" aria-label="${escapeHTML(`${label} ${moneyShort(total)}, ${doneLabel} ${moneyShort(done)}`)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(pct)}"><span style="width:${pct}%"></span></div>
       </div>`;
@@ -385,11 +421,272 @@ export function render(root, ctx) {
       <div class="home-sec"><h2 class="section-title">Tháng này dự kiến</h2>
         <a class="home-link" href="#/reports?dim=forecast">12 tháng tới ${ui.icon('chevron', 14)}</a></div>
       <div class="card home-mp">
-        ${line('Thu dự kiến', p.incomeExpected, p.incomeReceived, 'đã nhận', 'in')}
+        ${line('Thu dự kiến', inExp, inGot, 'đã nhận', 'in', inSub)}
         ${line('Cố định', p.fixedExpected, p.fixedPaid, 'đã trả', 'out')}
         ${warn ? `<a class="home-mp__warn" href="#/reports?dim=forecast"><span class="home-mp__warnic" aria-hidden="true">!</span><span>${escapeHTML(warn)}</span>${ui.icon('chevron', 14)}</a>` : ''}
       </div>
     </section>`;
+  }
+
+  // ---------------------------------------------------------------- Thu nhập V2: quá hạn chưa về, sổ đáo hạn (§3.3, §3.4)
+  const MONTHS_VN = (due) => `T${Number(due.slice(5, 7))}`;
+  function overdueIncomeRows(now) {
+    if (!has(store, 'overdueIncomes')) return [];
+    try {
+      return (store.overdueIncomes({ now }) || []).slice(0, 2).map((o) => ({ kind: 'late-in', source: o.income, due: o.due, days: o.days, amount: Number(o.amount ?? o.income?.amount) || 0, status: 'tre' }));
+    } catch (e) { console.warn('overdueIncomes', e); return []; }
+  }
+  function maturityOfAsset(a) {
+    if (has(store, 'maturityOf')) { try { const m = store.maturityOf(a); if (m) return m; } catch { /* bỏ qua */ } }
+    if (a.maturityDate) return a.maturityDate;
+    if (!a.openDate || !a.termMonths) return null;
+    const [y, m, d] = a.openDate.split('-').map(Number);
+    const t = new Date(y, m - 1 + Number(a.termMonths), 1);
+    return ymd(new Date(t.getFullYear(), t.getMonth(), Math.min(d, new Date(t.getFullYear(), t.getMonth() + 1, 0).getDate())));
+  }
+  function maturityRows(now) {
+    if (!has(store, 'assets')) return [];
+    const today = ymd(now);
+    const out = [];
+    for (const a of store.assets() || []) {
+      if (!a || a.kind !== 'tien-gui-co-ky-han' || a.closed || !(Number(a.value) > 0)) continue;
+      const m = maturityOfAsset(a); if (!m) continue;
+      const days = Math.round((new Date(m) - new Date(today)) / 864e5);
+      if (days > 7 || days < -10) continue;
+      let interest = 0;
+      if (has(store, 'savingsInterest')) { try { interest = Number(store.savingsInterest(a)) || 0; } catch { /* bỏ qua */ } }
+      if (!interest && a.ratePct && a.termMonths) interest = Math.round(a.value * a.ratePct / 100 * a.termMonths / 12 / 1000) * 1000;
+      out.push({ kind: 'maturity', source: a, due: m, daysLeft: days, amount: interest, status: days < 0 ? 'tre' : 'sap-den' });
+    }
+    return out;
+  }
+  function lateHTML(u) {
+    const inc = u.source || {};
+    return `<li class="home-due__row home-due__row--late is-in">
+      <span class="row__icon home-row__icon--thu" aria-hidden="true">${escapeHTML(inc.icon || INCOME_ICON[inc.incomeKind] || '🎁')}</span>
+      <span class="row__main"><span class="row__title">${escapeHTML(inc.name || 'Khoản thu')} (${MONTHS_VN(u.due)}) chưa về?</span>
+        <span class="row__sub"><span class="money amt-thu">+${moneyShort(u.amount)}</span> · <span class="home-due__when">dự kiến ${Number(u.due.slice(8))}/${Number(u.due.slice(5, 7))}</span></span>
+        <span class="home-due__acts" role="group" aria-label="${escapeHTML(inc.name || '')}">
+          <button type="button" class="btn btn--soft btn--sm" data-late="got" data-id="${escapeHTML(inc.id)}" data-due="${u.due}">Đã nhận</button>
+          <button type="button" class="btn btn--outline btn--sm" data-late="shift" data-id="${escapeHTML(inc.id)}" data-due="${u.due}">Lùi 1 tháng</button>
+          <button type="button" class="btn btn--ghost btn--sm" data-late="skip" data-id="${escapeHTML(inc.id)}" data-due="${u.due}">Kỳ này không có</button></span></span>
+    </li>`;
+  }
+  function maturityHTML(u) {
+    const a = u.source;
+    const name = a.name || (a.bank ? `Sổ ${a.bank}` : 'Sổ tiết kiệm');
+    const when = u.daysLeft < 0 ? `đã đến hạn ${-u.daysLeft} ngày` : u.daysLeft === 0 ? 'hôm nay' : `còn ${u.daysLeft} ngày`;
+    return `<li class="home-due__row is-in">
+      <span class="row__icon home-row__icon--thu" aria-hidden="true">🏦</span>
+      <span class="row__main"><span class="row__title">${escapeHTML(name)} đáo hạn ${Number(u.due.slice(8))}/${Number(u.due.slice(5, 7))}</span>
+        <span class="row__sub">${u.amount ? `lãi ~<span class="money amt-thu">${moneyShort(u.amount)}</span> · ` : ''}<span class="home-due__when">${when}</span></span></span>
+      <button class="btn btn--soft btn--sm home-due__paid" data-mature="${escapeHTML(a.id)}">Đã nhận</button>
+    </li>`;
+  }
+  function lastDayNextMonth(due) {
+    const [y, m] = due.split('-').map(Number);
+    return ymd(new Date(y, m + 1, 0));
+  }
+  function lateAction(act, id, due) {
+    const inc = incomeById(id); if (!inc) return;
+    if (act === 'got') { markReceived(id, due); return; }
+    if (act === 'shift') {
+      const nd = lastDayNextMonth(due);
+      if (has(store, 'shiftIncomeDue')) store.shiftIncomeDue(id, due, nd);
+      else patchIncome(id, { shifted: { ...(inc.shifted || {}), [due]: nd } });
+      ui.toast(`Đã lùi sang ${Number(nd.slice(8))}/${Number(nd.slice(5, 7))}, dự báo dời theo`, { type: 'ok' });
+      return;
+    }
+    if (act === 'skip') {
+      const before = [...(inc.skipped || [])];
+      if (has(store, 'skipIncome')) store.skipIncome(id, due); else patchIncome(id, { skipped: [...before, due] });
+      ui.toast('Đã ghi: kỳ này không có', { action: 'Hoàn tác', onAction: () => { if (has(store, 'saveIncome')) store.saveIncome({ id, skipped: before }); else patchIncome(id, { skipped: before }); } });
+    }
+  }
+
+  // ---------------------------------------------------------------- Thu nhập V2: thu thêm về → gợi ý chia (§2.4)
+  const BONUS_K = ['thuong', 'luong-13', 'thuong-tet', 'thuong-quy', 'thuong-nua-nam', 'thuong-kpi', 'thuong-du-an'];
+  const INVEST_K = ['lai-tiet-kiem', 'co-tuc', 'trai-phieu', 'lai-dau-tu', 'lai-co-tuc'];
+  const groupOfKind = (k) => (BONUS_K.includes(k) || k === 'hoa-hong' ? 'thuong' : INVEST_K.includes(k) ? 'dau-tu' : null);
+  /** Dự phòng khi store chưa có windfalls(): khoản thu tháng này là thu thêm, chưa chia, chưa hoãn. */
+  function windfallsFallback(ym) {
+    const today = ymd(new Date());
+    const txs = store.transactions({ from: `${ym}-01`, to: `${ym}-31` }) || [];
+    const out = [];
+    for (const t of txs) {
+      if (t.type !== 'thu' || t.settlesTxId || t.allocation) continue;
+      const inc = t.incomeId ? incomeById(t.incomeId) : null;
+      const k = inc?.incomeKind || t.incomeKindHint || null;
+      if (['hoa-hong', 'kinh-doanh', 'lam-them'].includes(k)) continue; // thu biến động hằng tháng: dưới ngưỡng thì không hỏi
+      const extra = t.extra === true || !!groupOfKind(t.incomeKindHint) || t.categoryId === 'dau-tu-thu' || (inc && !isBaseSrc(store, inc, today));
+      if (!extra) continue;
+      out.push({ tx: t, income: inc, amount: Number(t.amount) || 0, group: groupOfKind(k) });
+    }
+    return out;
+  }
+  function goalSavedOf(g) {
+    if (has(store, 'goalSaved')) { try { const v = store.goalSaved(g.id); return Number(typeof v === 'object' ? v?.saved ?? v?.amount : v) || 0; } catch { /* bỏ qua */ } }
+    return Number(g.savedAmount) || 0;
+  }
+  /** Dự phòng suggestAllocation (§2.4): khoản lớn sắp tới → 20% để tiêu → quỹ dự phòng → nợ lãi cao → mục tiêu → để dành chung. */
+  function suggestFallback(amount, now) {
+    const parts = [];
+    let R = amount;
+    try {
+      const { warnings } = cautiousOf(store, now);
+      const lim = ymd(new Date(now.getFullYear(), now.getMonth() + 3, 1)).slice(0, 7);
+      const S = warnings.filter((w) => w.ym < lim).reduce((a, w) => a + (Number(w.unfunded) || Math.max(0, w.shortfall - (w.fromBalance || 0))), 0);
+      if (S > 0) { const v = Math.min(S, R); parts.push({ key: 'big-fund', label: 'Quỹ khoản lớn', amount: v, reason: `Khoản lớn sắp tới còn thiếu ${moneyShort(S)}.` }); R -= v; }
+    } catch { /* bỏ qua */ }
+    const spend = Math.round((R * 0.2) / 1e5) * 1e5;
+    if (spend > 0) parts.push({ key: 'spend', label: 'Để tiêu', amount: spend, reason: 'Một phần để tiêu cho vui, cộng vào tiền tiêu tháng này.' });
+    let rest = R - spend;
+    const goals = has(store, 'goals') ? store.goals({ status: 'active' }) : [];
+    const em = goals.find((g) => g.type === 'quy-du-phong');
+    if (em && rest > 0) { const need = Math.max(0, (Number(em.targetAmount) || 0) - goalSavedOf(em)); const v = Math.min(need, rest); if (v > 0) { parts.push({ key: 'goal', label: 'Dự phòng', targetId: em.id, amount: v, reason: `Quỹ dự phòng còn thiếu ${moneyShort(need)}.` }); rest -= v; } }
+    for (const d of (has(store, 'debts') ? store.debts() : []).filter((x) => x.direction !== 'cho-vay' && Number(x.ratePct) >= 15)) {
+      if (rest <= 0) break; const v = Math.min(Number(d.balance) || 0, rest); if (v > 0) { parts.push({ key: 'debt', label: d.name, targetId: d.id, amount: v, reason: `Lãi ${String(d.ratePct).replace('.', ',')}%/năm, trả sớm đỡ tốn.` }); rest -= v; }
+    }
+    for (const g of goals.filter((x) => x !== em)) {
+      if (rest <= 0) break; const need = Math.max(0, (Number(g.targetAmount) || 0) - goalSavedOf(g)); const v = Math.min(need, rest);
+      if (v > 0) { parts.push({ key: 'goal', label: g.title, targetId: g.id, amount: v, reason: `Mục tiêu ưu tiên ${g.priority || ''} còn thiếu ${moneyShort(need)}.` }); rest -= v; }
+    }
+    if (rest > 0) parts.push({ key: 'account', label: 'Để dành chung', amount: rest, reason: 'Phần còn lại để dành chung.' });
+    return parts;
+  }
+  /** Gộp các khoản thu thêm cùng loại trong tháng (VD lương 13 của hai vợ chồng) thành một thẻ "+45tr". */
+  function groupWindfalls(list, now) {
+    const groups = new Map();
+    for (const w of list) {
+      const k = w.income?.incomeKind || w.tx.incomeKindHint || w.tx.categoryId || 'khac';
+      if (!groups.has(k)) groups.set(k, []);
+      groups.get(k).push(w);
+    }
+    return [...groups.values()].map((ws) => {
+      if (ws.length === 1) return ws[0];
+      const amount = ws.reduce((a, w) => a + w.amount, 0);
+      let suggested = null;
+      if (has(store, 'suggestAllocation')) { try { suggested = store.suggestAllocation(amount, { now }); } catch (e) { console.warn(e); } }
+      return { ...ws[0], amount, members: ws, suggested: suggested && suggested.length ? suggested : null };
+    });
+  }
+  function windfallsOf(ym, now) {
+    let list = null;
+    if (has(store, 'windfalls')) { try { list = store.windfalls({ ym, status: 'pending' }) || []; } catch (e) { console.warn('windfalls', e); } }
+    if (!list) list = windfallsFallback(ym);
+    return groupWindfalls(list.filter((w) => w && w.tx && Number(w.amount) > 0), now).map((w) => {
+      let suggested = w.suggested;
+      if (!Array.isArray(suggested) || !suggested.length) {
+        if (has(store, 'suggestAllocation')) { try { suggested = store.suggestAllocation(w.amount, { now }); } catch (e) { console.warn('suggestAllocation', e); } }
+        if (!Array.isArray(suggested) || !suggested.length) suggested = suggestFallback(w.amount, now);
+      }
+      const k = w.income?.incomeKind || w.tx.incomeKindHint;
+      return { ...w, suggested, group: w.group || groupOfKind(k) };
+    });
+  }
+  const SHORT_LABEL = { spend: 'Để tiêu', 'big-fund': 'Quỹ khoản lớn', account: 'Để dành chung' };
+  const partLabel = (p) => (p.key === 'spend' ? 'Để tiêu' : p.key === 'emergency' || /quỹ dự phòng/i.test(p.label || '') ? 'Dự phòng' : p.label || SHORT_LABEL[p.key] || 'Phần khác');
+  const KIND_NAME = { 'luong-13': 'Lương tháng 13', 'thuong-tet': 'Thưởng Tết', 'thuong-quy': 'Thưởng quý', 'thuong-nua-nam': 'Thưởng nửa năm', 'thuong-kpi': 'Thưởng KPI', 'thuong-du-an': 'Thưởng dự án', thuong: 'Thưởng', 'hoa-hong': 'Hoa hồng', 'lai-tiet-kiem': 'Lãi tiết kiệm', 'co-tuc': 'Cổ tức', 'trai-phieu': 'Lãi trái phiếu', 'lai-dau-tu': 'Lãi đầu tư' };
+  function wfName(w) {
+    const k = w.income?.incomeKind || w.tx.incomeKindHint;
+    const n = (w.members && KIND_NAME[k]) || w.income?.name || w.tx.note || store.category(w.tx.categoryId)?.name || 'Khoản thu thêm';
+    return n.charAt(0).toUpperCase() + n.slice(1);
+  }
+  function windfallHTML(wfs) {
+    const w = wfs[0];
+    const parts = (w.suggested || []).filter((p) => p.amount > 0);
+    return `<section class="card home-wf" aria-label="Thu thêm chưa chia">
+      <p class="home-wf__t"><span class="home-wf__ic" aria-hidden="true">🎁</span><span>${escapeHTML(wfName(w))} về <b class="money">+${moneyShort(w.amount)}</b>. Chia thế nào?</span></p>
+      ${parts.length ? `<p class="home-wf__s">${parts.map((p) => `${escapeHTML(partLabel(p))} ${moneyShort(p.amount)}`).join(' · ')}</p>` : ''}
+      <div class="home-wf__acts">
+        <button type="button" class="btn btn--soft btn--sm" data-wf-ok>Chia như gợi ý</button>
+        <button type="button" class="btn btn--outline btn--sm" data-wf-edit>Sửa</button>
+        <button type="button" class="btn btn--ghost btn--sm" data-wf-later>Để sau</button>
+      </div>
+      ${wfs.length > 1 ? `<p class="home-wf__more">Còn ${wfs.length - 1} khoản thu thêm khác chưa chia</p>` : ''}
+    </section>`;
+  }
+  function savingsAccountId() {
+    const a = (has(store, 'accounts') ? store.accounts() : []).find((x) => x.kind === 'tiet-kiem');
+    return a?.id || null;
+  }
+  /** Chia phần gợi ý cho từng giao dịch của nhóm theo thứ tự (mỗi giao dịch nhận đúng bằng số tiền của nó). */
+  function spreadParts(ws, parts) {
+    const queue = parts.map((p) => ({ ...p, left: Number(p.amount) || 0 }));
+    return ws.map((w) => {
+      let need = w.amount; const mine = [];
+      for (const q of queue) {
+        if (need <= 0) break; if (q.left <= 0) continue;
+        const v = Math.min(q.left, need); q.left -= v; need -= v;
+        const { left, ...rest } = q; mine.push({ ...rest, amount: v });
+      }
+      return [w, mine];
+    });
+  }
+  function allocate(w, parts) {
+    const ps0 = (parts || []).filter((p) => Number(p.amount) > 0);
+    if (!ps0.length) return;
+    if (w.members && w.members.length > 1) {
+      const spendAll = ps0.filter((p) => p.key === 'spend').reduce((a, p) => a + Number(p.amount), 0);
+      spreadParts(w.members, ps0).forEach(([m, mine]) => allocateOne(m, mine));
+      ui.vibrate(15);
+      ui.toast(spendAll ? `Đã chia. Tháng này có thêm ${moneyShort(spendAll)} để tiêu` : 'Đã chia', { type: 'ok' });
+      return;
+    }
+    allocateOne(w, ps0);
+    const spend = ps0.filter((p) => p.key === 'spend').reduce((a, p) => a + Number(p.amount), 0);
+    ui.vibrate(15);
+    ui.toast(spend ? `Đã chia. Tháng này có thêm ${moneyShort(spend)} để tiêu` : 'Đã chia', { type: 'ok' });
+  }
+  function allocateOne(w, parts) {
+    const ps = (parts || []).filter((p) => Number(p.amount) > 0);
+    if (!ps.length) return;
+    let made = [];
+    if (has(store, 'allocateWindfall')) {
+      try { made = store.allocateWindfall(w.tx.id, ps) || []; } catch (e) { console.warn(e); ui.toast('Chưa chia được, bạn thử lại nhé', { type: 'err' }); return; }
+    } else {
+      // dự phòng: mỗi phần mục tiêu là một khoản để dành; phần còn lại chuyển sang ví tiết kiệm (nếu có)
+      const sav = savingsAccountId();
+      for (const p of ps) {
+        if (p.key === 'spend') continue;
+        try {
+          if (p.key === 'goal' && p.targetId) made.push(store.addTransaction({ type: 'de-danh', amount: p.amount, goalId: p.targetId, fromTxId: w.tx.id, note: `Chia từ ${wfName(w).toLowerCase()}`, date: ymd(new Date()), accountId: w.tx.accountId }, { learn: false }));
+          else if (sav && w.tx.accountId && sav !== w.tx.accountId) made.push(store.transfer({ fromId: w.tx.accountId, toId: sav, amount: p.amount, date: ymd(new Date()), note: `${partLabel(p)} · chia từ ${wfName(w).toLowerCase()}` }));
+        } catch (e) { console.warn(e); }
+      }
+      try { store.updateTransaction(w.tx.id, { allocation: { parts: ps.map((p) => ({ to: p.key, id: p.targetId || null, amount: p.amount })), at: new Date().toISOString() } }, { learn: false }); } catch (e) { console.warn(e); }
+    }
+  }
+  function deferWf(w) {
+    for (const m of w.members || [w]) {
+      if (has(store, 'deferWindfall')) { try { store.deferWindfall(m.tx.id); } catch (e) { console.warn(e); } }
+      else { try { store.updateTransaction(m.tx.id, { allocation: { deferred: true, at: new Date().toISOString() } }, { learn: false }); } catch (e) { console.warn(e); } }
+    }
+    ui.toast('Để sau nhé. Tiền vẫn nằm trong ví, chưa cộng vào tiền tiêu.');
+  }
+  function editAllocation(w) {
+    const parts = (w.suggested || []).map((p) => ({ ...p }));
+    const box = document.createElement('div');
+    box.className = 'home-wfe';
+    box.innerHTML = `<p class="home-wfe__lead">${escapeHTML(wfName(w))} <b class="money">+${money(w.amount)}</b></p>
+      <ul class="home-wfe__list">${parts.map((p, i) => `<li class="home-wfe__row"><label class="home-wfe__lbl" for="wfe-${i}"><b>${escapeHTML(partLabel(p))}</b>${p.reason ? `<small>${escapeHTML(p.reason)}</small>` : ''}</label>
+        <span class="money-box home-wfe__in"><input class="input" id="wfe-${i}" data-i="${i}" value="${p.amount ? new Intl.NumberFormat('vi-VN').format(p.amount) : ''}"></span></li>`).join('')}</ul>
+      <p class="home-wfe__sum" data-sum aria-live="polite"></p>
+      <button type="button" class="btn btn--primary btn--block" data-wfe-ok>Chia</button>`;
+    const sh = ui.sheet({ title: 'Chia thế nào?', content: box });
+    const sumEl = box.querySelector('[data-sum]'), ok = box.querySelector('[data-wfe-ok]');
+    const paint = () => {
+      const tot = parts.reduce((a, p) => a + (Number(p.amount) || 0), 0);
+      const diff = w.amount - tot;
+      sumEl.textContent = diff === 0 ? `Đủ ${moneyShort(w.amount)}` : diff > 0 ? `Còn ${moneyShort(diff)} chưa chia` : `Vượt ${moneyShort(-diff)}`;
+      sumEl.classList.toggle('is-off', diff !== 0);
+      ok.disabled = diff !== 0;
+    };
+    import('../money-input.js').then(({ attachMoneyInput }) => {
+      box.querySelectorAll('input[data-i]').forEach((inp) => attachMoneyInput(inp, { tools: false, reading: false, onChange: (n) => { parts[Number(inp.dataset.i)].amount = n || 0; paint(); } }));
+    }).catch(() => {});
+    paint();
+    ok.addEventListener('click', () => { sh.close(); allocate(w, parts); });
   }
 
   async function markPaid(id, due) {
