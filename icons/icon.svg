@@ -1,16 +1,19 @@
-<!-- Jingle app icon v4 "Rừng đêm": nền xanh rừng tối (#0F5240 → #0B3B2E → #072A20), chữ j neon bạc hà #3EF0C0 có quầng sáng, dấu chấm là đồng xu vàng #FFC83D đang leng keng. -->
+<!-- Kipi app icon (bản 2.3) "Rừng đêm": nền xanh rừng tối, đỉnh sáng hơn (#17775C → #0E4A3A → #0A3528), viền trong neon mảnh để không mất mép trên hình nền tối; chữ k neon bạc hà #3EF0C0 có quầng sáng, đầu nét chéo trên là đồng xu vàng #FFC83D đang leng keng (Kipi = keep, giữ tiền). -->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512"><defs>
 <linearGradient id="deep" x1="0" y1="0" x2=".85" y2="1">
-  <stop offset="0" stop-color="#0F5240"/><stop offset=".55" stop-color="#0B3B2E"/><stop offset="1" stop-color="#072A20"/>
+  <stop offset="0" stop-color="#17775C"/><stop offset=".5" stop-color="#0E4A3A"/><stop offset="1" stop-color="#0A3528"/>
 </linearGradient>
-<radialGradient id="sheen" cx=".18" cy=".08" r=".75">
-  <stop offset="0" stop-color="#fff" stop-opacity=".10"/><stop offset=".6" stop-color="#fff" stop-opacity="0"/>
+<radialGradient id="sheen" cx=".18" cy=".06" r=".8">
+  <stop offset="0" stop-color="#fff" stop-opacity=".14"/><stop offset=".6" stop-color="#fff" stop-opacity="0"/>
 </radialGradient>
-<radialGradient id="goldGlow" cx=".72" cy=".2" r=".55">
-  <stop offset="0" stop-color="#FFC83D" stop-opacity=".10"/><stop offset="1" stop-color="#FFC83D" stop-opacity="0"/>
+<radialGradient id="goldGlow" cx=".74" cy=".24" r=".55">
+  <stop offset="0" stop-color="#FFC83D" stop-opacity=".14"/><stop offset="1" stop-color="#FFC83D" stop-opacity="0"/>
 </radialGradient>
-<linearGradient id="neon" x1="0" y1="0" x2="0" y2="1">
-  <stop offset="0" stop-color="#7DFFDC"/><stop offset=".45" stop-color="#3EF0C0"/><stop offset="1" stop-color="#14D9A6"/>
+<linearGradient id="neon" gradientUnits="userSpaceOnUse" x1="0" y1="90" x2="0" y2="430">
+  <stop offset="0" stop-color="#8CFFE0"/><stop offset=".45" stop-color="#3EF0C0"/><stop offset="1" stop-color="#14D9A6"/>
+</linearGradient>
+<linearGradient id="neonD" gradientUnits="userSpaceOnUse" x1="120" y1="100" x2="420" y2="420">
+  <stop offset="0" stop-color="#8CFFE0"/><stop offset=".5" stop-color="#3EF0C0"/><stop offset="1" stop-color="#14D9A6"/>
 </linearGradient>
 <linearGradient id="coinFace" x1=".2" y1="0" x2=".8" y2="1">
   <stop offset="0" stop-color="#FFE68A"/><stop offset=".45" stop-color="#FFC83D"/><stop offset="1" stop-color="#F5A524"/>
@@ -18,6 +21,6 @@
 <linearGradient id="coinInner" x1=".8" y1="1" x2=".2" y2="0">
   <stop offset="0" stop-color="#FFE07A"/><stop offset="1" stop-color="#FFBE2E"/>
 </linearGradient>
-<filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="11"/></filter>
+<filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="10"/></filter>
 <filter id="glowGold" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="14"/></filter>
-</defs><clipPath id="sq"><rect width="512" height="512" rx="115"/></clipPath><g clip-path="url(#sq)"><rect width="512" height="512" fill="url(#deep)"/><rect width="512" height="512" fill="url(#goldGlow)"/><rect width="512" height="512" fill="url(#sheen)"/><g><g transform="translate(256 248) scale(0.78) translate(-256 -256)"><circle cx="252" cy="150" r="123.9" fill="#FFC83D" opacity=".30" filter="url(#glowGold)"/><path d="M252 331.0V389.0c0 54-36 84-90 84-15 0-28-2-41-8" fill="none" stroke="#3EF0C0" stroke-opacity="0.4" stroke-width="88" stroke-linecap="round" filter="url(#glow)"/><path d="M252 331.0V389.0c0 54-36 84-90 84-15 0-28-2-41-8" fill="none" stroke="url(#neon)" stroke-width="82" stroke-linecap="round" stroke-linejoin="round"/><circle cx="252" cy="155" r="118" fill="#C9770F"/><circle cx="252" cy="150" r="117" fill="url(#coinFace)"/><circle cx="252" cy="150" r="80.2" fill="url(#coinInner)" stroke="#EFA21F" stroke-width="8.3"/><path d="M185.9 114.6 A75.5 75.5 0 0 1 230.8 76.8" fill="none" stroke="#fff" stroke-opacity=".9" stroke-width="13.0" stroke-linecap="round"/><path d="M375.0 60.7 A152 152 0 0 1 396.6 197.0" fill="none" stroke="#FFC83D" stroke-opacity="1" stroke-width="22" stroke-linecap="round"/><path d="M411.4 54.2 A186 186 0 0 1 433.2 191.8" fill="none" stroke="#FFC83D" stroke-opacity="0.8" stroke-width="18" stroke-linecap="round"/></g></g></g><rect x="3" y="3" width="506" height="506" rx="112" fill="none" stroke="#fff" stroke-opacity=".10" stroke-width="6"/></svg>
+</defs><clipPath id="sq"><rect width="512" height="512" rx="115"/></clipPath><g clip-path="url(#sq)"><rect width="512" height="512" fill="url(#deep)"/><rect width="512" height="512" fill="url(#goldGlow)"/><rect width="512" height="512" fill="url(#sheen)"/><g transform="translate(256 256) scale(0.86) translate(-256 -256)"><path d="M178 112V398" fill="none" stroke="#3EF0C0" stroke-opacity="0.42" stroke-width="80" stroke-linecap="round" stroke-linejoin="round" filter="url(#glow)"/><path d="M178 112V398" fill="none" stroke="url(#neon)" stroke-width="74" stroke-linecap="round" stroke-linejoin="round"/><path d="M196 290L262 238" fill="none" stroke="#3EF0C0" stroke-opacity="0.42" stroke-width="80" stroke-linecap="round" stroke-linejoin="round" filter="url(#glow)"/><path d="M196 290L262 238" fill="none" stroke="url(#neonD)" stroke-width="74" stroke-linecap="round" stroke-linejoin="round"/><path d="M232 270L338 398" fill="none" stroke="#3EF0C0" stroke-opacity="0.42" stroke-width="80" stroke-linecap="round" stroke-linejoin="round" filter="url(#glow)"/><path d="M232 270L338 398" fill="none" stroke="url(#neonD)" stroke-width="74" stroke-linecap="round" stroke-linejoin="round"/><circle cx="318" cy="182" r="91.2" fill="#FFC83D" opacity=".30" filter="url(#glowGold)"/><circle cx="318" cy="185.9" r="86" fill="#C9770F"/><circle cx="318" cy="182" r="85" fill="url(#coinFace)"/><circle cx="318" cy="182" r="58.5" fill="url(#coinInner)" stroke="#EFA21F" stroke-width="6.0"/><path d="M269.8 156.2 A55.0 55.0 0 0 1 302.5 128.7" fill="none" stroke="#fff" stroke-opacity=".9" stroke-width="9.5" stroke-linecap="round"/><path d="M372.5 79.6 A116 116 0 0 1 432.2 161.9" fill="none" stroke="#FFC83D" stroke-opacity="1" stroke-width="20" stroke-linecap="round"/><path d="M397.5 59.6 A146 146 0 0 1 459.0 144.2" fill="none" stroke="#FFC83D" stroke-opacity="0.8" stroke-width="16" stroke-linecap="round"/></g></g><rect x="4" y="4" width="504" height="504" rx="111" fill="none" stroke="#3EF0C0" stroke-opacity=".40" stroke-width="8"/></svg>
