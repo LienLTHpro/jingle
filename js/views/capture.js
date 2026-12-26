@@ -1456,6 +1456,9 @@ function renderConfirm(ctx, box, { draft, meta, raw, input, photo, missing, edit
     }
     ui.vibrate(15);
     if (saveFailed()) { onSaved(false); return; }
+    // V2 §3.3 (e): thưởng theo kỳ lệch dự kiến > 10% → sheet hỏi 1 chạm thay cho toast (toast sẽ che câu hỏi)
+    const dev = p.type === 'thu' && tx.incomeId ? estimateGap(store, tx) : null;
+    if (dev) { onSaved(!!again); setTimeout(() => askEstimate(ctx, { ...dev, saved: p.amount }), 350); return; }
     ui.toast(toastText(p) + (createdRec ? ' · 🔁 đã đặt lặp lại' : ''), {
       type: 'ok', action: 'Hoàn tác', duration: 4500,
       onAction: () => {
@@ -1469,11 +1472,8 @@ function renderConfirm(ctx, box, { draft, meta, raw, input, photo, missing, edit
     } else if (lim && lim.after / lim.limit >= 0.85) {
       setTimeout(() => ui.toast(`${cap1(lim.name)} chỉ còn ${moneyShort(lim.remaining)} cho tháng này`, { duration: 4200 }), 700);
     }
-    // V2 §3.3 (e): thưởng theo kỳ thực nhận lệch dự kiến > 10% → hỏi 1 chạm "Các quý sau cũng khoảng…?"
-    const dev = p.type === 'thu' && tx.incomeId ? estimateGap(store, tx) : null;
-    if (dev) setTimeout(() => askEstimate(ctx, dev), 650);
     // Gợi ý theo ngữ cảnh (4.4): toast thứ hai sau 3,5 giây
-    if (!dev) try {
+    try {
       const nudge = store.nudgeFor?.(tx);
       if (nudge) {
         setTimeout(() => {
@@ -1520,6 +1520,10 @@ function incomeEst(store, inc, due) {
 }
 /** Giao dịch thu đã khớp nguồn thưởng theo kỳ mà |thực nhận − dự kiến| > 10% → { inc, amount, est, word }. */
 export function estimateGap(store, tx) {
+  if (typeof store.estimateCheck === 'function') {
+    const c = fnOr(store, 'estimateCheck', tx);
+    return c && c.income ? { inc: c.income, amount: c.actual, est: c.expected, text: c.text, question: c.question, word: BONUS_PERIOD_WORD[c.income.incomeKind] || 'lần' } : null;
+  }
   const inc = fnOr(store, 'income', tx.incomeId) || ((store.profile?.() || {}).incomes || []).find((x) => x.id === tx.incomeId);
   if (!inc || !PERIODIC_BONUS.includes(inc.incomeKind)) return null;
   const est = incomeEst(store, inc, tx.incomeDue);
@@ -1528,21 +1532,21 @@ export function estimateGap(store, tx) {
   return { inc, amount, est, word: BONUS_PERIOD_WORD[inc.incomeKind] || 'lần' };
 }
 const capFirst = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
-function askEstimate(ctx, { inc, amount, est, word }) {
+function askEstimate(ctx, { inc, amount, est, word, text, question, saved = 0 }) {
   const { store, ui } = ctx;
   const el = document.createElement('div');
   el.className = 'cap-est';
   const name = capFirst(String(inc.name || 'Khoản thưởng').replace(/\s*\(.*\)$/, ''));
   const after = word === 'quý' ? 'Các quý sau' : word === 'năm' ? 'Năm sau' : word === 'kỳ' ? 'Các kỳ sau' : 'Lần sau';
-  el.innerHTML = `<p class="cap-est__q">${escapeHTML(name)} lần này <b>${escapeHTML(moneyShort(amount))}</b>, dự kiến ${escapeHTML(moneyShort(est))}.</p>
-    <p class="cap-est__ask">${after} cũng khoảng ${escapeHTML(moneyShort(amount))}?</p>
+  el.innerHTML = `<p class="cap-est__q">${text ? escapeHTML(text) : `${escapeHTML(name)} lần này <b>${escapeHTML(moneyShort(amount))}</b>, dự kiến ${escapeHTML(moneyShort(est))}.`}</p>
+    <p class="cap-est__ask">${escapeHTML(question || `${after} cũng khoảng ${moneyShort(amount)}?`)}</p>
     <div class="cap-est__acts"><button type="button" class="btn btn--primary" data-upd>Cập nhật</button>
     <button type="button" class="btn btn--outline" data-keep>Giữ ${escapeHTML(moneyShort(est))}</button></div>`;
-  const sh = ui.sheet({ title: 'Cập nhật dự kiến?', content: el });
+  const sh = ui.sheet({ title: saved ? `Đã ghi +${moneyShort(saved)}` : 'Cập nhật dự kiến?', content: el });
   el.querySelector('[data-upd]').addEventListener('click', () => {
     if (typeof store.reviewEstimate === 'function') fnOr(store, 'reviewEstimate', inc.id, amount, { apply: true });
     else if (typeof store.saveIncome === 'function') fnOr(store, 'saveIncome', { ...inc, amount, basis: 'fixed', estimate: { source: 'last', value: amount, at: today() } });
-    sh.close(); ui.toast(`Đã cập nhật: ${after.toLowerCase()} khoảng ${moneyShort(amount)}`, { type: 'ok' });
+    sh.close(); ui.toast(`Đã cập nhật dự kiến: khoảng ${moneyShort(amount)} mỗi lần`, { type: 'ok' });
   });
   el.querySelector('[data-keep]').addEventListener('click', () => { fnOr(store, 'reviewEstimate', inc.id, amount, { apply: false }); sh.close(); });
 }
@@ -1578,17 +1582,27 @@ function pickSavings(store, amount, date) {
   };
   return list.slice().sort((a, b) => sc(a) - sc(b))[0];
 }
-function renderMaturity(ctx, box, { r, raw, input, onClose, onSaved }) {
+/** Trang chủ "Sổ … đáo hạn" → [Đã nhận]: sheet "Đến hạn rồi, mình làm gì?" chọn sẵn theo sổ (§3.4). */
+export function openMaturity(ctx, assetId) {
+  const a = fnOr(ctx.store, 'asset', assetId) || (fnOr(ctx.store, 'assets') || []).find((x) => x.id === assetId);
+  if (!a) return null;
+  const shell = openShell(ctx);
+  const m = maturityOf(ctx.store, a);
+  const date = m && m < today() ? m : today();
+  renderMaturity(ctx, shell.box, { r: { amount: interestOf(ctx.store, a), date }, asset: a, raw: '', input: 'recurring', onClose: shell.close, onSaved: () => shell.close() });
+  return { close: shell.close };
+}
+function renderMaturity(ctx, box, { r, asset = null, raw, input, onClose, onSaved }) {
   const { store, ui } = ctx;
   const accs = (fnOr(store, 'accounts') || []).filter((a) => a.kind !== 'the-tin-dung');
   const s = store.settings();
   const date = r.date || today();
   const total = Number(r.amount) || 0;
-  const a = pickSavings(store, total, date);
+  const a = asset || pickSavings(store, total, date);
   let principal = a ? Number(a.value) : null;
-  // nói cả gốc lẫn lãi ("đáo hạn 512tr") → rút hết; nói số nhỏ hơn gốc → đó là lãi, gốc gửi tiếp
-  let action = a ? (total > principal * 0.9 ? 'rut-het' : (a.onMaturity && a.onMaturity !== 'rut-het' ? a.onMaturity : 'rut-lai')) : 'rut-het';
-  let interest = a ? (action === 'rut-het' ? Math.max(0, total - principal) : total) : null;
+  // nói cả gốc lẫn lãi ("đáo hạn 512tr") → rút hết; nói số nhỏ hơn gốc → đó là lãi, gốc gửi tiếp. Mở từ Trang chủ → theo cài đặt của sổ
+  let action = asset ? (a.onMaturity || 'rut-lai') : a ? (total > principal * 0.9 ? 'rut-het' : (a.onMaturity && a.onMaturity !== 'rut-het' ? a.onMaturity : 'rut-lai')) : 'rut-het';
+  let interest = asset ? total : a ? (action === 'rut-het' ? Math.max(0, total - principal) : total) : null;
   if (a && action === 'rut-het' && !(interest > 0)) interest = interestOf(store, a);
   let accountId = a?.payoutAccountId || s.defaultAccountId || accs[0]?.id || null;
   const ACTS = [['rut-lai', 'Rút lãi, gửi tiếp gốc'], ['tai-tuc-goc-lai', 'Gửi tiếp cả gốc lẫn lãi'], ['rut-het', 'Rút hết']];
@@ -1621,7 +1635,7 @@ function renderMaturity(ctx, box, { r, raw, input, onClose, onSaved }) {
   box.querySelectorAll('[data-act]').forEach((b) => b.addEventListener('click', () => {
     action = b.dataset.act;
     box.querySelectorAll('[data-act]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
-    if (action !== 'rut-het' && a && total < principal) { interest = total; intCtl?.set(interest); }
+    if (!asset && action !== 'rut-het' && a && total < principal) { interest = total; intCtl?.set(interest); }
     paint();
   }));
   box.querySelectorAll('[data-acc]').forEach((b) => b.addEventListener('click', () => {
