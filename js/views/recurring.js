@@ -18,7 +18,7 @@ const USAGE = [{ id: 'thuong-xuyen', name: 'Thường xuyên' }, { id: 'thinh-th
 const FREQ_UI = [FREQS[0], FREQS[1], { id: 'ky', name: 'Mỗi kỳ (6 tháng)' }, FREQS[2], FREQS[3]];
 const freqId = (r) => (r.freq === 'month' && Number(r.interval) === 6 ? 'ky' : r.freq);
 const WEEKDAYS = [{ id: '1', name: 'T2' }, { id: '2', name: 'T3' }, { id: '3', name: 'T4' }, { id: '4', name: 'T5' }, { id: '5', name: 'T6' }, { id: '6', name: 'T7' }, { id: '0', name: 'CN' }];
-const kindIcon = (r) => COMMON_FIXED.find((c) => c.name === r.name)?.icon || KINDS.find((k) => k.id === r.kind)?.icon || '🔁';
+const kindIcon = (r) => r.icon || COMMON_FIXED.find((c) => c.name === r.name)?.icon || KINDS.find((k) => k.id === r.kind)?.icon || '🔁';
 
 export function render(root, ctx) {
   const { store, ui, params } = ctx;

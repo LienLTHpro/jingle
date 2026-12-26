@@ -8,8 +8,29 @@ import { bindMoneyInput, fmtMoneyInput, parseMoney, formulaBarHTML, formulaLegen
 import { data as pfData, COMMON_FIXED, ymd, FIXED_FREQS, fixedFreqOf, fixedSchedule } from './pf-kit.js';
 import { HABIT_QS } from './profile.js';
 import { aliasSuggest } from './members.js';
+import { openCategoryEditor, openCategoriesManager } from './category-editor.js';
+import * as voice from '../voice.js';
 
 const esc = escapeHTML;
+
+// ---------------------------------------------------------------- câu chữ màn hoàn tất (2.2)
+// Bản tạm, trung tính. Hội đồng sẽ thay câu chính thức: chỉ cần sửa ở đây.
+export const DONE_COPY = {
+  title: 'Mọi thứ đã sẵn sàng 🎉',
+  subEmpty: 'Bạn bổ sung thu nhập, khoản cố định, mục tiêu lúc nào cũng được trong Cài đặt.',
+  primary: 'Vào trang chủ',
+  secondary: 'Ghi khoản đầu tiên bằng giọng nói',
+  example: 'Ví dụ: “ăn phở 45k”, “đi chợ 320k”',
+};
+// Câu nhận xét ở thẻ tổng hợp khoản cố định (theo % thu nhập)
+const FIXED_NOTE = {
+  noIncome: 'Nhập thu nhập ở bước trước để Jingle so sánh giúp.',
+  light: 'Vừa phải: còn nhiều chỗ cho chi tiêu linh hoạt và để dành.',
+  mid: 'Khá ổn, nhưng khoản cố định đã gần một nửa thu nhập. Chi linh hoạt nên dè dặt hơn.',
+  heavy: 'Hơi nặng: hơn một nửa thu nhập là khoản cố định. Xem có khoản nào giảm được không nhé.',
+};
+const FREQ_DIV = { month: 1, ky: 6, quarter: 3, year: 12 };
+const FIXED_ICONS = ['📌', '🏠', '💡', '🚰', '🌐', '📱', '🎒', '🛡️', '💳', '🅿️', '🧹', '🧒', '👵', '🏋️', '🎵', '📺', '☁️', '🚗', '⛽', '🐶', '🕯️', '📚', '💊', '🎁'];
 // Tải sẵn màn ghi nhận để nút mic ở màn "Xong" mở được ngay trong cùng lần chạm (NT-35)
 let capMod = null;
 import('./capture.js').then((m) => { capMod = m; }).catch(() => {});
@@ -246,10 +267,15 @@ export function render(root, ctx) {
   const fresh = !accs0.some((a) => n0(a.openingBalance)) && !store.transactions({ includeTransfers: true }).length;
   if (fresh || !st.wallets.size) { st.wallets.clear(); WALLETS.slice(0, 2).forEach((w) => { const a = accs0.find((x) => x.kind === w.id); st.wallets.set(w.id, { id: a?.id || null, bal: 0 }); }); }
   // khoản cố định đã tạo trước (quay lại khởi tạo) → giữ để không tạo trùng
+  // 2.2: khoản tự thêm (không có trong gợi ý) cũng nạp lại, khoá 'r:<id>'; khoản hằng tuần để nguyên ở màn Định kỳ
+  st.removedRec = new Set();
   D.recurrings().forEach((r) => {
+    if (r.type === 'thu' || r.freq === 'week' || r.active === false) return;
     const c = COMMON_FIXED.find((x) => x.name === r.name);
     const m = r.month || (r.startDate ? Number(r.startDate.slice(5, 7)) : null);
-    if (c) st.fixed.set(c.id, { amount: n0(r.amount), day: r.day, recId: r.id, freq: fixedFreqOf(r), month: m });
+    const v = { amount: n0(r.amount), day: r.day, recId: r.id, freq: fixedFreqOf(r), month: m };
+    if (c) st.fixed.set(c.id, v);
+    else st.fixed.set(`r:${r.id}`, { ...v, custom: true, name: r.name, icon: r.icon || store.category(r.categoryId)?.icon || '📌', categoryId: r.categoryId || 'khac-chi' });
   });
   const g1 = D.goals({ status: 'active' })[0];
   if (g1) { st.goalType = g1.type; st.goalInputs = { ...(g1.inputs || {}) }; st.goalId = g1.id; }
@@ -266,13 +292,15 @@ export function render(root, ctx) {
       <button class="ob-skip" data-later>Để sau</button>
     </div>
     <div class="ob-stage" aria-live="polite"></div>
-    <div class="ob-foot"><button class="btn btn--primary btn--block ob-next" data-next>Tiếp tục</button><div class="ob-foot__alt" data-alt></div></div>
+    <div class="ob-foot"><div class="ob-foot__sum" data-foot-sum aria-live="polite" hidden></div><button class="btn btn--primary btn--block ob-next" data-next>Tiếp tục</button><div class="ob-foot__alt" data-alt></div></div>
   </div>`;
   const stage = root.querySelector('.ob-stage');
   const nextBtn = root.querySelector('[data-next]');
   const backBtn = root.querySelector('[data-back]');
   const laterBtn = root.querySelector('[data-later]');
   const altBox = root.querySelector('[data-alt]');
+  const footSum = root.querySelector('[data-foot-sum]');
+  const setFootSum = (html) => { footSum.innerHTML = html || ''; footSum.hidden = !html; };
   const bar = root.querySelector('.ob-progress');
   const head = (emoji, title, sub) => `<div class="ob-head"><div class="ob-emoji" aria-hidden="true">${emoji}</div><h1 class="ob-title">${title}</h1>${sub ? `<p class="ob-sub">${sub}</p>` : ''}</div>`;
   const chipsHTML = (name, opts, sel, multi = false) => `<div class="chips ob-chips" data-chips="${name}" ${multi ? 'data-multi' : ''}>${opts.map((o) => `<button type="button" class="chip" data-v="${esc(o.id)}" aria-pressed="${multi ? sel.has(o.id) : String(sel) === String(o.id)}">${o.icon ? `${o.icon} ` : ''}${esc(o.name)}</button>`).join('')}</div>`;
@@ -283,6 +311,7 @@ export function render(root, ctx) {
     else box.querySelectorAll('[data-v]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
     fn(b.dataset.v, b.getAttribute('aria-pressed') === 'true', b);
   });
+  const catsSub = () => `Không bắt buộc · ${store.categories('chi', { visible: true }).length} mục chi, thêm, ẩn, đổi tên tùy nhà mình`;
   const defAcc = () => store.settings().defaultAccountId || store.settings().defaultSourceId || D.accounts()[0]?.id || null;
 
   // ---------------- từng bước: { html, bind?, next?, label?, alt? }
@@ -390,27 +419,43 @@ export function render(root, ctx) {
     }),
 
     fixed: () => ({
-      html: `${head('🔁', 'Khoản cố định', 'Chọn khoản nhà mình có, kể cả khoản đóng theo kỳ, quý, năm. Số tiền và ngày bỏ trống được, Jingle sẽ nhắc trước hạn.')}
-        <div class="chips ob-chips" data-fixed>${COMMON_FIXED.map((c) => `<button type="button" class="chip" data-f="${c.id}" aria-pressed="${st.fixed.has(c.id)}">${c.icon} ${esc(c.name)}</button>`).join('')}</div>
-        <div class="ob-fixed-list" data-fixed-list>${fixedRows()}</div>`,
+      html: `${head('🔁', 'Khoản cố định', 'Chọn khoản nhà mình có, kể cả khoản đóng theo kỳ, quý, năm. Số tiền bỏ trống được, Jingle sẽ nhắc trước hạn.')}
+        <div class="chips ob-chips ob-fx-sug" data-fixed role="group" aria-label="Khoản gợi ý">${fixedChips()}</div>
+        <div class="ob-fx" data-fixed-list>${fixedList()}</div>`,
       bind: (el) => {
         el.querySelector('[data-fixed]').addEventListener('click', (e) => {
+          if (e.target.closest('[data-fx-add]')) { readOpenFixed(el); addCustomFixed(el); return; }
+          if (e.target.closest('[data-fx-more]')) { st.fxMore = true; el.querySelector('[data-fixed]').innerHTML = fixedChips(); return; }
           const b = e.target.closest('[data-f]'); if (!b) return;
-          readFixed(el);
+          readOpenFixed(el);
           const c = COMMON_FIXED.find((x) => x.id === b.dataset.f);
-          if (st.fixed.has(c.id)) st.fixed.delete(c.id); else st.fixed.set(c.id, { amount: 0, day: c.defaultDay, recId: null, freq: 'month', month: null });
-          b.setAttribute('aria-pressed', String(st.fixed.has(c.id)));
-          el.querySelector('[data-fixed-list]').innerHTML = fixedRows(); bindFixed(el);
+          if (st.fixed.has(c.id)) removeFixed(c.id);
+          else {
+            const fq = c.defaultFreq || 'month';
+            st.fixed.set(c.id, { amount: 0, day: c.defaultDay, recId: null, freq: fq, month: fq === 'month' ? null : (c.id === 'hoc-phi' ? 9 : new Date().getMonth() + 1) });
+            st.openFixed = c.id;
+          }
+          redrawFixed(el, st.openFixed);
         });
-        bindFixed(el);
+        el.querySelector('[data-fixed-list]').addEventListener('click', (e) => onFixedClick(el, e));
+        bindOpenFixed(el);
+        setFootSum(fixedFootText());
       },
-      next: (el) => { readFixed(el); saveFixed(); },
+      next: (el) => { readOpenFixed(el); st.openFixed = null; saveFixed(); },
     }),
 
     habits: () => ({
       html: `${head('☕', 'Thói quen chi tiêu', 'Ba câu nhanh để Jingle gợi ý hạn mức hợp với nhà mình.')}
-        ${HABIT_QS.slice(0, 3).map((q) => `<div class="ob-habit"><p class="ob-habit__q">${esc(q.q)}</p>${chipsHTML(q.key, q.opts.map(([id, name]) => ({ id, name })), st.habits[q.key] ?? '')}</div>`).join('')}`,
-      bind: (el) => HABIT_QS.slice(0, 3).forEach((q) => onChips(el, q.key, (v) => { st.habits[q.key] = v; })),
+        ${HABIT_QS.slice(0, 3).map((q) => `<div class="ob-habit"><p class="ob-habit__q">${esc(q.q)}</p>${chipsHTML(q.key, q.opts.map(([id, name]) => ({ id, name })), st.habits[q.key] ?? '')}</div>`).join('')}
+        <button type="button" class="ob-create ob-cats-link" data-custom-cats>
+          <span class="ob-create__art" aria-hidden="true">🏷️</span>
+          <span><b>Tùy chỉnh danh mục chi tiêu</b><small data-cats-sub>${catsSub()}</small></span>${icon('chevron', 18)}</button>`,
+      bind: (el) => {
+        HABIT_QS.slice(0, 3).forEach((q) => onChips(el, q.key, (v) => { st.habits[q.key] = v; }));
+        el.querySelector('[data-custom-cats]').addEventListener('click', () => openCategoriesManager(ctx, {
+          title: 'Danh mục chi tiêu', onChanged: () => { const x = el.querySelector('[data-cats-sub]'); if (x) x.textContent = catsSub(); },
+        }));
+      },
       next: () => { D.saveProfile({ habits: { ...(D.profile().habits || {}), ...st.habits } }); },
     }),
 
@@ -486,18 +531,40 @@ export function render(root, ctx) {
     },
 
     done: () => ({
-      label: 'Vào trang chủ',
+      label: DONE_COPY.primary,
+      alt: `<button type="button" class="btn btn--soft btn--block ob-done__voice" data-try-mic>${icon('mic', 20)} ${esc(DONE_COPY.secondary)}</button>`,
       html: `<div class="ob-done">
-          <div class="ob-done__art" aria-hidden="true">🎉</div>
-          <h1 class="ob-title">Xong rồi${st.name ? `, ${esc(st.name)}` : ''}!</h1>
-          <p class="ob-sub">Thử nói khoản chi đầu tiên nhé.</p>
-          <button class="ob-mic" data-try-mic aria-label="Nói khoản chi đầu tiên">${icon('mic', 32)}</button>
-          <p class="ob-try">Ví dụ: <b>“ăn phở 45k”</b> hoặc <b>“đi chợ Winmart 320k”</b></p>
+          <div class="ob-done__art" aria-hidden="true"><img src="./icons/icon.svg" alt="" width="72" height="72"></div>
+          <h1 class="ob-title">${esc(DONE_COPY.title)}</h1>
+          ${doneSummaryHTML()}
+          <p class="ob-try">${esc(DONE_COPY.example)}</p>
         </div>`,
-      bind: (el) => el.querySelector('[data-try-mic]').addEventListener('click', () => finishAndListen()),
+      bind: (el) => el.querySelector('.ob-done__sum')?.addEventListener('click', (e) => {
+        const b = e.target.closest('[data-edit-step]'); if (!b) return;
+        const i = steps().indexOf(b.dataset.editStep); if (i < 0) return;
+        idx = i; dir = 'back'; draw('back');
+      }),
       next: () => finish(),
     }),
   };
+
+  /** Thẻ tổng hợp những gì vừa thiết lập: thu nhập, ví, khoản cố định/tháng, mục tiêu. Mỗi dòng có ✎ để quay lại bước đó. */
+  function doneSummaryHTML() {
+    const rows = [];
+    rows.push(['income', '💼', 'Thu nhập', st.income ? `${money(st.income)}/tháng` : 'Chưa nhập']);
+    const ws = [...st.wallets.entries()];
+    const bal = ws.reduce((a, [k, v]) => a + (k === 'the-tin-dung' ? -n0(v?.bal) : n0(v?.bal)), 0);
+    rows.push(['accounts', '👛', `${ws.length || 1} ví`, ws.some(([, v]) => n0(v?.bal)) ? `Đang có ${money(bal)}` : 'Chưa nhập số dư']);
+    const nFx = fxIds().length; const m = fixedMonthly();
+    rows.push(['fixed', '🔁', nFx ? `${nFx} khoản cố định` : 'Khoản cố định', nFx ? (m ? `≈ ${money(m)}/tháng` : 'Chưa có số tiền') : 'Chưa có']);
+    const g = st.goalType && st.goalType !== 'tu-do' ? goalOf(st.goalType) : null;
+    const gg = g ? D.goals({ status: 'active' })[0] : null;
+    rows.push(['goal', g?.icon || '🎯', 'Mục tiêu', g ? (gg?.monthlyNeed ? `${g.name} · ${moneyShort(gg.monthlyNeed)}/tháng` : g.name) : 'Chưa đặt']);
+    if (st.income && m) rows.push([null, '✨', 'Còn lại cho chi linh hoạt', `≈ ${money(Math.max(0, st.income - m - n0(gg?.monthlyNeed)))}/tháng`]);
+    return `<ul class="card ob-done__sum">${rows.map(([step, ic, k, v]) => `<li><span class="ob-done__ic" aria-hidden="true">${ic}</span>
+      <span class="ob-done__txt"><span class="ob-done__k">${esc(k)}</span><b class="ob-done__v money">${esc(v)}</b></span>
+      ${step ? `<button type="button" class="icon-btn ob-done__edit" data-edit-step="${step}" aria-label="Sửa ${esc(k.toLowerCase())}">${icon('edit', 18)}</button>` : '<span class="ob-done__edit" aria-hidden="true"></span>'}</li>`).join('')}</ul>`;
+  }
 
   // ---------------- mảnh giao diện & lưu từng bước
   function kidRow(k, i) {
@@ -543,9 +610,21 @@ export function render(root, ctx) {
     if (!sel.length) return '<p class="hint">Chưa chọn ví nào: Jingle ghi vào <b>Tiền mặt</b>.</p>';
     return `<p class="field-label">Số dư hiện tại <span class="muted">(không bắt buộc)</span></p>
       ${sel.map((w) => { const v = st.wallets.get(w.id); return `<div class="ob-bal"><label class="ob-bal__name" for="ob-bal-${w.id}">${w.icon} ${esc(w.id === 'the-tin-dung' ? 'Đang nợ thẻ' : w.name)}</label>
-        <span class="pf-money"><input id="ob-bal-${w.id}" class="input num" data-bal="${w.id}" inputmode="numeric" placeholder="0" value="${v?.bal ? fmtMoneyInput(v.bal) : ''}"><span>đ</span></span></div>`; }).join('')}`;
+        <span class="pf-money"><input id="ob-bal-${w.id}" class="input num" data-bal="${w.id}" inputmode="numeric" placeholder="0" value="${v?.bal ? fmtMoneyInput(v.bal) : ''}"><span>đ</span></span></div>`; }).join('')}
+      <p class="ob-bal-total" data-bal-total aria-live="polite">${balTotalText()}</p>`;
   }
-  function bindBal(el) { el.querySelectorAll('[data-bal]').forEach((i) => bindMoneyInput(i, (n) => { const v = st.wallets.get(i.dataset.bal); if (v) v.bal = n; })); }
+  /** 2.2: dòng tổng gọn dưới danh sách ví (thẻ tín dụng tính là nợ). */
+  function balTotalText() {
+    let sum = 0, any = false;
+    for (const [k, v] of st.wallets) { if (!v?.bal) continue; any = true; sum += k === 'the-tin-dung' ? -v.bal : v.bal; }
+    return any ? `Tổng tiền đang có: <b class="money">${esc(money(sum))}</b>` : '';
+  }
+  function bindBal(el) {
+    el.querySelectorAll('[data-bal]').forEach((i) => bindMoneyInput(i, (n) => {
+      const v = st.wallets.get(i.dataset.bal); if (v) v.bal = n;
+      const t = el.querySelector('[data-bal-total]'); if (t) t.innerHTML = balTotalText();
+    }, { tools: true }));
+  }
   function saveWallets() {
     const all = D.accounts({ includeArchived: true });
     const today = ymd(new Date());
@@ -568,58 +647,269 @@ export function render(root, ctx) {
     if (first) store.saveSettings({ defaultAccountId: first, defaultSourceId: first });
   }
 
-  function fixedRows() {
-    return COMMON_FIXED.filter((c) => st.fixed.has(c.id)).map((c) => {
-      const v = st.fixed.get(c.id);
-      const fq = v.freq || 'month';
-      return `<div class="ob-fixed" data-fx="${c.id}">
-        <div class="ob-fixed__top"><span class="ob-fixed__name">${c.icon} ${esc(c.name)}</span>
-          <span class="pf-money ob-fixed__amt"><input class="input num" data-famt inputmode="numeric" placeholder="~ số tiền" value="${v.amount ? fmtMoneyInput(v.amount) : ''}" aria-label="Số tiền ${esc(c.name)} mỗi lần đóng"><span>đ</span></span></div>
-        <div class="chips ob-fixed__freq" data-ffreq role="group" aria-label="Chu kỳ ${esc(c.name)}">${FIXED_FREQS.map((f) => `<button type="button" class="chip chip--sm" data-fq="${f.id}" aria-pressed="${fq === f.id}">${esc(f.name)}</button>`).join('')}</div>
-        <div class="ob-fixed__when">
-          <label class="ob-fixed__lbl">Ngày đóng<input class="input ob-fixed__day" data-fday inputmode="numeric" maxlength="2" placeholder="1–31" value="${v.day || ''}" aria-label="Ngày đóng ${esc(c.name)}"></label>
-          <label class="ob-fixed__lbl" data-fmonth-box ${fq === 'month' ? 'hidden' : ''}>Tháng đóng<input class="input ob-fixed__day" data-fmonth inputmode="numeric" maxlength="2" placeholder="1–12" value="${v.month || ''}" aria-label="Tháng đóng ${esc(c.name)}"></label>
-        </div>
-      </div>`;
-    }).join('');
+  // ---------------- khoản cố định dạng danh sách co gọn (2.2): mỗi lúc chỉ 1 khoản mở để nhập
+  const fxMeta = (id) => {
+    const v = st.fixed.get(id); const c = COMMON_FIXED.find((x) => x.id === id);
+    if (v?.custom) return { id, name: v.name, icon: v.icon || '📌', categoryId: v.categoryId || 'khac-chi', kind: 'bill', custom: true };
+    return c ? { ...c, custom: false } : null;
+  };
+  const fxIds = () => [...st.fixed.keys()].filter((id) => fxMeta(id));
+  const monthlyOfFx = (v) => n0(v.amount) / (FREQ_DIV[v.freq || 'month'] || 1);
+  function freqText(v) {
+    const d = v.day || 1; const dd = d >= 31 ? 'cuối tháng' : `ngày ${d}`;
+    const f = v.freq || 'month';
+    if (f === 'year') return `Hằng năm · ${d >= 31 ? 'cuối' : `ngày ${d}`}/${v.month || '?'}`;
+    if (f === 'quarter') return `Hằng quý · ${dd}`;
+    if (f === 'ky') return `Mỗi kỳ · ${v.month && d < 31 ? `ngày ${d}/${v.month}` : dd}`;
+    return `Hằng tháng · ${dd}`;
   }
-  function bindFixed(el) {
-    el.querySelectorAll('[data-famt]').forEach((i) => bindMoneyInput(i, () => {}));
-    el.querySelectorAll('[data-fx]').forEach((row) => row.querySelector('[data-ffreq]')?.addEventListener('click', (e) => {
+  const FX_FIRST = 9; // gợi ý hiện sẵn; còn lại sau nút "Gợi ý khác"
+  function fixedChips() {
+    const list = st.fxMore ? COMMON_FIXED : COMMON_FIXED.filter((c, i) => i < FX_FIRST || st.fixed.has(c.id));
+    const rest = COMMON_FIXED.length - list.length;
+    return `${list.map((c) => `<button type="button" class="chip" data-f="${c.id}" aria-pressed="${st.fixed.has(c.id)}">${c.icon} ${esc(c.name)}</button>`).join('')}
+      ${rest > 0 ? `<button type="button" class="chip chip--ghost" data-fx-more aria-label="Xem ${rest} gợi ý khác">+${rest} gợi ý khác</button>` : ''}
+      <button type="button" class="chip chip--add" data-fx-add>${icon('plus', 16)} Thêm khoản khác</button>`;
+  }
+  function fixedRowHTML(id) {
+    const m = fxMeta(id); const v = st.fixed.get(id);
+    if (st.openFixed === id) return fixedOpenHTML(id, m, v);
+    return `<li class="ob-fx__item"><div class="row ob-fx__row">
+        <button type="button" class="ob-fx__tap" data-fx-open="${esc(id)}" aria-label="Sửa ${esc(m.name)}: ${v.amount ? esc(money(v.amount)) : 'chưa có số tiền'}, ${esc(freqText(v))}">
+          <span class="row__icon" aria-hidden="true">${esc(m.icon)}</span>
+          <span class="row__main"><span class="row__title">${esc(m.name)}</span><span class="row__sub">${esc(freqText(v))}</span></span>
+          <span class="row__end ob-fx__amt${v.amount ? '' : ' is-empty'}">${v.amount ? esc(money(v.amount)) : 'Chưa có số tiền'}</span>
+        </button>
+        <button type="button" class="icon-btn ob-fx__del" data-fx-del="${esc(id)}" aria-label="Bỏ ${esc(m.name)}">${icon('close', 18)}</button>
+      </div></li>`;
+  }
+  function fixedOpenHTML(id, m, v) {
+    const fq = v.freq || 'month';
+    return `<li class="ob-fx__item is-open" data-fx="${esc(id)}">
+      <div class="ob-fx__head"><span class="row__icon" aria-hidden="true">${esc(m.icon)}</span><span class="ob-fx__name">${esc(m.name)}</span>
+        ${m.custom ? `<button type="button" class="btn btn--ghost btn--sm" data-fx-edit="${esc(id)}">Đổi tên</button>` : ''}
+        <button type="button" class="icon-btn ob-fx__del" data-fx-del="${esc(id)}" aria-label="Bỏ ${esc(m.name)}">${icon('trash', 18)}</button></div>
+      <label class="field-label" for="fx-amt-${esc(id)}">Số tiền mỗi lần đóng</label>
+      <span class="pf-money ob-fx__money"><input id="fx-amt-${esc(id)}" class="input num" data-famt inputmode="numeric" placeholder="Bỏ trống nếu chưa rõ" value="${v.amount ? fmtMoneyInput(v.amount) : ''}"><span>đ</span></span>
+      <p class="field-label ob-fx__lbl">Đóng</p>
+      <div class="chips ob-fixed__freq" data-ffreq role="group" aria-label="Chu kỳ ${esc(m.name)}">${FIXED_FREQS.map((f) => `<button type="button" class="chip chip--sm" data-fq="${f.id}" aria-pressed="${fq === f.id}">${esc(f.name)}</button>`).join('')}</div>
+      <div class="ob-fixed__when">
+        <label class="ob-fixed__lbl">Ngày<input class="input ob-fixed__day" data-fday inputmode="numeric" maxlength="2" placeholder="1–31" value="${v.day || ''}" aria-label="Ngày đóng ${esc(m.name)}"></label>
+        <label class="ob-fixed__lbl" data-fmonth-box ${fq === 'month' ? 'hidden' : ''}>Tháng<input class="input ob-fixed__day" data-fmonth inputmode="numeric" maxlength="2" placeholder="1–12" value="${v.month || ''}" aria-label="Tháng đóng ${esc(m.name)}"></label>
+      </div>
+      <button type="button" class="btn btn--soft btn--block ob-fx__done" data-fx-done>${icon('check', 18)} Xong</button>
+    </li>`;
+  }
+  function fixedSummaryHTML() {
+    const ids = fxIds(); if (!ids.length) return '';
+    const vs = ids.map((id) => st.fixed.get(id));
+    const total = Math.round(vs.reduce((a, v) => a + monthlyOfFx(v), 0));
+    const noAmt = vs.filter((v) => !n0(v.amount)).length;
+    const spread = vs.some((v) => (v.freq || 'month') !== 'month' && n0(v.amount));
+    const pct = st.income > 0 ? Math.round((total / st.income) * 100) : null;
+    const note = pct == null ? FIXED_NOTE.noIncome : pct > 50 ? FIXED_NOTE.heavy : pct >= 35 ? FIXED_NOTE.mid : FIXED_NOTE.light;
+    // kiểm hợp lý (hội đồng R3): tổng > 80% thu nhập → hỏi lại khoản hằng tháng lớn nhất, 1 chạm, không chặn nút Tiếp tục
+    const ask = suspectFixed(total);
+    return `<div class="card ob-fx-sum" aria-live="polite">
+      ${ask ? `<div class="ob-fx-ask" role="group" aria-label="Kiểm tra chu kỳ">
+        <p class="ob-fx-ask__q">Khoản <b>${esc(fxMeta(ask).name)}</b> ${esc(money(st.fixed.get(ask).amount))} có phải đóng <b>hằng tháng</b> không?</p>
+        <div class="chips"><button type="button" class="chip" data-fx-ok="${esc(ask)}">Đúng, hằng tháng</button>${['ky', 'quarter', 'year'].map((f) => `<button type="button" class="chip" data-fx-setfq="${f}" data-id="${esc(ask)}">${esc(FIXED_FREQS.find((x) => x.id === f).name)}</button>`).join('')}</div>
+      </div>` : ''}
+      <p class="ob-fx-sum__label">Khoản cố định mỗi tháng</p>
+      <p class="ob-fx-sum__big money">${esc(money(total))}</p>
+      <div class="kpi-row ob-fx-sum__kpis">
+        <div class="kpi"><span class="kpi__label">Số khoản</span><span class="kpi__value">${ids.length}</span></div>
+        <div class="kpi"><span class="kpi__label">So với thu nhập</span><span class="kpi__value">${pct == null ? '—' : `${pct}%`}</span></div>
+      </div>
+      <p class="ob-fx-sum__note">${esc(note)}</p>
+      ${spread || noAmt ? `<p class="ob-fx-sum__foot">${[spread ? 'Khoản theo kỳ, quý, năm đã chia đều ra tháng.' : '', noAmt ? `${noAmt} khoản chưa có số tiền, chưa tính vào tổng.` : ''].filter(Boolean).join(' ')}</p>` : ''}
+    </div>`;
+  }
+  /** Khoản hằng tháng lớn nhất khi tổng cố định quy tháng > 80% thu nhập (có thể nhập nhầm chu kỳ), hoặc null. */
+  function suspectFixed(total) {
+    if (!(st.income > 0) || total <= st.income * 0.8) return null;
+    st.fxChecked = st.fxChecked || new Set();
+    const cand = fxIds().filter((id) => (st.fixed.get(id).freq || 'month') === 'month' && n0(st.fixed.get(id).amount) && !st.fxChecked.has(id))
+      .sort((a, b) => n0(st.fixed.get(b).amount) - n0(st.fixed.get(a).amount));
+    return cand[0] || null;
+  }
+  /** Dòng tổng gọn dính trên nút Tiếp tục. */
+  function fixedFootText() {
+    const ids = fxIds(); if (!ids.length) return '';
+    const total = fixedMonthly(); const pct = st.income > 0 ? Math.round((total / st.income) * 100) : null;
+    return `<span>${ids.length} khoản cố định</span><b class="money">≈ ${esc(moneyShort(total))}/tháng</b>${pct != null ? `<span class="ob-foot__pct">${pct}% thu nhập</span>` : ''}`;
+  }
+  function fixedList() {
+    const ids = fxIds();
+    if (!ids.length) return '<p class="hint ob-fx__empty">Chạm vào khoản gợi ý ở trên, hoặc “Thêm khoản khác”.</p>';
+    return `<ul class="card card--flush ob-fx__list">${ids.map(fixedRowHTML).join('')}</ul>${fixedSummaryHTML()}`;
+  }
+  function redrawFixed(el, focusId) {
+    el.querySelector('[data-fixed]').innerHTML = fixedChips();
+    el.querySelector('[data-fixed-list]').innerHTML = fixedList();
+    setFootSum(fixedFootText());
+    bindOpenFixed(el);
+    if (focusId) {
+      const it = el.querySelector(`[data-fx="${CSS.escape(focusId)}"]`);
+      if (it) {
+        it.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        if (window.matchMedia('(hover: hover)').matches) setTimeout(() => it.querySelector('[data-famt]')?.focus({ preventScroll: true }), 250);
+      }
+    } else if (focusId === null) { /* không cuộn */ }
+  }
+  function bindOpenFixed(el) {
+    const it = el.querySelector('[data-fx]'); if (!it) return;
+    const v = st.fixed.get(it.dataset.fx); if (!v) return;
+    bindMoneyInput(it.querySelector('[data-famt]'), (n) => { v.amount = n; refreshFixedSummary(el); });
+    it.querySelector('[data-ffreq]').addEventListener('click', (e) => {
       const b = e.target.closest('[data-fq]'); if (!b) return;
-      const v = st.fixed.get(row.dataset.fx); if (!v) return;
       v.freq = b.dataset.fq;
-      row.querySelectorAll('[data-fq]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
-      const mb = row.querySelector('[data-fmonth-box]'); mb.hidden = v.freq === 'month';
+      it.querySelectorAll('[data-fq]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+      const mb = it.querySelector('[data-fmonth-box]'); mb.hidden = v.freq === 'month';
       if (v.freq !== 'month' && !v.month) { v.month = new Date().getMonth() + 1; mb.querySelector('input').value = String(v.month); }
-    }));
-  }
-  function readFixed(el) {
-    el.querySelectorAll('[data-fx]').forEach((r) => {
-      const v = st.fixed.get(r.dataset.fx); if (!v) return;
-      v.amount = parseMoney(r.querySelector('[data-famt]').value);
-      const d = parseInt(r.querySelector('[data-fday]').value, 10); v.day = d >= 1 && d <= 31 ? d : v.day;
-      const m = parseInt(r.querySelector('[data-fmonth]')?.value, 10); if (m >= 1 && m <= 12) v.month = m;
+      refreshFixedSummary(el);
     });
+    it.querySelectorAll('[data-fday], [data-fmonth]').forEach((i) => i.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopImmediatePropagation(); closeOpenFixed(el); } }));
+    it.querySelector('[data-famt]').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopImmediatePropagation(); it.querySelector('[data-fday]')?.focus(); } });
+  }
+  function refreshFixedSummary(el) {
+    setFootSum(fixedFootText());
+    const old = el.querySelector('.ob-fx-sum'); if (!old) return;
+    const t = document.createElement('div'); t.innerHTML = fixedSummaryHTML();
+    if (t.firstElementChild) old.replaceWith(t.firstElementChild);
+  }
+  function readOpenFixed(el) {
+    const r = el.querySelector('[data-fx]'); if (!r) return;
+    const v = st.fixed.get(r.dataset.fx); if (!v) return;
+    v.amount = parseMoney(r.querySelector('[data-famt]').value);
+    const d = parseInt(r.querySelector('[data-fday]').value, 10); v.day = d >= 1 && d <= 31 ? d : v.day;
+    const m = parseInt(r.querySelector('[data-fmonth]')?.value, 10); if (m >= 1 && m <= 12) v.month = m;
+  }
+  function closeOpenFixed(el) { readOpenFixed(el); st.openFixed = null; redrawFixed(el, null); }
+  function removeFixed(id) {
+    const v = st.fixed.get(id);
+    if (v?.recId) st.removedRec.add(v.recId);
+    st.fixed.delete(id);
+    if (st.openFixed === id) st.openFixed = null;
+  }
+  function onFixedClick(el, e) {
+    const del = e.target.closest('[data-fx-del]');
+    if (del) {
+      readOpenFixed(el);
+      const id = del.dataset.fxDel; const m = fxMeta(id); const snap = { ...st.fixed.get(id) };
+      removeFixed(id); redrawFixed(el, null);
+      ui.toast(`Đã bỏ “${m?.name || ''}”`, { action: 'Hoàn tác', duration: 4000, onAction: () => { if (snap.recId) st.removedRec.delete(snap.recId); st.fixed.set(id, snap); redrawFixed(el, null); } });
+      return;
+    }
+    const op = e.target.closest('[data-fx-open]');
+    if (op) { readOpenFixed(el); st.openFixed = op.dataset.fxOpen; redrawFixed(el, st.openFixed); return; }
+    if (e.target.closest('[data-fx-done]')) { closeOpenFixed(el); return; }
+    const okb = e.target.closest('[data-fx-ok]');
+    if (okb) { readOpenFixed(el); st.fxChecked.add(okb.dataset.fxOk); redrawFixed(el, null); return; }
+    const sf = e.target.closest('[data-fx-setfq]');
+    if (sf) {
+      readOpenFixed(el);
+      const v = st.fixed.get(sf.dataset.id);
+      if (v) { v.freq = sf.dataset.fxSetfq; if (!v.month) v.month = new Date().getMonth() + 1; st.fxChecked.add(sf.dataset.id); }
+      redrawFixed(el, null);
+      ui.toast(`Đã đổi “${fxMeta(sf.dataset.id)?.name}” sang ${FIXED_FREQS.find((x) => x.id === sf.dataset.fxSetfq).name.toLowerCase()}`, { type: 'ok' });
+      return;
+    }
+    const ed = e.target.closest('[data-fx-edit]');
+    if (ed) { readOpenFixed(el); addCustomFixed(el, ed.dataset.fxEdit); }
+  }
+  /** Sheet thêm/sửa khoản tự đặt: tên (gõ hoặc nói), biểu tượng, hạng mục (hoặc tạo mới). Xong thì mở khoản đó để nhập số tiền, chu kỳ. */
+  function addCustomFixed(el, editId = null) {
+    const cur = editId ? st.fixed.get(editId) : null;
+    const f = { name: cur?.name || '', icon: cur?.icon || '📌', categoryId: cur?.categoryId || 'khac-chi' };
+    const cats = () => store.categories('chi', { visible: true }).filter((c) => c.id !== 'tiet-kiem');
+    const catChips = () => `${cats().map((c) => `<button type="button" class="chip" data-cat="${esc(c.id)}" aria-pressed="${c.id === f.categoryId}">${esc(c.icon)} ${esc(c.name)}</button>`).join('')}
+      <button type="button" class="chip chip--add" data-newcat>${icon('plus', 16)} Hạng mục mới</button>`;
+    const canTalk = voice.isSupported?.();
+    const sh = ui.sheet({
+      title: editId ? 'Sửa khoản cố định' : 'Thêm khoản cố định',
+      content: `<div class="field"><label for="fx-name">Tên khoản</label>
+          <div class="ob-fx-name"><input id="fx-name" class="input" maxlength="40" placeholder="VD: Tiền học đàn, Phí chung cư" value="${esc(f.name)}" autocomplete="off" enterkeyhint="done">
+          ${canTalk ? `<button type="button" class="icon-btn ob-fx-name__mic" data-talk aria-label="Nói tên khoản">${icon('mic', 20)}</button>` : ''}</div></div>
+        <p class="field-label">Biểu tượng</p>
+        <div class="set-emoji-row set-emoji-row--wrap ob-fx-emoji" role="radiogroup" aria-label="Biểu tượng">${[...new Set([f.icon, ...FIXED_ICONS])].map((e) => `<button type="button" role="radio" data-e="${esc(e)}" aria-pressed="${e === f.icon}" aria-checked="${e === f.icon}">${esc(e)}</button>`).join('')}</div>
+        <p class="field-label">Thuộc hạng mục</p>
+        <div class="chips ob-fx-cats" data-cats>${catChips()}</div>
+        <div class="sheet__actions"><button type="button" class="btn btn--primary btn--block" data-ok>${editId ? 'Lưu' : 'Thêm và nhập số tiền'}</button></div>`,
+    });
+    const b = sh.body; const nameI = b.querySelector('#fx-name');
+    b.addEventListener('click', (e) => {
+      const em = e.target.closest('[data-e]');
+      if (em) { f.icon = em.dataset.e; b.querySelectorAll('[data-e]').forEach((x) => { x.setAttribute('aria-pressed', String(x === em)); x.setAttribute('aria-checked', String(x === em)); }); return; }
+      const c = e.target.closest('[data-cat]');
+      if (c) { f.categoryId = c.dataset.cat; b.querySelectorAll('[data-cat]').forEach((x) => x.setAttribute('aria-pressed', String(x === c))); return; }
+      if (e.target.closest('[data-newcat]')) {
+        openCategoryEditor(ctx, { kind: 'chi', onSaved: (cat) => { f.categoryId = cat.id; b.querySelector('[data-cats]').innerHTML = catChips(); } });
+        return;
+      }
+      if (e.target.closest('[data-talk]')) talkName(b.querySelector('[data-talk]'));
+    });
+    let stop = null;
+    function talkName(btn) {
+      if (stop) { stop(); return; }
+      btn.classList.add('is-on'); btn.setAttribute('aria-label', 'Dừng nghe');
+      const prev = nameI.value;
+      try {
+        const h = voice.listen({
+          onPartial: (t) => { if (t) nameI.value = t; },
+          onError: (code, msg) => { ui.toast(msg || 'Chưa nghe được, bạn gõ giúp nhé', { type: 'err' }); },
+          onEnd: (t) => {
+            nameI.value = (t || prev).trim().replace(/^./, (x) => x.toUpperCase()).slice(0, 40);
+            btn.classList.remove('is-on'); btn.setAttribute('aria-label', 'Nói tên khoản'); stop = null;
+          },
+        });
+        stop = () => { try { h?.stop?.(); } catch { /* bỏ qua */ } };
+      } catch { btn.classList.remove('is-on'); ui.toast('Chưa dùng được micro, bạn gõ giúp nhé', { type: 'err' }); }
+    }
+    const ok = () => {
+      const nm = nameI.value.trim();
+      if (!nm) { ui.toast('Nhập tên khoản nhé', { type: 'err' }); nameI.focus(); return; }
+      const same = fxIds().find((id) => id !== editId && fxMeta(id).name.toLowerCase() === nm.toLowerCase());
+      if (same) { ui.toast(`Đã có “${fxMeta(same).name}” trong danh sách`, { type: 'err' }); return; }
+      stop?.();
+      if (editId) Object.assign(st.fixed.get(editId), { name: nm, icon: f.icon, categoryId: f.categoryId });
+      else {
+        const id = `cx-${Date.now().toString(36)}`;
+        st.fixed.set(id, { custom: true, name: nm, icon: f.icon, categoryId: f.categoryId, amount: 0, day: 5, recId: null, freq: 'month', month: null });
+        st.openFixed = id;
+      }
+      sh.close();
+      redrawFixed(el, st.openFixed);
+    };
+    b.querySelector('[data-ok]').addEventListener('click', ok);
+    nameI.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); ok(); } });
+    if (!editId) setTimeout(() => { try { nameI.focus({ preventScroll: true }); } catch { /* bỏ qua */ } }, 320);
   }
   function saveFixed() {
-    // khoản đã tạo trong khởi tạo mà giờ bỏ chọn → xoá (chưa có giao dịch nào gắn)
-    D.recurrings().forEach((r) => { const c = COMMON_FIXED.find((x) => x.name === r.name); if (c && !st.fixed.has(c.id) && !r.lastLoggedDue) D.deleteRecurring(r.id); });
+    // khoản đã lưu mà giờ bỏ: chưa ghi lần nào thì xoá, đã ghi thì tắt để giữ lịch sử
+    for (const rid of st.removedRec) {
+      const r = D.recurring(rid); if (!r) continue;
+      if (r.lastLoggedDue) D.saveRecurring({ ...r, active: false }); else D.deleteRecurring(rid);
+    }
+    st.removedRec.clear();
     const rem = store.settings().reminders?.daysBefore ?? 2;
-    for (const c of COMMON_FIXED) {
-      const v = st.fixed.get(c.id); if (!v) continue;
+    for (const id of fxIds()) {
+      const v = st.fixed.get(id); const c = fxMeta(id);
       const prev = v.recId ? D.recurring(v.recId) : null;
-      const sch = fixedSchedule(v.freq || 'month', v.day || c.defaultDay, v.month);
+      const sch = fixedSchedule(v.freq || 'month', v.day || c.defaultDay || 1, v.month);
       const sameSchedule = prev && fixedFreqOf(prev) === (v.freq || 'month') && Number(prev.day) === sch.day && (sch.freq === 'month' && sch.interval === 1 ? true : Number(prev.month || 0) === Number(sch.month || 0));
       const r = D.saveRecurring({
-        ...(prev || {}), type: 'chi', name: c.name, kind: c.kind, amount: v.amount, amountVaries: !!c.amountVaries || !v.amount, categoryId: c.categoryId,
-        accountId: prev?.accountId || defAcc(), forWho: ['nha-cua', 'hoa-don'].includes(c.categoryId) ? 'ca-nha' : null, necessity: 'thiet-yeu',
+        ...(prev || {}), type: 'chi', name: c.name, kind: c.kind || 'bill', amount: v.amount, amountVaries: !!c.amountVaries || !v.amount, categoryId: c.categoryId,
+        ...(c.custom ? { icon: c.icon } : {}),
+        accountId: prev?.accountId || defAcc(), forWho: ['nha-cua', 'hoa-don'].includes(c.categoryId) ? 'ca-nha' : (prev?.forWho ?? null), necessity: 'thiet-yeu',
         freq: sch.freq, interval: sch.interval, day: sch.day, month: sch.month, startDate: sameSchedule && prev?.startDate ? prev.startDate : sch.startDate, endDate: null, remindDaysBefore: prev?.remindDaysBefore ?? rem,
         autoLog: prev?.autoLog || 'ask', lastLoggedDue: prev?.lastLoggedDue ?? null, skipped: prev?.skipped || [], usage: null, usageAskedAt: null, active: true,
       });
       v.recId = r?.id || v.recId;
     }
   }
+  /** Tổng khoản cố định quy ra tháng (cho màn hoàn tất). */
+  function fixedMonthly() { return Math.round(fxIds().reduce((a, id) => a + monthlyOfFx(st.fixed.get(id)), 0)); }
 
   function riskAssume() { const r = D.profile()?.riskProfile; return r && RISK_RETURN[r] ? { returnRate: RISK_RETURN[r] } : null; }
   function goalMini() {
@@ -700,6 +990,7 @@ export function render(root, ctx) {
     stage.append(el); curEl = el;
     cur.bind?.(el);
     el.querySelectorAll('input').forEach((i) => i.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !i.closest('form')) { e.preventDefault(); goNext(); } }));
+    if (key !== 'fixed') setFootSum('');
     nextBtn.textContent = cur.label || 'Tiếp tục';
     altBox.innerHTML = cur.alt || '';
     backBtn.style.visibility = idx === 0 ? 'hidden' : 'visible';
@@ -771,7 +1062,7 @@ export function render(root, ctx) {
   nextBtn.addEventListener('click', goNext);
   backBtn.addEventListener('click', goBack);
   laterBtn.addEventListener('click', later);
-  altBox.addEventListener('click', (e) => { if (e.target.closest('[data-demo]')) demo(); });
+  altBox.addEventListener('click', (e) => { if (e.target.closest('[data-demo]')) demo(); if (e.target.closest('[data-try-mic]')) finishAndListen(); });
 
   draw('none');
   return () => { document.querySelector('.fx-overlay')?.remove(); document.documentElement.classList.remove('fx-lock'); };

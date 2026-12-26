@@ -173,10 +173,18 @@ export const COMMON_FIXED = [
   { id: 'nuoc', name: 'Nước', icon: '🚰', categoryId: 'hoa-don', kind: 'bill', defaultDay: 15, amountVaries: true },
   { id: 'internet', name: 'Internet', icon: '🌐', categoryId: 'hoa-don', kind: 'bill', defaultDay: 10 },
   { id: 'dien-thoai', name: 'Điện thoại', icon: '📱', categoryId: 'hoa-don', kind: 'bill', defaultDay: 10 },
-  { id: 'hoc-phi', name: 'Học phí', icon: '🎒', categoryId: 'con-cai', kind: 'bill', defaultDay: 10 },
-  { id: 'bao-hiem', name: 'Bảo hiểm', icon: '🛡️', categoryId: 'bao-hiem', kind: 'insurance', defaultDay: 1 },
+  // defaultFreq (2.2, hội đồng R3): học phí mặc định đóng theo kỳ, bảo hiểm theo năm, còn lại hằng tháng
+  { id: 'hoc-phi', name: 'Học phí', icon: '🎒', categoryId: 'con-cai', kind: 'bill', defaultDay: 10, defaultFreq: 'ky' },
+  { id: 'bao-hiem', name: 'Bảo hiểm', icon: '🛡️', categoryId: 'bao-hiem', kind: 'insurance', defaultDay: 1, defaultFreq: 'year' },
   { id: 'tra-gop', name: 'Trả góp', icon: '💳', categoryId: 'tra-no', kind: 'debt', defaultDay: 25 },
   { id: 'gui-xe', name: 'Gửi xe', icon: '🅿️', categoryId: 'di-lai', kind: 'bill', defaultDay: 1 },
+  { id: 'giup-viec', name: 'Giúp việc', icon: '🧹', categoryId: 'nha-cua', kind: 'bill', defaultDay: 1 },
+  { id: 'hoc-them', name: 'Học thêm', icon: '📝', categoryId: 'con-cai', kind: 'bill', defaultDay: 5 },
+  { id: 'bieu-bo-me', name: 'Biếu bố mẹ', icon: '👵', categoryId: 'phung-duong', kind: 'bill', defaultDay: 10 },
+  { id: 'phi-chung-cu', name: 'Phí chung cư', icon: '🏢', categoryId: 'nha-cua', kind: 'bill', defaultDay: 10 },
+  { id: 'gas', name: 'Gas', icon: '🔥', categoryId: 'hoa-don', kind: 'bill', defaultDay: 15, amountVaries: true },
+  { id: 'sua-bim', name: 'Sữa bỉm', icon: '🍼', categoryId: 'con-cai', kind: 'bill', defaultDay: 1, amountVaries: true },
+  { id: 'quy-tet', name: 'Quỹ Tết', icon: '🧧', categoryId: 'hieu-hi', kind: 'bill', defaultDay: 1 },
 ];
 
 /** Đơn giá giả định tham khảo cho suggestBudgets — người dùng sửa được. */
