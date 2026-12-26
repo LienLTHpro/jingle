@@ -203,7 +203,9 @@ function ensureShape(s) {
   if (!st.categories.length) st.categories = d.categories;
   else {
     const have = new Set(st.categories.map((c) => c.id));
-    DEFAULT_CATEGORIES.forEach((c) => { if (!have.has(c.id)) st.categories.push(clone(c)); });
+    // hạng mục mặc định người dùng đã xoá (meta.removedCats) thì không thêm lại
+    const removed = new Set(Array.isArray(o(s.meta).removedCats) ? o(s.meta).removedCats : []);
+    DEFAULT_CATEGORIES.forEach((c) => { if (!have.has(c.id) && !removed.has(c.id)) st.categories.push(clone(c)); });
     // từ khóa mới của hạng mục mặc định (NT-03): gộp vào bản đã lưu (idempotent)
     for (const c of st.categories) {
       const def = DEFAULT_CATEGORIES.find((x) => x.id === c.id);
@@ -357,13 +359,95 @@ export function saveSettings(patch = {}) {
 }
 
 // ================================================================ Categories / formulas / books (bản 1)
-export function categories(kind) { return kind ? state.categories.filter((c) => c.kind === kind) : state.categories; }
+/** Hạng mục hệ thống: không xoá, không ẩn (là chỗ rơi về khi không đoán được, hoặc gắn với để dành). */
+export const SYSTEM_CATS = ['khac-chi', 'khac-thu', 'tiet-kiem'];
+/**
+ * categories(kind, { visible }) — theo thứ tự người dùng sắp. Mặc định trả cả hạng mục ẩn (để tra tên giao dịch cũ);
+ * `visible: true` chỉ trả hạng mục đang hiện (dùng cho bảng chọn và cho việc đoán hạng mục).
+ */
+export function categories(kind, { visible = false } = {}) {
+  return state.categories.filter((c) => (!kind || c.kind === kind) && (!visible || !c.hidden));
+}
 export function category(id) { return state.categories.find((c) => c.id === id) || null; }
+const catSlug = (s) => fold(s).replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 24);
 export function saveCategory(cat) {
-  const c = { keywords: [], ...cat, id: cat.id || uid() };
+  let id = cat.id;
+  if (!id) { const base = catSlug(cat.name) || 'hang-muc'; id = base; let n = 2; while (category(id)) id = `${base}-${n++}`; }
+  const c = { keywords: [], ...cat, id };
+  if (c.name) c.name = String(c.name).trim().slice(0, 30);
+  if (!c.kind) c.kind = 'chi';
   const i = state.categories.findIndex((x) => x.id === c.id);
   if (i >= 0) state.categories[i] = c; else state.categories.push(c);
+  if (state.meta?.removedCats?.includes(c.id)) state.meta.removedCats = state.meta.removedCats.filter((x) => x !== c.id);
   persist(); return c;
+}
+/** Ẩn/hiện hạng mục. Hạng mục ẩn vẫn giữ giao dịch cũ, nhưng không hiện ở bảng chọn và không được đoán khi ghi. */
+export function hideCategory(id, hidden = true) {
+  const c = category(id);
+  if (!c || (hidden && SYSTEM_CATS.includes(id))) return null;
+  if (hidden) c.hidden = true; else delete c.hidden;
+  persist(); return c;
+}
+/** Số giao dịch, khoản định kỳ, hạn mức đang dùng hạng mục (để hỏi trước khi xoá). */
+export function categoryUsage(id) {
+  return {
+    transactions: state.transactions.filter((t) => t.categoryId === id).length,
+    recurrings: state.recurrings.filter((r) => r.categoryId === id).length,
+    budgets: state.budgets.filter((b) => b.scope === 'category' && b.refId === id).length,
+  };
+}
+/**
+ * Xoá hạng mục. Đang có giao dịch/định kỳ thì cần `moveTo` (id hạng mục cùng loại) để chuyển sang,
+ * không thì trả { ok:false, reason:'in-use', usage } và không đổi gì.
+ * Chuyển cả: giao dịch, khoản định kỳ, hạn mức (gộp vào hạn mức sẵn có của hạng mục đích), luật học, hũ của công thức tự tạo.
+ * → { ok:true, moved } | { ok:false, reason: 'system'|'not-found'|'bad-target'|'in-use', usage? }
+ */
+export function deleteCategory(id, { moveTo = null } = {}) {
+  const c = category(id);
+  if (!c) return { ok: false, reason: 'not-found' };
+  if (SYSTEM_CATS.includes(id)) return { ok: false, reason: 'system' };
+  const usage = categoryUsage(id);
+  const target = moveTo ? category(moveTo) : null;
+  if (moveTo && (!target || target.id === id || target.kind !== c.kind)) return { ok: false, reason: 'bad-target' };
+  if ((usage.transactions || usage.recurrings) && !target) return { ok: false, reason: 'in-use', usage };
+  const to = target ? target.id : null;
+  let moved = 0;
+  if (to) {
+    for (const t of state.transactions) if (t.categoryId === id) { t.categoryId = to; moved++; }
+    for (const r of state.recurrings) if (r.categoryId === id) r.categoryId = to;
+  }
+  // hạn mức: có hạn mức ở hạng mục đích thì cộng dồn, không thì trỏ sang; không có đích thì bỏ
+  const tb = to ? state.budgets.find((b) => b.scope === 'category' && b.refId === to) : null;
+  state.budgets = state.budgets.filter((b) => {
+    if (!(b.scope === 'category' && b.refId === id)) return true;
+    if (!to) return false;
+    if (tb) { tb.amount = (Number(tb.amount) || 0) + (Number(b.amount) || 0); return false; }
+    b.refId = to; return true;
+  });
+  // luật học: đổi phiếu bầu sang hạng mục đích (hoặc bỏ)
+  for (const r of Object.values(state.rules || {})) {
+    const cnt = r?.fields?.categoryId; if (!cnt || !(id in cnt)) continue;
+    if (to) cnt[to] = (cnt[to] || 0) + cnt[id];
+    delete cnt[id];
+  }
+  for (const f of state.formulas) for (const b of f.buckets || []) {
+    if (!Array.isArray(b.categoryIds) || !b.categoryIds.includes(id)) continue;
+    b.categoryIds = b.categoryIds.filter((x) => x !== id);
+  }
+  state.categories = state.categories.filter((x) => x.id !== id);
+  if (DEFAULT_CATEGORIES.some((d) => d.id === id)) state.meta.removedCats = [...new Set([...(state.meta.removedCats || []), id])];
+  commit();
+  return { ok: true, moved };
+}
+/** Sắp xếp lại: `ids` là thứ tự mới (một loại hoặc tất cả). Hạng mục không có trong ids giữ vị trí tương đối, xếp sau. */
+export function reorderCategories(ids) {
+  const pos = new Map((ids || []).map((x, i) => [x, i]));
+  const kinds = new Set(state.categories.filter((c) => pos.has(c.id)).map((c) => c.kind));
+  const inKind = state.categories.filter((c) => kinds.has(c.kind));
+  const sorted = [...inKind].sort((a, b) => (pos.has(a.id) ? pos.get(a.id) : 1e6 + inKind.indexOf(a)) - (pos.has(b.id) ? pos.get(b.id) : 1e6 + inKind.indexOf(b)));
+  let k = 0;
+  state.categories = state.categories.map((c) => (kinds.has(c.kind) ? sorted[k++] : c));
+  persist(); return categories();
 }
 export function formulas() { return [...PRESET_FORMULAS, ...state.formulas]; }
 export function formula(id) { return formulas().find((f) => f.id === id) || null; }
@@ -593,6 +677,7 @@ export function suggestFor(draft = {}) {
         continue;
       }
       const { best, count, total } = topOf(counts);
+      if (f === 'categoryId' && (!category(best) || category(best).hidden)) continue; // hạng mục đã ẩn/xoá: không gợi ý
       const c = count / total;
       if (count >= 2 && c >= 0.7) { patch[f] = dec(best); source[f] = 'history'; confidence[f] = c; break; }
       // NT-25: nơi mua chỉ gợi ý khi đã chắc (≥ 2 lần, ≥ 70%) để "cà phê" không tự gắn Highlands
@@ -1467,5 +1552,7 @@ export const store = {
   storageInfo, snapshotMonth, snapshots, enterDemo, exitDemo, isDemo, migrateV1,
   // đợt 2.1
   bucketOfTx, isSavingBucket, spendPlan, hasRestoreBackup, undoRestore, lastSaveError, learnedType, matchRecurringDue, isValidTx,
+  // đợt 2.2
+  hideCategory, deleteCategory, reorderCategories, categoryUsage, SYSTEM_CATS,
 };
 export default store;

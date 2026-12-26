@@ -326,5 +326,15 @@ amount('trăm rưỡi', 150000);
 /* ---------- normalize ---------- */
 check('normalize', () => assert.equal(normalize('  Nộp tiền BHYT  Đóng '), 'nop tien bhyt dong'));
 
+/* ---------- 2.2: hạng mục ẩn không được đoán ---------- */
+import { DEFAULT_CATEGORIES as DC22 } from '../js/data/presets.js';
+check('2.2: hạng mục ẩn không được đoán (cắt tóc → không vào Làm đẹp khi đã ẩn)', () => {
+  assert.equal(parseEntry('cắt tóc 80k', { now: NOW }).categoryId, 'lam-dep');
+  const cats = DC22.map((c) => (c.id === 'lam-dep' ? { ...c, hidden: true } : c));
+  assert.notEqual(parseEntry('cắt tóc 80k', { now: NOW, categories: cats }).categoryId, 'lam-dep');
+  const pet = [...DC22, { id: 'thu-cung', name: 'Thú cưng', icon: '🐶', kind: 'chi', keywords: ['pate', 'cát mèo'] }];
+  assert.equal(parseEntry('mua cát mèo 120k', { now: NOW, categories: pet }).categoryId, 'thu-cung');
+});
+
 console.log(`\nParser: ${pass} đạt, ${fail} trượt (tổng ${pass + fail})`);
 process.exit(fail ? 1 : 0);

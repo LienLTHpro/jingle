@@ -652,5 +652,85 @@ check('checkLimit dùng phần chia đều khi có spreadMonths', () => {
   const r = store.checkLimit({ type: 'chi', categoryId: 'con-cai', amount: 48e6, spreadMonths: 6, date: store.todayStr() });
   assert.equal(r.spentAfter, 8e6);
 });
+
+// ---------- 2.2: hạng mục thêm/sửa/ẩn/xoá/sắp xếp ----------
+check('2.2: saveCategory tạo id từ tên, không trùng; sửa giữ id', () => {
+  store.importJSON(MIN());
+  const a = store.saveCategory({ name: 'Thú cưng', icon: '🐶', kind: 'chi', keywords: ['pate'] });
+  assert.equal(a.id, 'thu-cung');
+  const b = store.saveCategory({ name: 'Thú cưng', icon: '🐱', kind: 'chi' });
+  assert.equal(b.id, 'thu-cung-2');
+  store.saveCategory({ ...a, name: 'Mèo chó' });
+  assert.equal(store.category('thu-cung').name, 'Mèo chó');
+  assert.ok(store.categories('chi').some((c) => c.id === 'thu-cung-2'));
+});
+check('2.2: hideCategory ẩn khỏi danh sách hiện, không ẩn hạng mục hệ thống', () => {
+  store.importJSON(MIN());
+  assert.ok(store.hideCategory('lam-dep'));
+  assert.ok(!store.categories('chi', { visible: true }).some((c) => c.id === 'lam-dep'));
+  assert.ok(store.categories('chi').some((c) => c.id === 'lam-dep')); // vẫn tra được tên
+  assert.equal(store.hideCategory('khac-chi'), null);
+  assert.equal(store.hideCategory('tiet-kiem'), null);
+  store.hideCategory('lam-dep', false);
+  assert.ok(store.categories('chi', { visible: true }).some((c) => c.id === 'lam-dep'));
+});
+check('2.2: deleteCategory chưa dùng thì xoá luôn; hạng mục mặc định không bị thêm lại khi nạp', () => {
+  store.importJSON(MIN());
+  const r = store.deleteCategory('tho-cung');
+  assert.equal(r.ok, true);
+  assert.equal(store.category('tho-cung'), null);
+  const dump = store.exportJSON();
+  store.importJSON(dump);
+  assert.equal(store.category('tho-cung'), null, 'không được thêm lại');
+  // tạo lại cùng id thì bỏ khỏi danh sách đã xoá
+  store.saveCategory({ id: 'tho-cung', name: 'Thờ cúng', icon: '🕯️', kind: 'chi' });
+  store.importJSON(store.exportJSON());
+  assert.ok(store.category('tho-cung'));
+});
+check('2.2: deleteCategory đang có giao dịch → cần moveTo; chuyển giao dịch, định kỳ, hạn mức, luật học', () => {
+  store.importJSON(MIN());
+  store.saveCategory({ name: 'Thú cưng', icon: '🐶', kind: 'chi', keywords: ['pate'] });
+  const t1 = store.addTransaction({ type: 'chi', amount: 50000, categoryId: 'thu-cung', note: 'pate cho mèo' });
+  store.addTransaction({ type: 'chi', amount: 70000, categoryId: 'thu-cung', note: 'pate cho mèo' });
+  const r0 = store.saveRecurring({ type: 'chi', name: 'Cát mèo', amount: 100000, categoryId: 'thu-cung', freq: 'month', day: 3 });
+  store.saveBudget({ scope: 'category', refId: 'thu-cung', amount: 300000, period: 'month' });
+  store.saveBudget({ scope: 'category', refId: 'mua-sam', amount: 1000000, period: 'month' });
+  const no = store.deleteCategory('thu-cung');
+  assert.equal(no.ok, false); assert.equal(no.reason, 'in-use'); assert.equal(no.usage.transactions, 2);
+  assert.ok(store.category('thu-cung'), 'chưa xoá');
+  assert.equal(store.deleteCategory('thu-cung', { moveTo: 'luong' }).reason, 'bad-target'); // khác loại
+  const ok = store.deleteCategory('thu-cung', { moveTo: 'mua-sam' });
+  assert.equal(ok.ok, true); assert.equal(ok.moved, 2);
+  assert.equal(store.transaction(t1.id).categoryId, 'mua-sam');
+  assert.equal(store.recurring(r0.id).categoryId, 'mua-sam');
+  const bs = store.budgets().filter((b) => b.scope === 'category' && b.refId === 'mua-sam');
+  assert.equal(bs.length, 1); assert.equal(bs[0].amount, 1300000);
+  assert.ok(!store.budgets().some((b) => b.refId === 'thu-cung'));
+  assert.equal(store.suggestFor({ type: 'chi', note: 'pate cho mèo' }).patch.categoryId, 'mua-sam');
+});
+check('2.2: không xoá hạng mục hệ thống', () => {
+  store.importJSON(MIN());
+  assert.equal(store.deleteCategory('khac-chi').reason, 'system');
+  assert.equal(store.deleteCategory('khong-co').reason, 'not-found');
+});
+check('2.2: suggestFor không gợi ý hạng mục đã ẩn', () => {
+  store.importJSON(MIN());
+  store.addTransaction({ type: 'chi', amount: 200000, categoryId: 'lam-dep', note: 'gội đầu tiệm quen' });
+  store.addTransaction({ type: 'chi', amount: 200000, categoryId: 'lam-dep', note: 'gội đầu tiệm quen' });
+  assert.equal(store.suggestFor({ type: 'chi', note: 'gội đầu tiệm quen' }).patch.categoryId, 'lam-dep');
+  store.hideCategory('lam-dep');
+  assert.notEqual(store.suggestFor({ type: 'chi', note: 'gội đầu tiệm quen' }).patch.categoryId, 'lam-dep');
+});
+check('2.2: reorderCategories đổi thứ tự trong một loại, loại khác giữ nguyên', () => {
+  store.importJSON(MIN());
+  const thuBefore = store.categories('thu').map((c) => c.id);
+  store.reorderCategories(['mua-sam', 'an-uong']);
+  const chi = store.categories('chi').map((c) => c.id);
+  assert.equal(chi[0], 'mua-sam'); assert.equal(chi[1], 'an-uong');
+  assert.equal(chi.length, P.DEFAULT_CATEGORIES.filter((c) => c.kind === 'chi').length);
+  assert.deepEqual(store.categories('thu').map((c) => c.id), thuBefore);
+  store.importJSON(store.exportJSON());
+  assert.equal(store.categories('chi')[0].id, 'mua-sam', 'giữ thứ tự sau khi nạp lại');
+});
 console.log(`\nstore: ${pass} đạt, ${fail} lỗi`);
 if (fail) process.exit(1);

@@ -1064,7 +1064,9 @@ const NOT_PARENT_GIVE_RE = /(^|\s)(qua|mung|sinh nhat|li xi|mua|thuoc|kham|vien 
  */
 export function parseEntry(text, opts = {}) {
   const { now = new Date(), categories, members = [], places = [], tags: knownTags = [], goals = [] } = opts || {};
-  const cats = Array.isArray(categories) && categories.length ? categories : DEFAULT_CATEGORIES;
+  // hạng mục người dùng đã ẩn: không đoán vào đó
+  const cats = (Array.isArray(categories) && categories.length ? categories : DEFAULT_CATEGORIES).filter((c) => c && !c.hidden);
+  const catOK = (id) => cats.some((c) => c.id === id);
   const ctx = makeCtx(text);
   const { R, F } = ctx;
   STRICT = hasAccents(R);
@@ -1164,7 +1166,7 @@ export function parseEntry(text, opts = {}) {
   }
   if (type && best && best.cat.kind !== type) best = pick(type);
   let categoryId = best ? best.cat.id : null;
-  if (giver) categoryId = giver.rel === 'vo-chong' ? 'khac-thu' : 'duoc-cho';
+  if (giver) categoryId = giver.rel === 'vo-chong' || !catOK('duoc-cho') ? 'khac-thu' : 'duoc-cho';
   // H1.2/NT-04: để dành (trừ "lãi tiết kiệm", "rút tiết kiệm"; trừ khi có dấu ±)
   const saveText = TF;
   const withdraw = /(^|\s)(rut|tat toan)(?=\s|$)/.test(TF) && (categoryId === 'tiet-kiem' || savingHit(TF.replace(/(^|\s)(rut|tat toan)(?=\s|$)/g, ' '), R));
@@ -1182,7 +1184,7 @@ export function parseEntry(text, opts = {}) {
   // NT-28: biếu/gửi/cho bố mẹ, ông bà → Phụng dưỡng
   const whoMem = who.forWho ? (members || []).find((x) => x && x.id === who.forWho) : null;
   const toParent = (whoMem && ['bo-me', 'ong-ba'].includes(whoMem.relation)) || (!whoMem && ['bo-me', 'ong-ba'].includes(who.rel));
-  if (type === 'chi' && toParent && PARENT_GIVE_RE.test(TF) && !NOT_PARENT_GIVE_RE.test(TF) && (!categoryId || ['hieu-hi', 'khac-chi', 'phung-duong', 'tu-thien'].includes(categoryId))) {
+  if (type === 'chi' && toParent && PARENT_GIVE_RE.test(TF) && !NOT_PARENT_GIVE_RE.test(TF) && catOK('phung-duong') && (!categoryId || ['hieu-hi', 'khac-chi', 'phung-duong', 'tu-thien'].includes(categoryId))) {
     categoryId = 'phung-duong';
   }
 
