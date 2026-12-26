@@ -1,4 +1,4 @@
-/* Token giao diện Jingle (bản 2.1: "Rừng đêm, bạc hà neon, vàng đồng xu") — mọi màu, chữ, khoảng cách, bo góc, bóng đổ nằm ở đây.
+/* Token giao diện Kipi (bản 2.3: "Rừng đêm, bạc hà neon, vàng đồng xu"; chế độ tối dịu hơn, viền rõ hơn theo Hội đồng R3 mục 6) — mọi màu, chữ, khoảng cách, bo góc, bóng đổ nằm ở đây.
    Giữ nguyên TÊN biến của bản 1–2; biến mới được đánh dấu (mới) hoặc (2.1). Tỉ lệ tương phản: xem docs/DESIGN.md mục 3. */
 :root {
   color-scheme: light;
@@ -30,7 +30,7 @@
   --primary-neon: #3EF0C0;     /* (2.1) neon trên nền tối: 8.6:1 trên #0B3B2E, 6.3:1 trên #0F5240 */
   --glow-neon: 0 0 24px rgba(62, 240, 192, .45);  /* (2.1) quầng neon cho logo/điểm sáng */
 
-  /* Thương hiệu — bạc hà neon (Jingle Mint) + vàng đồng xu (Coin Gold) */
+  /* Thương hiệu — bạc hà neon (Mint) + vàng đồng xu (Coin Gold) */
   --primary: #00E0A8;          /* (2.1 sáng hơn) màu nền: nút chính, FAB, thanh tiến độ */
   --primary-600: #007A5E;      /* màu CHỮ/viền nhấn (5.3:1 trên trắng) — trước là nền đậm */
   --primary-ink: #007A5E;      /* (mới) tên rõ nghĩa cho chữ màu chính: link, tab đang chọn */
@@ -50,6 +50,7 @@
   --hero-track: rgba(255, 255, 255, .16);  /* (2.1) rãnh thanh tiến độ trong hero */
   --hero-fill: var(--primary-neon);  /* (2.1) phần đầy thanh tiến độ trong hero */
   --hero-line: rgba(255, 255, 255, .14);   /* (2.1) đường kẻ trong hero */
+  --hero-border: transparent;   /* (2.3) viền ngoài hero: chỉ chế độ tối mới có */
 
   /* Lựa chọn đang bật (chip, ô chọn) — nền đặc (2.1) */
   --select-bg: var(--primary-100);
@@ -133,38 +134,44 @@
   --safe-bottom: env(safe-area-inset-bottom, 0px);
 }
 
-/* ---------- Chế độ tối ---------- */
+/* ---------- Chế độ tối (2.3: dịu hơn, viền rõ hơn — Hội đồng R3 mục 6.2) ----------
+   Nguyên tắc: viền ô/chip ≥ 3:1, thẻ tách nền bằng viền tóc sáng; neon chỉ cho điểm nhấn nhỏ (viền chip chọn, thanh tiến độ, icon),
+   mảng lớn (nút chính, FAB) dùng bạc hà dịu #2BD9AA, không quầng sáng. Số đo: docs/DESIGN.md mục 3.
+   Khối này cũng là nguồn cho lựa chọn "Tối" trong Cài đặt: app.js (bridgeTheme) chép sang :root[data-theme="dark"]. */
 @media (prefers-color-scheme: dark) {
   :root {
     color-scheme: dark;
     --bg: #101614;
     --bg-deep: #0B100E;
-    --surface: #18201D;
-    --surface-2: #1E2724;
+    --surface: #19221E;          /* (2.3) nhích sáng; mép thẻ nhờ --sh-1 viền tóc trắng 9% */
+    --surface-2: #1F2925;        /* (2.3) */
     --surface-tint: #16261F;
-    --line: #26302C;
-    --line-strong: #33403A;
+    --line: #34413B;             /* (2.3) đường kẻ trang trí thấy được mà không thô */
+    --line-strong: #66756E;      /* (2.3) viền ô nhập, chip: 3.36 trên thẻ · 3.09 trên surface-2 · 3.78 trên nền */
     --overlay: rgba(0, 0, 0, .55);
 
     --ink: #EAF0ED;
     --ink-2: #A9B5AF;
-    --ink-3: #8C9893;
-    --ink-4: #5E6A65;
-    --on-primary: #003D2E;
+    --ink-3: #9AA6A1;            /* (2.3) chữ phụ: 6.47 trên thẻ · 5.95 trên surface-2 */
+    --ink-4: #84908B;            /* (2.3) placeholder: 4.92 trên thẻ · 4.52 trên surface-2 */
+    --on-primary: #00302A;       /* (2.3) 7.97 trên --primary */
     --on-color: #FFFFFF;
 
-    --primary: #1FE3B0;
-    --primary-600: #5FF0C8;
-    --primary-ink: #5FF0C8;
+    --primary: #2BD9AA;          /* (2.3) bạc hà dịu cho mảng lớn (nút, FAB): độ chói 0.53 thay vì 0.58 */
+    --primary-600: #4FD8B2;
+    --primary-ink: #4FD8B2;      /* (2.3) link bớt gắt: 9.15 trên thẻ */
     --primary-300: #2A8F73;
     --primary-100: #1C3E33;
     --primary-50: #17302A;
     --on-primary-a10: rgba(255, 255, 255, .10);  /* trên hero tối: rãnh/viền sáng */
     --on-primary-a20: rgba(255, 255, 255, .18);
-    --primary-a10: rgba(31, 227, 176, .12);
-    --primary-a20: rgba(31, 227, 176, .22);
-    --primary-grad: linear-gradient(140deg, #5FF5CC 0%, #1FE3B0 55%, #00CDB0 100%);
-    /* --hero-grad: giữ nguyên hero tối của chế độ sáng (2.1) */
+    --primary-a10: rgba(43, 217, 170, .12);
+    --primary-a20: rgba(43, 217, 170, .22);
+    --primary-grad: linear-gradient(140deg, #4FE6BE 0%, #2BD9AA 55%, #14C29A 100%);  /* (2.3) chữ #00302A ≥ 6.3 cả 2 đầu */
+    /* (2.3) hero tối riêng: sáng hơn nền để tách khối, viền --hero-border; không có ánh vàng/quầng */
+    --hero-grad: linear-gradient(150deg, #156A55 0%, #12604B 50%, #0F5240 100%);
+    --hero-border: #2E8F72;      /* (2.3) 4.61 trên nền */
+    --hero-ink-2: #DDF3EA;       /* (2.3) 5.61 trên điểm sáng nhất hero */
     --accent: #FFC83D; --on-accent: #3A2A00; --accent-ink: #FFD36B; --accent-50: #3A2F12;
 
     --expense: #FF7E66; --expense-ink: #FF8E78; --expense-50: #3A211C;
@@ -176,12 +183,14 @@
     --b1-50: #17302A; --b2-50: #1A2A3B; --b3-50: #262039; --b4-50: #352B14;
     --b5-50: #3A231D; --b6-50: #3A1E2B; --b7-50: #163236; --b8-50: #283019;
 
-    --sh-1: 0 0 0 1px rgba(255, 255, 255, .04);
-    --sh-2: 0 0 0 1px rgba(255, 255, 255, .05), 0 6px 18px rgba(0, 0, 0, .30);
+    --sh-1: 0 0 0 1px rgba(255, 255, 255, .09);   /* (2.3) viền tóc rõ hơn để thẻ tách nền */
+    --sh-2: 0 0 0 1px rgba(255, 255, 255, .09), 0 6px 18px rgba(0, 0, 0, .30);
     --sh-3: 0 16px 40px rgba(0, 0, 0, .55);
-    --sh-fab: 0 8px 24px rgba(31, 227, 176, .30);
+    --sh-fab: 0 6px 16px rgba(0, 0, 0, .45), 0 0 0 1px rgba(62, 240, 192, .25);  /* (2.3) bỏ quầng neon */
+    --glow-neon: none;           /* (2.3) không quầng neon ở chế độ tối */
     --fab-ring: var(--bg);
-    --select-bg: var(--primary); --select-ink: var(--on-primary); --select-line: var(--primary);
+    /* (2.3) chip chọn dạng tông: nền xanh rừng, chữ bạc hà sáng, viền neon (thấy rõ mà không chói) */
+    --select-bg: #1E4A3D; --select-ink: #7CF5D2; --select-line: #3EF0C0;
     --brand-grad: var(--brand-deep-grad);
   }
 }
@@ -215,4 +224,21 @@
   --warn-ink: #FFD27A;    --warn-50: rgba(0, 0, 0, .22);
   --danger-ink: #FFB3B3;  --danger-50: rgba(0, 0, 0, .22);
   --select-bg: var(--primary-neon); --select-ink: var(--on-primary); --select-line: var(--primary-neon);
+}
+
+/* (2.3) Hero ở chế độ tối: nền sáng hơn (#156A55 ở điểm sáng nhất) nên chữ màu trong hero được nâng sáng để vẫn ≥ 4.5:1.
+   Viết 2 lần vì CSS không gộp được media và thuộc tính: hệ thống tối (trừ khi ép Sáng) + ép Tối trong Cài đặt. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .card--hero {
+    --ink-2: #DDF3EA; --ink-3: #CFEDE2; --hero-ink-2: #DDF3EA;
+    --primary-ink: #7CF7D6; --primary-600: #7CF7D6;
+    --accent-ink: #FFD873; --income-ink: #A0F5D0; --ok-ink: #A0F5D0;
+    --expense-ink: #FFCDC2; --warn-ink: #FFE1A3; --danger-ink: #FFC9C9;
+  }
+}
+:root[data-theme="dark"] .card--hero {
+  --ink-2: #DDF3EA; --ink-3: #CFEDE2; --hero-ink-2: #DDF3EA;
+  --primary-ink: #7CF7D6; --primary-600: #7CF7D6;
+  --accent-ink: #FFD873; --income-ink: #A0F5D0; --ok-ink: #A0F5D0;
+  --expense-ink: #FFCDC2; --warn-ink: #FFE1A3; --danger-ink: #FFC9C9;
 }

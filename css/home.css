@@ -461,3 +461,7 @@ button.cap-limit:active { background: var(--surface-2); }
   .home-mic__ring, .cap-mic__wave, .cap-photo__scan { animation: none !important; display: none; }
   .cap-listen[data-state="listening"] .cap-mic__core { animation: none; box-shadow: 0 0 0 8px var(--primary-a20), var(--sh-fab); }
 }
+
+/* (2.3) Chế độ tối: thanh tiến độ trong hero không quầng neon */
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .card--hero .home-hero__bar > span { box-shadow: none; } }
+:root[data-theme="dark"] .card--hero .home-hero__bar > span { box-shadow: none; }
