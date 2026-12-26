@@ -49,87 +49,281 @@ export const ACCOUNT_KINDS = [
 ];
 export const MEMBER_EMOJI = ['🙂', '👩', '👨', '👧', '👦', '🧒', '👶', '👵', '👴', '🧓', '💑', '🐶', '🐱', '👤'];
 export const FREQS = [{ id: 'week', name: 'Hằng tuần', per: 52 / 12 }, { id: 'month', name: 'Hằng tháng', per: 1 }, { id: 'quarter', name: 'Hằng quý', per: 1 / 3 }, { id: 'year', name: 'Hằng năm', per: 1 / 12 }];
-export const monthlyOf = (r) => (Number(r.amount) || 0) * (FREQS.find((f) => f.id === r.freq)?.per ?? 1) / (Number(r.interval) || 1);
-/** Chu kỳ khoản cố định ở khởi tạo (H2): kỳ học = {freq:'month', interval:6}. */
+
+// ================================================================ lịch (INCOME_SCHEDULE_SPEC 2.5, 4.1, 5.1, 5.2)
+// Mọi tính lịch ở Gói B đi qua `sched`: dùng js/schedule.js (Gói A) khi đã có, chưa có thì bản tại chỗ bên dưới
+// (cùng quy tắc neo: có `month` thì neo theo `month`, không thì theo tháng của startDate).
+let SM = null;
+export const scheduleReady = import('../schedule.js').then((m) => { SM = m; return m; }).catch(() => null);
+const ymOf = (s) => { const d = parseYmd(s); return d.getFullYear() * 12 + d.getMonth(); };
+const dayIn = (mi, day) => ymd(new Date(Math.floor(mi / 12), mi % 12, Math.min(Math.max(1, day), daysIn(Math.floor(mi / 12), mi % 12))));
+const dayOf = (s) => (s.day == null || s.day === '' ? (s.type === 'thu' ? 31 : 1) : Number(s.day) || 1);
+function dueDatesLocal(s, from, to) {
+  const out = [];
+  if (!s || !from || !to || from > to) return out;
+  const start = s.startDate || '0000-01-01';
+  const lo = from < start ? start : from;
+  const hi = s.endDate && s.endDate < to ? s.endDate : to;
+  if (lo > hi) return out;
+  const iv = Math.max(1, Number(s.interval) || 1);
+  if (s.freq === 'once') return s.startDate && s.startDate >= lo && s.startDate <= hi ? [s.startDate] : [];
+  if (s.freq === 'week') {
+    let d = lo; let g = 0;
+    while (parseYmd(d).getDay() !== (Number(s.day) || 0) % 7 && g++ < 7) d = addDays(d, 1);
+    const s0 = parseYmd(start === '0000-01-01' ? lo : start);
+    for (; d <= hi; d = addDays(d, 7)) if (Math.floor(Math.round((parseYmd(d) - s0) / 864e5) / 7) % iv === 0) out.push(d);
+    return out;
+  }
+  const days = (Array.isArray(s.days) && s.days.length ? s.days : [dayOf(s)]).map(Number);
+  const mLo = ymOf(lo) - 1, mHi = ymOf(hi);
+  let ok;
+  if (s.freq === 'months') { const ms = (s.months || []).map(Number); ok = (mi) => ms.includes(mi % 12 + 1); }
+  else {
+    const step = s.freq === 'quarter' ? 3 * iv : s.freq === 'year' ? 12 * iv : iv;
+    const sd = parseYmd(start === '0000-01-01' ? lo : start);
+    const anchor = s.month ? sd.getFullYear() * 12 + Number(s.month) - 1 : sd.getFullYear() * 12 + sd.getMonth();
+    ok = (mi) => (((mi - anchor) % step) + step) % step === 0;
+  }
+  for (let mi = mLo; mi <= mHi; mi++) {
+    if (!ok(mi)) continue;
+    for (const d of days) { const x = dayIn(mi, d); if (x >= lo && x <= hi && !out.includes(x)) out.push(x); }
+  }
+  return out.sort();
+}
+const handledLocal = (s, due) => (s.lastLoggedDue && due <= s.lastLoggedDue) || (s.skipped || []).includes(due);
+function perMonthLocal(s) {
+  if (!s || s.active === false) return 0;
+  if (s.endDate && s.endDate < ymd(new Date())) return 0;
+  const a = Number(s.amount) || 0, iv = Math.max(1, Number(s.interval) || 1);
+  switch (s.freq) {
+    case 'week': return a * 52 / 12 / iv;
+    case 'quarter': return a / 3 / iv;
+    case 'year': return a / 12 / iv;
+    case 'months': return a * (s.months || []).length / 12;
+    case 'once': return 0;
+    default: return a * (Array.isArray(s.days) && s.days.length ? s.days.length : 1) / iv;
+  }
+}
+export const MONTHS_VN = ['T1', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'T8', 'T9', 'T10', 'T11', 'T12'];
+const WD = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'];
+/** Các tháng (1–12) có hạn của lịch trong một năm bất kỳ (cho dòng xem trước, dải 12 ô). */
+export function monthsOfSchedule(s) {
+  if (!s) return [];
+  if (s.freq === 'months') return [...new Set((s.months || []).map(Number))].sort((a, b) => a - b);
+  if (s.freq === 'once') return s.startDate ? [Number(s.startDate.slice(5, 7))] : [];
+  if (s.freq === 'week') return MONTHS_VN.map((_, i) => i + 1);
+  const iv = Math.max(1, Number(s.interval) || 1);
+  const step = s.freq === 'quarter' ? 3 * iv : s.freq === 'year' ? 12 * iv : iv;
+  if (step === 1) return MONTHS_VN.map((_, i) => i + 1);
+  if (step > 12) return [Number(s.month) || (s.startDate ? Number(s.startDate.slice(5, 7)) : 1)];
+  const m0 = Number(s.month) || (s.startDate ? Number(s.startDate.slice(5, 7)) : 1);
+  const out = []; for (let m = m0; out.length < 12 / step; m += step) out.push(((m - 1) % 12) + 1);
+  return out.sort((a, b) => a - b);
+}
+function scheduleLabelLocal(s) {
+  if (!s) return '';
+  const d = dayOf(s);
+  const dd = (x) => (Number(x) >= 31 ? 'cuối tháng' : `ngày ${x}`);
+  const dm2 = (x, m) => `${Number(x) >= 31 ? 'cuối' : x}/${m}`;
+  const iv = Math.max(1, Number(s.interval) || 1);
+  const noDay = s.day == null || s.day === '';
+  switch (s.freq) {
+    case 'once': return s.startDate ? `Một lần · ${s.startDate.slice(8, 10)}/${s.startDate.slice(5, 7)}/${s.startDate.slice(0, 4)}` : 'Một lần';
+    case 'week': return `Hằng tuần · ${WD[(Number(s.day) || 0) % 7]}`;
+    case 'year': return `Hằng năm · ${noDay ? `T${s.month || 1}` : dm2(d, s.month || 1)}`;
+    case 'quarter': return `Hằng quý · ${monthsOfSchedule(s).map((m) => `T${m}`).join(', ')}${noDay ? '' : ` · ${dd(d)}`}`;
+    case 'months': { const ms = monthsOfSchedule(s); return `Theo tháng · ${noDay ? ms.map((m) => `T${m}`).join(', ') : ms.map((m) => dm2(d, m)).join(', ')}`; }
+    default:
+      if (Array.isArray(s.days) && s.days.length > 1) return `2 lần/tháng · ${s.days.join(', ')}`;
+      if (iv === 6) return `Mỗi kỳ · ${monthsOfSchedule(s).map((m) => `T${m}`).join(', ')}${noDay ? '' : ` · ${dd(d)}`}`;
+      if (iv > 1) return `Mỗi ${iv} tháng · ${monthsOfSchedule(s).map((m) => `T${m}`).join(', ')}`;
+      return noDay ? 'Hằng tháng' : `Hằng tháng · ${dd(d)}`;
+  }
+}
+/** Cổng lịch dùng chung: ưu tiên js/schedule.js (Gói A), dự phòng bản tại chỗ. */
+const viaSM = (k, fb) => (...a) => (SM && typeof SM[k] === 'function' ? SM[k](...a) : fb(...a));
+export const sched = {
+  dueDates: viaSM('dueDates', dueDatesLocal),
+  nextDue: viaSM('nextDue', (s, after = ymd(new Date()), handled = (x) => handledLocal(s, x)) => {
+    if (!s || s.active === false) return null;
+    return dueDatesLocal(s, after, addDays(after, 800)).find((d) => !handled(d)) || null;
+  }),
+  perMonth: viaSM('perMonth', perMonthLocal),
+  label: viaSM('scheduleLabel', scheduleLabelLocal),
+  gapMonths: viaSM('gapMonths', (s, due) => {
+    if (!s || s.freq === 'once') return 1;
+    const nx = dueDatesLocal({ ...s, startDate: addDays(due, 1), endDate: null }, addDays(due, 1), addDays(due, 800))[0];
+    return nx ? Math.max(1, ymOf(nx) - ymOf(due)) : 1;
+  }),
+};
+/** Quy đều ra tháng (4.1). Giữ tên cũ cho settings.js. */
+export const monthlyOf = (r) => sched.perMonth(r);
+export const freqLabel = (r) => sched.label(r);
+/** Hạn đầu tiên ≥ after (giữ tên cũ). */
+export const nextDueLocal = (r, after = ymd(new Date())) => sched.nextDue(r, after);
+/** Chu kỳ khoản cố định (bản 2.2, giữ cho mã cũ): kỳ học = {freq:'month', interval:6}. */
 export const FIXED_FREQS = [
   { id: 'month', name: 'Hằng tháng', rec: { freq: 'month', interval: 1 } },
   { id: 'ky', name: 'Mỗi kỳ (6 tháng)', rec: { freq: 'month', interval: 6 } },
   { id: 'quarter', name: 'Hằng quý', rec: { freq: 'quarter', interval: 1 } },
   { id: 'year', name: 'Hằng năm', rec: { freq: 'year', interval: 1 } },
 ];
-/** Recurring → id chu kỳ ở khởi tạo. */
 export const fixedFreqOf = (r) => (r?.freq === 'year' ? 'year' : r?.freq === 'quarter' ? 'quarter' : r?.freq === 'month' && Number(r.interval) === 6 ? 'ky' : 'month');
-/**
- * Trường lịch của Recurring theo chu kỳ, ngày và tháng đóng (1–12), tính từ hôm nay.
- * Kỳ 6 tháng: store neo theo tháng của startDate, nên startDate = lần đóng gần nhất từ hôm nay trở đi
- * (tháng cùng nhịp 6 tháng với tháng đóng). Quý, năm: neo theo `month`, startDate = hôm nay.
- */
+/** Trường lịch theo chu kỳ cũ (giữ cho mã cũ). Quy tắc neo mới: neo theo `month`, startDate = hôm nay. */
 export function fixedSchedule(freqId, day, month, now = new Date()) {
   const f = FIXED_FREQS.find((x) => x.id === freqId) || FIXED_FREQS[0];
-  const d = Math.min(31, Math.max(1, Number(day) || 1));
-  const today = ymd(now);
-  const out = { ...f.rec, day: d, month: null, startDate: today };
-  if (f.id === 'month') return out;
-  const m = Math.min(12, Math.max(1, Number(month) || now.getMonth() + 1));
-  if (f.id === 'quarter' || f.id === 'year') { out.month = m; return out; }
-  for (let k = 0; k < 13; k++) {
-    const y = now.getFullYear(), mi = now.getMonth() + k;
-    const dt = new Date(y, mi, 1);
-    if (((dt.getMonth() + 1 - m) % 6 + 6) % 6 !== 0) continue;
-    const last = new Date(dt.getFullYear(), dt.getMonth() + 1, 0).getDate();
-    const s = ymd(new Date(dt.getFullYear(), dt.getMonth(), Math.min(d, last)));
-    if (s >= today) { out.startDate = s; out.month = m; return out; }
-  }
+  const out = { ...f.rec, day: Math.min(31, Math.max(1, Number(day) || 1)), month: null, startDate: ymd(now) };
+  if (f.id !== 'month') out.month = Math.min(12, Math.max(1, Number(month) || now.getMonth() + 1));
   return out;
 }
-const WD = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'];
-export function freqLabel(r) {
-  const d = Number(r.day) || 1;
-  if (r.freq === 'week') return `Hằng tuần · ${WD[d % 7]}`;
-  const dd = d >= 31 ? 'cuối tháng' : `ngày ${d}`;
-  if (r.freq === 'year') return `Hằng năm · ${d >= 31 ? 'cuối' : d}/${r.month || 1}`;
-  if (r.freq === 'quarter') return `Hằng quý · ${dd}`;
-  const iv = Math.max(1, Number(r.interval) || 1);
-  if (iv === 6) return `Mỗi kỳ (6 tháng) · ${dd}`;
-  if (iv > 1) return `Mỗi ${iv} tháng · ${dd}`;
-  return `Hằng tháng · ${dd}`;
+
+// ---------------------------------------------------------------- bộ chọn lịch dùng chung (2.5)
+/** Các lựa chọn tần suất. compact = hiện sẵn ở bản gọn (khởi tạo), còn lại sau "Khác". */
+export const FREQ_OPTIONS = [
+  { id: 'month', name: 'Hằng tháng', compact: true },
+  { id: 'quarter', name: 'Hằng quý', compact: true },
+  { id: 'ky', name: 'Mỗi kỳ (6 tháng)', compact: true },
+  { id: 'year', name: 'Hằng năm', compact: true },
+  { id: 'months', name: 'Theo tháng', compact: true },
+  { id: 'twice', name: '2 lần/tháng' },
+  { id: 'everyN', name: 'Mỗi N tháng' },
+  { id: 'once', name: 'Một lần' },
+  { id: 'week', name: 'Hằng tuần', weekOnly: true },
+];
+/** Lịch → id lựa chọn. */
+export function freqIdOf(s) {
+  if (!s) return 'month';
+  if (['once', 'week', 'months', 'quarter', 'year'].includes(s.freq)) return s.freq;
+  if (Array.isArray(s.days) && s.days.length > 1) return 'twice';
+  const iv = Number(s.interval) || 1;
+  return iv === 6 ? 'ky' : iv > 1 ? 'everyN' : 'month';
+}
+const SCHED_KEYS = ['freq', 'interval', 'day', 'days', 'month', 'months', 'startDate', 'endDate'];
+/** Lấy riêng các trường lịch của một khoản. */
+export const pickSchedule = (x = {}) => Object.fromEntries(SCHED_KEYS.map((k) => [k, x[k] ?? null]));
+/** id lựa chọn + ô phụ → Schedule. */
+export function toSchedule(id, f = {}, now = new Date()) {
+  const clampD = (v, dflt) => { const n = parseInt(v, 10); return n >= 1 && n <= 31 ? n : dflt; };
+  const clampM = (v) => { const n = parseInt(v, 10); return n >= 1 && n <= 12 ? n : now.getMonth() + 1; };
+  const day = f.day === null ? null : clampD(f.day, 1);
+  const today = ymd(now);
+  const startDate = f.startDate && f.startDate <= today ? f.startDate : today;
+  const base = { interval: 1, day, days: null, month: null, months: null, startDate, endDate: f.endDate || null };
+  switch (id) {
+    case 'twice': { const a = clampD(f.day, 5), b = clampD(f.day2, 20); const ds = [...new Set([a, b])].sort((x, y) => x - y); return { ...base, freq: 'month', day: ds[0], days: ds.length > 1 ? ds : null }; }
+    case 'quarter': return { ...base, freq: 'quarter', month: ((clampM(f.month) - 1) % 3) + 1 };
+    case 'ky': return { ...base, freq: 'month', interval: 6, month: clampM(f.month) };
+    case 'year': return { ...base, freq: 'year', month: clampM(f.month) };
+    case 'months': { const ms = [...new Set((f.months || []).map(Number).filter((m) => m >= 1 && m <= 12))].sort((a, b) => a - b); return { ...base, freq: 'months', months: ms.length ? ms : [clampM(f.month)] }; }
+    case 'everyN': { const n = Math.min(24, Math.max(2, parseInt(f.n, 10) || 2)); return { ...base, freq: 'month', interval: n, month: clampM(f.month) }; }
+    case 'once': { const d = /^\d{4}-\d{2}-\d{2}$/.test(f.date || '') ? f.date : today; return { ...base, freq: 'once', day: Number(d.slice(8, 10)), startDate: d, endDate: null }; }
+    case 'week': return { ...base, freq: 'week', day: Math.min(6, Math.max(0, parseInt(f.wday, 10) || 0)) };
+    default: return { ...base, freq: 'month' };
+  }
+}
+/** Ô phụ từ một Schedule (để vẽ lại bộ chọn). */
+function fieldsOf(s = {}) {
+  const ms = monthsOfSchedule(s);
+  return {
+    day: s.day == null ? '' : (Array.isArray(s.days) && s.days.length ? s.days[0] : s.day), day2: Array.isArray(s.days) && s.days.length > 1 ? s.days[1] : 20,
+    month: s.month || (s.freq === 'months' ? ms[0] : null) || (s.startDate ? Number(s.startDate.slice(5, 7)) : null),
+    months: s.freq === 'months' ? (s.months || []).map(Number) : [],
+    n: Number(s.interval) > 1 ? Number(s.interval) : 4, date: s.freq === 'once' ? s.startDate : '', wday: s.freq === 'week' ? Number(s.day) || 0 : 1,
+    startDate: s.startDate || null, endDate: s.endDate || null,
+  };
+}
+const fmtDMY = (s) => (s ? `${s.slice(8, 10)}/${s.slice(5, 7)}/${s.slice(0, 4)}` : '');
+export { fmtDMY };
+/**
+ * Gắn bộ chọn lịch vào `box`. opts: { compact, week, type:'thu'|'chi', name, onChange(schedule), dayChips }.
+ * Trả { get(): Schedule, set(schedule) }. Luôn có dòng "Kỳ tới"; kỳ tới > 300 ngày thì hỏi lại 1 chạm (G10).
+ */
+export function mountSchedulePicker(box, initial, opts = {}) {
+  const uid = `sp${Math.random().toString(36).slice(2, 7)}`;
+  let fid = freqIdOf(initial);
+  if (fid === 'week' && !opts.week) fid = 'month';
+  const f = fieldsOf(initial || {});
+  let more = !opts.compact || !FREQ_OPTIONS.find((o) => o.id === fid)?.compact;
+  let confirmed = false;
+  const get = () => ({ ...toSchedule(fid, { ...f, day: f.day === '' || f.day == null ? (opts.type === 'thu' ? null : 1) : f.day }), ...(opts.keepStart && initial?.startDate && fid !== 'once' ? { startDate: initial.startDate } : {}) });
+  const nm = esc(opts.name || 'khoản này');
+  const dayChips = opts.dayChips || null;
+  const monthChips = (sel, multi, only) => `<div class="chips sp-months${only ? ' sp-months--3' : ''}" role="group" aria-label="Tháng" data-sp-months ${multi ? 'data-multi' : ''}>${MONTHS_VN.slice(0, only || 12).map((t, i) => `<button type="button" class="chip chip--sm" data-m="${i + 1}" aria-pressed="${multi ? sel.includes(i + 1) : Number(sel) === i + 1}">${t}</button>`).join('')}</div>`;
+  const dayInput = (key, val, label) => `<label class="sp-lbl">${esc(label)}<input class="input sp-day" data-sp="${key}" inputmode="numeric" maxlength="2" placeholder="1–31" value="${esc(val ?? '')}" aria-label="${esc(label)} ${nm}"></label>`;
+  function detail() {
+    switch (fid) {
+      case 'twice': return `<div class="sp-row">${dayInput('day', f.day || 5, 'Ngày 1')}${dayInput('day2', f.day2 || 20, 'Ngày 2')}</div>`;
+      case 'quarter': return `<p class="sp-cap">Tháng đóng đầu tiên trong quý</p>${monthChips(((Number(f.month) || 1) - 1) % 3 + 1, false, 3)}<div class="sp-row">${dayInput('day', f.day, 'Ngày')}</div>`;
+      case 'ky': case 'year': return `<p class="sp-cap">${fid === 'year' ? 'Tháng đóng' : 'Một tháng đóng (Kipi tự tính tháng kia)'}</p>${monthChips(f.month, false)}<div class="sp-row">${dayInput('day', f.day, 'Ngày')}</div>`;
+      case 'months': return `<p class="sp-cap">Chọn các tháng đóng</p>${monthChips(f.months.length ? f.months : [Number(f.month) || new Date().getMonth() + 1], true)}<div class="sp-row">${dayInput('day', f.day, 'Ngày')}</div>`;
+      case 'everyN': return `<div class="sp-row"><label class="sp-lbl">Mỗi<input class="input sp-day" data-sp="n" inputmode="numeric" maxlength="2" value="${esc(f.n)}" aria-label="Số tháng mỗi kỳ"> tháng</label>${dayInput('day', f.day, 'Ngày')}</div><p class="sp-cap">Tháng đóng gần nhất</p>${monthChips(f.month, false)}`;
+      case 'once': return `<div class="sp-row"><label class="sp-lbl sp-lbl--date">Ngày<input class="input" type="date" data-sp="date" value="${esc(f.date || ymd(new Date()))}" aria-label="Ngày ${nm}"></label></div>`;
+      case 'week': return `<div class="chips" data-sp-wday role="group" aria-label="Vào thứ">${[1, 2, 3, 4, 5, 6, 0].map((d) => `<button type="button" class="chip chip--sm" data-w="${d}" aria-pressed="${Number(f.wday) === d}">${WD[d]}</button>`).join('')}</div>`;
+      default:
+        if (dayChips) return `<div class="chips sp-days" data-sp-days role="group" aria-label="Ngày">${dayChips.map((d) => `<button type="button" class="chip chip--sm" data-d="${d}" aria-pressed="${Number(f.day) === d}">Ngày ${d}</button>`).join('')}<input class="input sp-day sp-day--other" data-sp="day" inputmode="numeric" maxlength="2" placeholder="Khác" value="${dayChips.includes(Number(f.day)) ? '' : esc(f.day ?? '')}" aria-label="Ngày khác ${nm}"></div>`;
+        return `<div class="sp-row">${dayInput('day', f.day, 'Ngày')}</div>`;
+    }
+  }
+  function preview() {
+    const s = get();
+    const nx = sched.nextDue({ ...s, type: opts.type }, ymd(new Date()), () => false);
+    const far = nx && (parseYmd(nx) - parseYmd(ymd(new Date()))) / 864e5 > 300 && !confirmed;
+    return `<span class="sp-prev__lbl">${esc(sched.label({ ...s, type: opts.type }))}</span>${nx ? `<span class="sp-prev__next">Kỳ tới: <b>${fmtDMY(nx)}</b></span>` : ''}
+      ${far ? `<span class="sp-ask" role="group" aria-label="Xác nhận kỳ tới">Kỳ tới là ${fmtDMY(nx)}, đúng không? <button type="button" class="chip chip--sm" data-sp-ok>Đúng</button><button type="button" class="chip chip--sm" data-sp-chg>Đổi tháng</button></span>` : ''}`;
+  }
+  function draw() {
+    const shown = FREQ_OPTIONS.filter((o) => (o.weekOnly ? opts.week : true) && (more || o.compact || o.id === fid));
+    box.innerHTML = `<div class="sp" data-sp-root>
+      <div class="chips sp-freq" role="group" aria-label="Tần suất ${nm}">${shown.map((o) => `<button type="button" class="chip chip--sm" data-fq="${o.id}" aria-pressed="${o.id === fid}">${esc(o.name)}</button>`).join('')}
+        ${!more ? '<button type="button" class="chip chip--sm chip--ghost" data-sp-more>Khác…</button>' : ''}</div>
+      <div class="sp-detail">${detail()}</div>
+      <p class="sp-prev" data-sp-prev aria-live="polite">${preview()}</p></div>`;
+  }
+  const changed = () => { const p = box.querySelector('[data-sp-prev]'); if (p) p.innerHTML = preview(); opts.onChange?.(get()); };
+  box.addEventListener('click', (e) => {
+    const t = e.target;
+    if (t.closest('[data-sp-more]')) { more = true; draw(); return; }
+    const fq = t.closest('[data-fq]');
+    if (fq) { if (fq.dataset.fq !== fid) { fid = fq.dataset.fq; confirmed = false; if (!f.month) f.month = new Date().getMonth() + 1; if (fid === 'months' && !f.months.length) f.months = [Number(f.month)]; draw(); opts.onChange?.(get()); } return; }
+    const m = t.closest('[data-m]');
+    if (m) {
+      const v = Number(m.dataset.m); const grp = m.parentElement;
+      if (grp.hasAttribute('data-multi')) { const on = m.getAttribute('aria-pressed') !== 'true'; if (!on && f.months.length <= 1) return; m.setAttribute('aria-pressed', String(on)); f.months = on ? [...f.months, v] : f.months.filter((x) => x !== v); if (!f.months.length) f.months = [v]; }
+      else { grp.querySelectorAll('[data-m]').forEach((x) => x.setAttribute('aria-pressed', String(x === m))); f.month = v; }
+      confirmed = false; changed(); return;
+    }
+    const d = t.closest('[data-d]');
+    if (d) { f.day = Number(d.dataset.d); box.querySelectorAll('[data-d]').forEach((x) => x.setAttribute('aria-pressed', String(x === d))); const o = box.querySelector('.sp-day--other'); if (o) o.value = ''; changed(); return; }
+    const w = t.closest('[data-w]');
+    if (w) { f.wday = Number(w.dataset.w); box.querySelectorAll('[data-w]').forEach((x) => x.setAttribute('aria-pressed', String(x === w))); changed(); return; }
+    if (t.closest('[data-sp-ok]')) { confirmed = true; changed(); return; }
+    if (t.closest('[data-sp-chg]')) { box.querySelector('[data-sp-months] [aria-pressed="true"]')?.focus(); box.querySelector('[data-sp-months]')?.classList.add('is-hl'); return; }
+  });
+  box.addEventListener('input', (e) => {
+    const k = e.target.dataset?.sp; if (!k) return;
+    f[k] = e.target.value;
+    if (k === 'day' && box.querySelector('[data-sp-days]')) { const n = parseInt(e.target.value, 10); box.querySelectorAll('[data-d]').forEach((x) => x.setAttribute('aria-pressed', String(Number(x.dataset.d) === n))); }
+    changed();
+  });
+  draw();
+  return {
+    get,
+    set(s) { fid = freqIdOf(s); Object.assign(f, fieldsOf(s)); draw(); },
+    /** Thêm 'ngày bắt đầu/kết thúc' từ ngoài vào. */
+    setRange(startDate, endDate) { f.startDate = startDate || f.startDate; f.endDate = endDate || null; },
+  };
 }
 
 // ---------------------------------------------------------------- lịch hạn (dự phòng; store v2 có nextDue/upcoming/icsFor)
-function dueIn(y, m0, day) { return ymd(new Date(y, m0, Math.min(Math.max(1, day), daysIn(y, m0)))); }
-/** Hạn đầu tiên ≥ after (YYYY-MM-DD). */
-export function nextDueLocal(r, after = ymd(new Date())) {
-  if (!r || r.active === false) return null;
-  const start = r.startDate || after;
-  const from = after > start ? after : start;
-  const day = Number(r.day) || 1;
-  const iv = Math.max(1, Number(r.interval) || 1);
-  if (r.freq === 'week') {
-    const d = parseYmd(from); const diff = ((day % 7) - d.getDay() + 7) % 7; d.setDate(d.getDate() + diff);
-    const s = ymd(d); return r.endDate && s > r.endDate ? null : s;
-  }
-  const step = r.freq === 'year' ? 12 : r.freq === 'quarter' ? 3 : 1;
-  const sd = parseYmd(start);
-  let y = sd.getFullYear(), m = r.freq === 'year' ? (Number(r.month) || 1) - 1 : r.freq === 'quarter' && r.month ? Number(r.month) - 1 : sd.getMonth();
-  if (r.freq === 'year' && dueIn(y, m, day) < start) y += 1;
-  for (let k = 0; k < 2000; k++) {
-    const s = dueIn(y, m, day);
-    if (s >= from) return r.endDate && s > r.endDate ? null : s;
-    m += step * iv; y += Math.floor(m / 12); m %= 12;
-  }
-  return null;
-}
 function upcomingLocal(list, { days = 7, now = new Date() } = {}) {
-  const today = ymd(now), lo = addDays(today, -10), hi = addDays(today, days), out = [];
+  const today = ymd(now), lo = addDays(today, -10), out = [];
   for (const r of list) {
     if (r.active === false) continue;
-    let due = nextDueLocal(r, lo);
-    for (let g = 0; due && due <= hi && g < 60; g++) {
-      if (!(r.lastLoggedDue && due <= r.lastLoggedDue) && !(r.skipped || []).includes(due)) {
-        const daysLeft = Math.round((parseYmd(due) - parseYmd(today)) / 864e5);
-        out.push({ recurring: r, due, daysLeft, status: daysLeft < 0 ? 'qua-han' : daysLeft === 0 ? 'hom-nay' : 'sap-den' });
-      }
-      due = nextDueLocal(r, addDays(due, 1));
+    const hi = addDays(today, Math.max(days, Number(r.remindDaysBefore) || 0));
+    for (const due of sched.dueDates(r, lo, hi)) {
+      if (handledLocal(r, due)) continue;
+      const daysLeft = Math.round((parseYmd(due) - parseYmd(today)) / 864e5);
+      out.push({ recurring: r, due, daysLeft, kind: r.type === 'thu' ? 'in' : 'out', status: daysLeft < 0 ? 'qua-han' : daysLeft === 0 ? 'hom-nay' : 'sap-den' });
     }
   }
   return out.sort((a, b) => a.due.localeCompare(b.due));
@@ -142,25 +336,82 @@ export function icsLocal(list, now = new Date()) {
   const stamp = now.toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
   const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Kipi//Nhac han//VI', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH', 'X-WR-CALNAME:Kipi – nhắc hạn'];
   for (const r of list) {
-    const first = nextDueLocal(r, ymd(now)); if (!first) continue;
+    const first = sched.nextDue(r, ymd(now)); if (!first) continue;
     const day = Number(r.day) || 1, iv = Math.max(1, Number(r.interval) || 1);
-    const bmd = day >= 31 ? -1 : day;
-    let rule;
-    if (r.freq === 'week') rule = `FREQ=WEEKLY${iv > 1 ? `;INTERVAL=${iv}` : ''};BYDAY=${BYDAY[day % 7]}`;
+    const bmd = Array.isArray(r.days) && r.days.length ? r.days.join(',') : day >= 31 ? -1 : day;
+    let rule = null;
+    if (SM && typeof SM.toRRule === 'function') rule = SM.toRRule(r) || null;
+    else if (r.freq === 'once') rule = null;
+    else if (r.freq === 'week') rule = `FREQ=WEEKLY${iv > 1 ? `;INTERVAL=${iv}` : ''};BYDAY=${BYDAY[day % 7]}`;
+    else if (r.freq === 'months') rule = `FREQ=YEARLY;BYMONTH=${(r.months || []).join(',')};BYMONTHDAY=${bmd}`;
     else if (r.freq === 'year') rule = `FREQ=YEARLY${iv > 1 ? `;INTERVAL=${iv}` : ''};BYMONTH=${Number(r.month) || 1};BYMONTHDAY=${bmd}`;
     else if (r.freq === 'quarter') rule = `FREQ=MONTHLY;INTERVAL=${3 * iv};BYMONTHDAY=${bmd}`;
     else rule = `FREQ=MONTHLY${iv > 1 ? `;INTERVAL=${iv}` : ''};BYMONTHDAY=${bmd}`;
-    if (r.endDate) rule += `;UNTIL=${icsDate(r.endDate)}`;
+    if (rule && r.endDate && !/UNTIL=/.test(rule)) rule += `;UNTIL=${icsDate(r.endDate)}`;
     const amt = Number(r.amount) ? ` · ${new Intl.NumberFormat('vi-VN').format(r.amount)}đ` : '';
     const before = Math.max(0, Number(r.remindDaysBefore ?? 2));
     lines.push('BEGIN:VEVENT', `UID:${r.id}@jingle`, `DTSTAMP:${stamp}`, `DTSTART;VALUE=DATE:${icsDate(first)}`,
-      `DTEND;VALUE=DATE:${icsDate(addDays(first, 1))}`, `RRULE:${rule}`, `SUMMARY:${icsEsc((r.type === 'thu' ? '💰 ' : '🔔 ') + r.name + amt)}`,
+      `DTEND;VALUE=DATE:${icsDate(addDays(first, 1))}`, ...(rule ? [`RRULE:${rule.replace(/^RRULE:/, '')}`] : []), `SUMMARY:${icsEsc((r.type === 'thu' ? '💰 ' : '🔔 ') + r.name + amt)}`,
       `DESCRIPTION:${icsEsc('Nhắc từ Kipi. Mở app để bấm "Đã trả".')}`, 'TRANSP:TRANSPARENT',
       'BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${icsEsc(r.name)}`, `TRIGGER:-P${before}D`, 'END:VALARM', 'END:VEVENT');
   }
   lines.push('END:VCALENDAR');
   return lines.join('\r\n') + '\r\n';
 }
+
+// ---------------------------------------------------------------- nguồn thu (2.2, 2.3) và nhóm khoản (3.1)
+/** 11 loại thu nhập (bảng 2.3). Ưu tiên presets.INCOME_KINDS của Gói A. */
+export const INCOME_KINDS = PRESETS.INCOME_KINDS || [
+  { id: 'luong', name: 'Lương', icon: '💼', categoryId: 'luong', legacy: 'luong', sched: { freq: 'month', day: 5 }, varies: false },
+  { id: 'thuong', name: 'Thưởng (Tết, quý, dự án)', icon: '🎁', categoryId: 'luong', legacy: 'luong', sched: { freq: 'months', months: [1], day: 20 }, varies: true },
+  { id: 'luong-13', name: 'Lương tháng 13', icon: '🧧', categoryId: 'luong', legacy: 'luong', sched: { freq: 'months', months: [12], day: 25 }, varies: false },
+  { id: 'phu-cap', name: 'Phụ cấp', icon: '🍱', categoryId: 'luong', legacy: 'luong', sched: { freq: 'month', day: 5 }, varies: false },
+  { id: 'lam-them', name: 'Làm thêm', icon: '✨', categoryId: 'thu-them', legacy: 'thu-them', sched: { freq: 'month', day: 20 }, varies: true },
+  { id: 'kinh-doanh', name: 'Kinh doanh', icon: '🏪', categoryId: 'thu-them', legacy: 'kinh-doanh', sched: { freq: 'month', day: 31 }, varies: true },
+  { id: 'cho-thue', name: 'Cho thuê', icon: '🏠', categoryId: 'thu-them', legacy: 'cho-thue', sched: { freq: 'month', day: 1 }, varies: false },
+  { id: 'lai-co-tuc', name: 'Lãi, cổ tức', icon: '📈', categoryId: 'dau-tu-thu', legacy: 'thu-them', sched: { freq: 'year', day: 1 }, varies: true },
+  { id: 'luong-huu', name: 'Lương hưu', icon: '👵', categoryId: 'luong', legacy: 'luong-huu', sched: { freq: 'month', day: 5 }, varies: false },
+  { id: 'duoc-cho', name: 'Con, bố mẹ cho', icon: '💝', categoryId: 'duoc-cho', legacy: 'khac', sched: { freq: 'month', day: 1 }, varies: false },
+  { id: 'khac', name: 'Khác', icon: '🪙', categoryId: 'khac-thu', legacy: 'khac', sched: { freq: 'month', day: 5 }, varies: false },
+];
+export const incomeKind = (id) => INCOME_KINDS.find((k) => k.id === id) || INCOME_KINDS.find((k) => k.id === 'khac');
+const LEGACY_TO_KIND = { luong: 'luong', 'kinh-doanh': 'kinh-doanh', 'thu-them': 'lam-them', 'cho-thue': 'cho-thue', 'luong-huu': 'luong-huu', khac: 'khac' };
+/** Ngắn gọn loại thu (cho tên tự sinh): "Thưởng (Tết, quý, dự án)" → "Thưởng". */
+export const kindShort = (id) => incomeKind(id).name.replace(/\s*\(.*\)$/, '');
+/** Nguồn thu đủ trường (mục 5.4 bước 1), không đụng dữ liệu gốc. */
+export function normIncome(x = {}) {
+  const k = incomeKind(x.incomeKind || LEGACY_TO_KIND[x.kind] || 'luong');
+  return {
+    type: 'thu', freq: 'month', interval: 1, day: k.sched.day ?? 5, days: null, month: null, months: null, startDate: ymd(new Date()), endDate: null,
+    memberId: 'me', amountMin: null, amountMax: null, variable: false, accountId: null, autoLog: 'ask', remindDaysBefore: 0,
+    lastLoggedDue: null, skipped: [], active: true, gross: null, recurringId: null,
+    ...x, incomeKind: k.id, kind: x.kind || k.legacy || 'khac', categoryId: x.categoryId || k.categoryId, name: x.name || k.name,
+    ...(x.freq ? {} : { freq: 'month', day: x.day === undefined ? (k.sched.day ?? 5) : x.day }),
+  };
+}
+/** Nhóm có thể có nhiều hợp đồng (3.3). */
+const MULTI_FALLBACK = ['bao-hiem', 'hoc-phi', 'tra-gop', 'dien-thoai', 'gui-xe'];
+export const isMultiTemplate = (tid) => !!tid && (String(tid).startsWith('custom:') || (COMMON_FIXED.find((c) => c.id === tid)?.multi ?? MULTI_FALLBACK.includes(tid)));
+export const slugOf = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'khoan';
+/** templateId của một Recurring: có sẵn, trùng tên gợi ý, theo loại (bảo hiểm, nợ), hoặc null. */
+export function templateOf(r) {
+  if (!r) return null;
+  if (r.templateId) return r.templateId;
+  const base = String(r.name || '').replace(/\s+\d+$/, '');
+  const c = COMMON_FIXED.find((x) => x.name === r.name || x.name === base);
+  if (c) return c.id;
+  if (r.kind === 'insurance') return 'bao-hiem';
+  if (r.kind === 'debt') return 'tra-gop';
+  return null;
+}
+/** Tên + icon của nhóm. */
+export function groupMeta(tid, sample) {
+  const c = COMMON_FIXED.find((x) => x.id === tid);
+  if (c) return { name: c.name, icon: c.icon };
+  return { name: String(sample?.name || 'Khoản').replace(/\s+\d+$/, ''), icon: sample?.icon || '🔁' };
+}
+/** Placeholder ô tên theo nhóm (3.2). */
+export const NAME_HINT = { 'bao-hiem': 'VD: Nhân thọ Prudential – anh Tuấn', 'hoc-phi': 'VD: Học phí Uyên – kỳ 1', 'tra-gop': 'VD: Góp nhà VCB', 'dien-thoai': 'VD: Số của bố', 'gui-xe': 'VD: Xe máy anh Tuấn' };
 
 // ---------------------------------------------------------------- lớp dữ liệu (store v2 hoặc dự phòng)
 const has = (store, k) => typeof store[k] === 'function';
@@ -274,7 +525,92 @@ export function data(store) {
       if (patch.incomes) S.saveSettings({ monthlyIncome: patch.incomes.reduce((s, x) => s + (Number(x.amount) || 0), 0) });
       return p;
     }),
-    monthlyIncome: call('monthlyIncome', () => { const inc = api.profile().incomes || []; return inc.length ? inc.reduce((s, x) => s + (Number(x.amount) || 0), 0) : Number(S.settings().monthlyIncome) || 0; }),
+    // --- nguồn thu (INCOME_SCHEDULE_SPEC 2, 5.5): Gói A có store.incomes… thì dùng, chưa có thì đọc/ghi profile.incomes tại chỗ
+    v3: has(S, 'incomes'),
+    incomes: call('incomes', ({ memberId, active = true } = {}) => (api.profile().incomes || []).map(normIncome)
+      .filter((x) => (active == null || (x.active !== false) === active) && (!memberId || x.memberId === memberId))),
+    income: call('income', (id) => { const x = (api.profile().incomes || []).find((y) => y.id === id); return x ? normIncome(x) : null; }),
+    saveIncome: call('saveIncome', (partial) => {
+      const list = [...(api.profile().incomes || [])];
+      const i = partial.id ? list.findIndex((y) => y.id === partial.id) : -1;
+      const it = normIncome({ ...(i >= 0 ? list[i] : {}), ...clone(partial), id: partial.id || rid('inc') });
+      if (i >= 0) list[i] = it; else list.push(it);
+      api.saveProfile({ incomes: list }); return it;
+    }),
+    deleteIncome: call('deleteIncome', (id) => {
+      const used = S.transactions({ includeTransfers: true }).some((t) => t.incomeId === id);
+      const list = (api.profile().incomes || []).map((y) => (y.id === id && used ? { ...y, active: false } : y)).filter((y) => used || y.id !== id);
+      api.saveProfile({ incomes: list });
+    }),
+    // Thu nhập tháng quy đều (4.2). Hàm cũ của store cộng thẳng amount nên chỉ gọi khi Gói A đã nâng cấp (có store.incomes).
+    monthlyIncome: (o = {}) => {
+      if (has(S, 'incomes') && has(S, 'monthlyIncome')) return S.monthlyIncome(o);
+      const inc = api.incomes();
+      if (!inc.length) return (api.profile().incomes || []).length ? 0 : Number(S.settings().monthlyIncome) || 0;
+      if (o.mode === 'regular') return inc.filter((x) => x.freq === 'month' && (Number(x.interval) || 1) === 1).reduce((s, x) => s + (x.variable ? Number(x.amountMin ?? x.amount) || 0 : sched.perMonth(x)), 0);
+      return inc.reduce((s, x) => s + sched.perMonth(x), 0);
+    },
+    // --- nhóm hợp đồng (3.1, 3.4, 3.5)
+    recurringGroups: call('recurringGroups', ({ type = 'chi' } = {}) => {
+      const map = new Map();
+      for (const r of api.recurrings()) {
+        if ((r.type === 'thu') !== (type === 'thu')) continue;
+        const tid = templateOf(r);
+        const key = tid ? `t:${tid}` : `r:${r.id}`;
+        if (!map.has(key)) map.set(key, { key, templateId: tid, items: [] });
+        map.get(key).items.push(r);
+      }
+      return [...map.values()].map((g) => {
+        const meta = groupMeta(g.templateId, g.items[0]);
+        const live = g.items.filter((r) => r.active !== false);
+        const dues = live.map((r) => sched.nextDue(r)).filter(Boolean).sort();
+        return { ...g, name: meta.name, icon: meta.icon, count: g.items.length, monthly: live.reduce((s, r) => s + sched.perMonth(r), 0), nextDue: dues[0] || null };
+      });
+    }),
+    duplicateRecurring: call('duplicateRecurring', (id, patch = {}) => {
+      const r = api.recurring(id); if (!r) return null;
+      const { id: _x, ...rest } = clone(r);
+      return api.saveRecurring({ ...rest, templateId: templateOf(r), name: '', amount: 0, lastLoggedDue: null, skipped: [], splitDismissed: false, ...patch });
+    }),
+    splitRecurring: call('splitRecurring', (id, n) => {
+      const r = api.recurring(id); if (!r) return [];
+      const tid = templateOf(r);
+      const g = groupMeta(tid, r);
+      const first = api.saveRecurring({ ...r, templateId: tid, name: `${g.name} 1` });
+      const out = [first];
+      for (let i = 2; i <= Math.min(9, Math.max(2, n)); i++) out.push(api.duplicateRecurring(id, { name: `${g.name} ${i}`, amount: 0 }));
+      return out;
+    }),
+    suggestSplits: call('suggestSplits', () => {
+      const all = api.recurrings({ active: true });
+      const nMem = api.members().length;
+      return all.filter((r) => {
+        const tid = templateOf(r);
+        if (!['bao-hiem', 'hoc-phi', 'tra-gop'].includes(tid) || r.splitDismissed || r.type === 'thu') return false;
+        if (all.filter((x) => templateOf(x) === tid).length !== 1) return false;
+        if (r.name !== COMMON_FIXED.find((c) => c.id === tid)?.name) return false;
+        return nMem >= 2 || (tid === 'bao-hiem' && Number(r.amount) >= 10e6);
+      }).map((r) => ({ recurringId: r.id, templateId: templateOf(r), reason: nMem >= 2 ? 'members' : 'amount' }));
+    }),
+    // --- lịch năm (4.6)
+    calendar: call('calendar', ({ from, months = 12, type } = {}) => {
+      const f = from || `${ymd(new Date()).slice(0, 7)}-01`;
+      const d0 = parseYmd(f); const out = [];
+      const srcIn = type === 'chi' ? [] : api.incomes();
+      const srcOut = type === 'thu' ? [] : api.recurrings({ active: true }).filter((r) => r.type !== 'thu');
+      for (let k = 0; k < months; k++) {
+        const y = d0.getFullYear(), m0 = d0.getMonth() + k;
+        const a = ymd(new Date(y, m0, 1)), b = ymd(new Date(y, m0 + 1, 0));
+        const items = [];
+        for (const s of srcIn) for (const due of sched.dueDates(s, a, b)) items.push({ source: s, due, amount: Number(s.amount) || 0, kind: 'in' });
+        for (const s of srcOut) for (const due of sched.dueDates(s, a, b)) items.push({ source: s, due, amount: Number(s.amount) || 0, kind: 'out' });
+        items.sort((p, q) => p.due.localeCompare(q.due));
+        const totalIn = items.filter((i) => i.kind === 'in').reduce((s, i) => s + i.amount, 0);
+        const totalOut = items.filter((i) => i.kind === 'out').reduce((s, i) => s + i.amount, 0);
+        out.push({ ym: a.slice(0, 7), items, totalIn, totalOut, heavy: false });
+      }
+      return out;
+    }),
     profileCompletion: call('profileCompletion', () => completionLocal(api)),
     snooze: call('snooze', (key, days = 7) => { const p = api.profile(); const t = new Date(); t.setDate(t.getDate() + days); api.saveProfile({ snoozed: { ...(p.snoozed || {}), [key]: t.toISOString() } }); }),
     // hạn mức
@@ -401,3 +737,48 @@ export function download(name, content, type = 'text/plain') {
   document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }
 export const yearsOld = (y, now = new Date()) => (y ? now.getFullYear() - Number(y) : null);
+
+/** Lịch mặc định của một khoản gợi ý (COMMON_FIXED). Năm/quý/kỳ mặc định tháng sau để kỳ tới không xa quá 1 năm (G10). */
+export function defaultScheduleFor(c = {}, now = new Date()) {
+  const fq = c.defaultFreq || 'month';
+  const next = ((now.getMonth() + 1) % 12) + 1;
+  const day = c.defaultDay || 1;
+  if (fq === 'months') return toSchedule('months', { day, months: c.defaultMonths || [next] }, now);
+  if (fq === 'ky') return toSchedule('ky', { day, month: c.id === 'hoc-phi' ? 9 : next }, now);
+  if (fq === 'quarter' || fq === 'year') return toSchedule(fq, { day, month: next }, now);
+  return toSchedule('month', { day }, now);
+}
+/** Dải 12 ô T1…T12: tổng tiền đến hạn của các khoản trong 12 tháng tới, xếp theo tháng lịch. */
+export function monthStrip(items, now = new Date()) {
+  const a = ymd(new Date(now.getFullYear(), now.getMonth(), 1)), b = ymd(new Date(now.getFullYear(), now.getMonth() + 12, 0));
+  const sum = Array(12).fill(0); const cnt = Array(12).fill(0);
+  for (const r of items) {
+    if (r.active === false) continue;
+    for (const d of sched.dueDates(r, a, b)) { const m = Number(d.slice(5, 7)) - 1; sum[m] += Number(r.amount) || 0; cnt[m]++; }
+  }
+  return sum.map((v, i) => ({ m: i + 1, amount: v, count: cnt[i] }));
+}
+export function monthStripHTML(items, now = new Date()) {
+  const cells = monthStrip(items, now);
+  const on = cells.filter((c) => c.count);
+  const max = Math.max(...cells.map((c) => c.amount), 1);
+  return `<div class="pf-strip" role="img" aria-label="Lịch đóng trong năm: ${esc(on.map((c) => `tháng ${c.m} ${moneyShort(c.amount)}`).join(', ') || 'chưa có')}">
+    ${cells.map((c) => `<span class="pf-strip__cell${c.count ? ' is-on' : ''}${c.count && c.amount >= max * 0.6 && on.length > 1 ? ' is-big' : ''}"><b>T${c.m}</b><i>${c.count ? esc(c.amount ? moneyShort(c.amount) : '•') : ''}</i></span>`).join('')}
+  </div>`;
+}
+/** Tên người (thành viên) cho dòng phụ. */
+export function whoName(api, id) {
+  if (!id) return '';
+  if (id === 'ca-nha') return 'Cả nhà';
+  if (id === 'me') return api.member?.('me')?.name && api.member('me').name !== 'Mình' ? api.member('me').name : 'Tôi';
+  return api.member?.(id)?.name || '';
+}
+/** Tên tự sinh cho nguồn thu: "Lương của tôi", "Lương của anh Tuấn", "Thưởng Tết của tôi", "Cho thuê". */
+export function incomeAutoName(kindId, memberId, api, months = null) {
+  let base = kindShort(kindId);
+  if (kindId === 'thuong' && (months || []).some((m) => [1, 2].includes(Number(m)))) base = 'Thưởng Tết';
+  if (memberId === 'ca-nha') return kindId === 'luong' ? 'Lương chung' : base;
+  if (!memberId || memberId === 'me') return `${base} của tôi`;
+  const n = api?.member?.(memberId)?.name;
+  return n ? `${base} của ${n}` : base;
+}
