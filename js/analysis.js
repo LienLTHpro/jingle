@@ -17,6 +17,7 @@
 import { moneyShort, monthLabel } from './format.js';
 import * as G from './goals.js';
 import * as PRESETS from './data/presets.js';
+import * as SCH from './schedule.js';
 
 // ---------------------------------------------------------------- Ngày tháng (chuỗi 'YYYY-MM-DD', giờ địa phương)
 const pad = (n) => String(n).padStart(2, '0');
@@ -536,40 +537,10 @@ function balanceOf(D, acc, asOf) {
 }
 const hasBalances = (D) => D.accounts.some((a) => !a.archived && (Number(a.openingBalance) || 0) !== 0) || D.accounts.some((a) => !a.archived && balanceOf(D, a) !== 0);
 
-/** Các hạn của khoản định kỳ trong [from, to] (chuỗi ngày). Ngày 31 → ngày cuối tháng. */
+/** Các hạn của khoản định kỳ trong [from, to] (chuỗi ngày). Ngày 31 → ngày cuối tháng. Gọi lại js/schedule.js (sửa G9); khoản tắt → []. */
 export function duesBetween(r, from, to) {
   if (!r || r.active === false) return [];
-  const out = []; const start = r.startDate || '0000-01-01'; const end = r.endDate || '9999-12-31';
-  const lo = from > start ? from : start, hi = to < end ? to : end;
-  if (lo > hi) return out;
-  const interval = Math.max(1, Number(r.interval) || 1);
-  if (r.freq === 'week') {
-    const wd = Number(r.day) || 0; let d = toDate(lo);
-    while (d.getDay() !== wd) d = addDays(d, 1);
-    // tuần chẵn/lẻ theo startDate khi interval > 1
-    for (; ymd(d) <= hi; d = addDays(d, 7)) {
-      if (interval > 1 && r.startDate && Math.floor(dayDiff(r.startDate, ymd(d)) / 7) % interval) continue;
-      out.push(ymd(d));
-    }
-    return out;
-  }
-  const step = (r.freq === 'quarter' ? 3 : r.freq === 'year' ? 12 : 1) * interval;
-  const anchorMonth = r.freq === 'month' && interval === 1 ? null
-    : (Number(r.month) ? Number(r.month) - 1 : (r.startDate ? toDate(r.startDate).getMonth() : 0));
-  const anchorYear = r.startDate ? toDate(r.startDate).getFullYear() : toDate(lo).getFullYear();
-  const lod = toDate(lo);
-  for (let y = lod.getFullYear(), m = lod.getMonth(); ; m++) {
-    const yy = y + Math.floor(m / 12), mm = ((m % 12) + 12) % 12;
-    const monthsFromAnchor = (yy - anchorYear) * 12 + (mm - (anchorMonth ?? 0));
-    if (anchorMonth == null || (((monthsFromAnchor % step) + step) % step === 0)) {
-      const day = Math.min(Number(r.day) || 1, daysInMonth(yy, mm));
-      const s = `${yy}-${pad(mm + 1)}-${pad(day)}`;
-      if (s > hi) break;
-      if (s >= lo) out.push(s);
-    } else if (`${yy}-${pad(mm + 1)}-01` > hi) break;
-    if (m > lod.getMonth() + 12 * 50) break;
-  }
-  return out;
+  return SCH.dueDates(r, from, to);
 }
 const PERIOD_DAYS = { week: 7, month: 30, quarter: 91, year: 365 };
 /** Hạn `due` của khoản định kỳ đã ghi/bỏ qua chưa (AC26: không tính 2 lần). */

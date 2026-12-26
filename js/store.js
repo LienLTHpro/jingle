@@ -6,7 +6,9 @@ import {
   DEFAULT_CATEGORIES, DEFAULT_SOURCES, PRESET_FORMULAS, CATEGORY_DEFAULTS, NECESSITY_KEYWORDS, FIXED_CATS,
   KNOWN_PLACES, SUBSCRIPTION_HINTS, NECESSITY, ACCOUNT_KINDS,
   TX_TYPES, isSaving, isRealIncome, isConsume, spreadMonthsOf, monthShare,
+  COMMON_FIXED, INCOME_KINDS, OCCASIONAL_INCOME_KINDS, normalizeIncome, incomeKindOf,
 } from './data/presets.js';
+import * as SCH from './schedule.js';
 
 // Tên app đổi Jingle → Kipi (2.3) nhưng GIỮ NGUYÊN mọi khóa 'jingle:*' (localStorage, sự kiện, UID lịch, trường app trong file sao lưu):
 // đổi khóa là máy người dùng đang dùng sẽ mất sổ cũ, file sao lưu/lịch cũ không khớp. Đây là khóa nội bộ, người dùng không thấy.
@@ -49,6 +51,7 @@ function defaultProfile() {
     riskProfile: null, snoozed: {},
     // cờ "đã trả lời" để tính % hoàn thiện (6.3)
     livesAlone: null, noDebt: false, noAssets: false, noInsurance: false, accountsConfirmed: false,
+    singleEarner: false, // INCOME_SCHEDULE_SPEC 2.6: "Chỉ mình tôi có thu nhập"
   };
 }
 function selfMember(name) {
@@ -73,6 +76,7 @@ function defaultSettings() {
     captureMode: 'can-bang', trackMood: false, askPlannedFrom: 200000, impulseTarget: 0.10,
     activeTag: null, theme: 'auto',
     reminders: { daysBefore: 2, weeklyReviewDay: 0, backupEveryDays: 30 },
+    forecastBuffer: 0, // số dư tối thiểu muốn giữ khi dự báo 12 tháng (cờ short)
   };
 }
 function defaults() {
@@ -166,7 +170,7 @@ export function migrateV1(v1) {
     meta: { migratedFrom: 1, nudges: {} },
   };
   if (Number(s1.monthlyIncome) > 0) {
-    st.profile.incomes = [{ id: uid(), name: 'Lương', kind: 'luong', amount: Number(s1.monthlyIncome), day: null, variable: false, accountId: settings.defaultAccountId, recurringId: null }];
+    st.profile.incomes = [{ id: uid(), name: 'Lương', kind: 'luong', amount: Number(s1.monthlyIncome), day: null, variable: false, accountId: settings.defaultAccountId, recurringId: null, startDate: oldest }];
   }
   st.transactions = txs1.map((t) => {
     const tx = normalizeTx(t, settings);
@@ -235,8 +239,71 @@ function ensureShape(s) {
     st.meta.catsV21 = true;
   }
   st.transactions = st.transactions.map((t) => normalizeTx(t, st.settings));
-  st.recurrings = st.recurrings.map((r) => ({ interval: 1, skipped: [], lastLoggedDue: null, active: true, autoLog: 'ask', remindDaysBefore: st.settings.reminders.daysBefore, endDate: null, amountVaries: false, usage: null, usageAskedAt: null, forWho: null, necessity: null, ...r }));
+  st.recurrings = st.recurrings.map((r) => ({ interval: 1, skipped: [], lastLoggedDue: null, active: true, autoLog: 'ask', remindDaysBefore: st.settings.reminders.daysBefore, endDate: null, amountVaries: false, usage: null, usageAskedAt: null, forWho: null, necessity: null, amountMin: null, amountMax: null, splitDismissed: false, ...r }));
   if (!st.settings.defaultAccountId) st.settings.defaultAccountId = st.settings.defaultSourceId || st.accounts[0]?.id || 'ngan-hang';
+  migrateIncomeSchedule(st);
+  return st;
+}
+
+// ---------------------------------------------------------------- Migrate nguồn thu & lịch (INCOME_SCHEDULE_SPEC §5.4)
+const MIG_INCOME = 'income-schedule-1';
+const TEMPLATE_BY_NAME = new Map(COMMON_FIXED.map((c) => [fold(c.name), c.id]));
+const INCOME_KIND_BY_CAT = { luong: 'luong', 'thu-them': 'lam-them', 'dau-tu-thu': 'lai-co-tuc', 'duoc-cho': 'duoc-cho' };
+/** Bảo hiểm ở Hồ sơ (bản cũ) → Recurring kind 'insurance'. Trả về Recurring đã cập nhật/tạo. */
+function insuranceToRecurring(st, ins, today) {
+  const extra = { insuredIds: Array.isArray(ins.memberIds) ? [...ins.memberIds] : null, coverage: ins.coverage ?? null, insKind: ins.kind || null, provider: ins.provider || ins.company || null, templateId: 'bao-hiem', kind: 'insurance' };
+  const linked = ins.recurringId ? st.recurrings.find((r) => r.id === ins.recurringId) : null;
+  if (linked) { Object.assign(linked, extra); return linked; }
+  const rd = /^\d{4}-\d{2}-\d{2}$/.test(ins.renewDate || '') ? ins.renewDate : null;
+  const freq = ['week', 'month', 'quarter', 'year', 'months', 'once'].includes(ins.freq) ? ins.freq : 'year';
+  const r = {
+    id: 'r-' + uid().slice(0, 8), type: 'chi', name: ins.name || 'Bảo hiểm', amount: Math.round(Number(ins.premium ?? ins.amount) || 0), amountVaries: false,
+    amountMin: null, amountMax: null, categoryId: 'bao-hiem', accountId: st.settings.defaultAccountId, forWho: (ins.memberIds || []).length === 1 ? ins.memberIds[0] : null,
+    necessity: 'thiet-yeu', freq, interval: 1, day: rd ? Number(rd.slice(8, 10)) : null, month: rd && freq !== 'month' ? Number(rd.slice(5, 7)) : null,
+    startDate: rd || today, endDate: null, remindDaysBefore: 7, autoLog: rd ? 'ask' : 'off', lastLoggedDue: null, skipped: [],
+    usage: null, usageAskedAt: null, active: true, splitDismissed: false, fromInsuranceId: ins.id || null, ...extra,
+  };
+  st.recurrings.push(r);
+  return r;
+}
+/**
+ * Chạy MỘT lần (meta.migrations có 'income-schedule-1'): nguồn thu thiếu trường → đủ lịch; Recurring type 'thu' → nguồn thu;
+ * profile.insurances → Recurring bảo hiểm; Recurring thiếu templateId → suy ra. Phần "điền trường thiếu" của nguồn thu
+ * chạy mỗi lần nạp (idempotent) để dữ liệu ghi bằng saveProfile kiểu cũ vẫn đủ trường.
+ */
+function migrateIncomeSchedule(st) {
+  const today = todayStr();
+  const migs = Array.isArray(st.meta.migrations) ? st.meta.migrations : [];
+  const first = !migs.includes(MIG_INCOME);
+  if (first) {
+    const oldest = st.transactions.reduce((m, t) => (t.date && t.date < m ? t.date : m), today);
+    // 2. Recurring khoản thu → nguồn thu (giữ id, lịch, lastLoggedDue, skipped)
+    const thu = st.recurrings.filter((r) => r.type === 'thu');
+    for (const r of thu) {
+      const { kind: _k, type: _t, forWho, necessity: _n, usage: _u, usageAskedAt: _ua, ...rest } = r;
+      st.profile.incomes.push({ ...rest, memberId: forWho && forWho !== 'ca-nha' ? forWho : 'me', incomeKind: INCOME_KIND_BY_CAT[r.categoryId] || 'khac', variable: !!r.amountVaries, fromRecurring: true });
+      for (const t of st.transactions) if (t.recurringId === r.id) { t.incomeId = r.id; t.incomeDue = t.recurringDue || t.date; }
+    }
+    if (thu.length) st.recurrings = st.recurrings.filter((r) => r.type !== 'thu');
+    // 3. Bảo hiểm ở Hồ sơ → Recurring
+    for (const ins of st.profile.insurances || []) if (ins && typeof ins === 'object') insuranceToRecurring(st, ins, today);
+    st.profile.insurances = [];
+    // 4. templateId
+    for (const r of st.recurrings) {
+      if (r.templateId !== undefined) continue;
+      r.templateId = TEMPLATE_BY_NAME.get(fold(r.name)) || (r.kind === 'insurance' ? 'bao-hiem' : r.kind === 'debt' ? 'tra-gop' : null);
+    }
+    // 1. nguồn thu: startDate = ngày giao dịch cũ nhất hoặc hôm nay
+    st.profile.incomes = st.profile.incomes.filter(isObj).map((x) => (x.startDate ? x : { ...x, startDate: oldest }));
+    st.meta.migrations = [...migs, MIG_INCOME];
+  }
+  st.profile.incomes = st.profile.incomes.filter(isObj).map((x) => normalizeIncome(x, { accountId: st.settings.defaultAccountId, remindDaysBefore: st.settings.reminders?.daysBefore ?? 2 }));
+  for (const x of st.profile.incomes) if (!x.id) x.id = 'i-' + uid().slice(0, 8);
+  if (!Array.isArray(st.profile.insurances)) st.profile.insurances = [];
+  if (st.profile.insurances.length) { // ghi bằng mã cũ sau migrate → vẫn chuyển sang Recurring (một nơi lưu)
+    for (const ins of st.profile.insurances) if (isObj(ins)) insuranceToRecurring(st, ins, today);
+    st.profile.insurances = [];
+  }
   return st;
 }
 
@@ -313,11 +380,24 @@ function withMirrors(st) {
   s.defaultSourceId = s.defaultAccountId;
   const g1 = [...st.goals].filter((g) => g.status !== 'done').sort((a, b) => a.priority - b.priority)[0];
   s.goal = g1 ? clone(g1) : null;
-  const inc = (st.profile.incomes || []).reduce((a, x) => a + (Number(x.amount) || 0), 0);
-  if (st.profile.incomes?.length) s.monthlyIncome = inc;
+  if (st.profile.incomes?.length) s.monthlyIncome = incomeAvgOf(st.profile.incomes);
   return st;
 }
 const commit = () => { withMirrors(state); persist(); };
+/** Thu nhập tháng tính đều (§4.2) của một danh sách nguồn thu. mode 'regular': chỉ nguồn hằng tháng, dao động lấy mức thấp. */
+function incomeAvgOf(list, { mode = 'avg', today = todayStr() } = {}) {
+  let sum = 0;
+  for (const x of list || []) {
+    if (!x || x.active === false) continue;
+    if (mode === 'regular') {
+      const n = SCH.normalize(x);
+      if (n.freq !== 'month' || n.interval !== 1) continue;
+      const amt = (x.variable || x.amountVaries) && x.amountMin != null ? Number(x.amountMin) : Number(x.amount) || 0;
+      sum += SCH.perMonth(x, { amount: amt, today });
+    } else sum += SCH.perMonth(x, { today });
+  }
+  return Math.round(sum);
+}
 
 export function subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); }
 export function rev() { return state.rev || 0; }
@@ -352,7 +432,7 @@ export function saveSettings(patch = {}) {
   if ('monthlyIncome' in p && state.profile.incomes.length <= 1) {
     const v = Number(p.monthlyIncome) || 0;
     if (state.profile.incomes.length) state.profile.incomes[0].amount = v;
-    else if (v > 0) state.profile.incomes = [{ id: uid(), name: 'Lương', kind: 'luong', amount: v, day: null, variable: false, accountId: state.settings.defaultAccountId, recurringId: null }];
+    else if (v > 0) state.profile.incomes = [normalizeIncome({ id: 'i-' + uid().slice(0, 8), name: 'Lương', kind: 'luong', amount: v, day: null, variable: false, accountId: state.settings.defaultAccountId, recurringId: null, startDate: todayStr() }, { accountId: state.settings.defaultAccountId })];
   }
   if (p.name !== undefined) { const me = state.members.find((m) => m.id === 'me'); if (me && (!me.name || me.name === 'Mình' || me.name === state.settings.name)) me.name = p.name || 'Mình'; }
   if (p.reminders) p.reminders = { ...state.settings.reminders, ...p.reminders };
@@ -773,8 +853,21 @@ function guessRecurringKind(type, categoryId, name) {
   return 'other';
 }
 
-/** Tạo khoản định kỳ từ một giao dịch + repeat của parser. */
+/** Tạo nguồn thu từ một giao dịch thu + repeat của parser ("nhận lương hằng tháng ngày 5"). */
+export function incomeFromTx(tx, repeat) {
+  const d = toDate(tx.date || todayStr());
+  const freq = repeat?.freq || 'month';
+  const day = repeat?.day != null ? Number(repeat.day) : freq === 'week' ? d.getDay() : d.getDate();
+  const ik = INCOME_KIND_BY_CAT[tx.categoryId] || 'khac';
+  return saveIncome({
+    name: tx.note || incomeKindOf(ik).name, incomeKind: ik, amount: tx.amount, categoryId: tx.categoryId || incomeKindOf(ik).categoryId,
+    accountId: tx.accountId, memberId: tx.forWho && tx.forWho !== 'ca-nha' ? tx.forWho : 'me', freq, interval: 1, day,
+    month: freq === 'year' || freq === 'quarter' ? (repeat?.month || d.getMonth() + 1) : null, startDate: tx.date || todayStr(), endDate: null, autoLog: 'ask',
+  }, { silent: true });
+}
+/** Tạo khoản định kỳ từ một giao dịch + repeat của parser. Khoản thu → nguồn thu (INCOME_SCHEDULE_SPEC 2.1). */
 export function recurringFromTx(tx, repeat) {
+  if (tx.type === 'thu') return incomeFromTx(tx, repeat);
   const d = toDate(tx.date || todayStr());
   const freq = repeat?.freq || 'month';
   const day = repeat?.day != null ? Number(repeat.day) : freq === 'week' ? d.getDay() : d.getDate();
@@ -788,6 +881,15 @@ export function recurringFromTx(tx, repeat) {
 }
 
 function applyTxSideEffects(tx) {
+  // khoản thu khớp nguồn thu: đánh dấu kỳ đã nhận (nhớ giá trị cũ để hoàn lại khi xoá)
+  if (tx.incomeId) {
+    const inc = income(tx.incomeId);
+    if (inc) {
+      if (!tx.incomeDue) tx.incomeDue = closestDue(inc, tx.date) || null;
+      if (tx.incomePrevDue === undefined) tx.incomePrevDue = inc.lastLoggedDue ?? null;
+      if (tx.incomeDue && (!inc.lastLoggedDue || tx.incomeDue > inc.lastLoggedDue)) inc.lastLoggedDue = tx.incomeDue;
+    }
+  }
   // khoản định kỳ: đánh dấu kỳ gần nhất đã trả
   if (tx.recurringId) {
     const r = recurring(tx.recurringId);
@@ -808,6 +910,15 @@ function applyTxSideEffects(tx) {
 }
 function revertTxSideEffects(tx) {
   if (tx.debtId && tx.debtPrincipal) { const d = state.debts.find((x) => x.id === tx.debtId); if (d) d.balance += tx.debtPrincipal; }
+  // AC-I5: xoá/sửa khoản thu đã khớp → lastLoggedDue của nguồn thu trở về như cũ
+  if (tx.incomeId && tx.incomeDue) {
+    const inc = income(tx.incomeId);
+    if (inc && inc.lastLoggedDue === tx.incomeDue) {
+      const others = state.transactions.filter((t) => t !== tx && t.id !== tx.id && t.incomeId === inc.id && t.incomeDue).map((t) => t.incomeDue);
+      const cand = [tx.incomePrevDue, ...others].filter(Boolean).sort();
+      inc.lastLoggedDue = cand.length ? cand[cand.length - 1] : null;
+    }
+  }
 }
 
 /** H4/NT-08: số tiền phải là số hữu hạn (hoặc chuỗi số thuần) > 0; riêng dieu-chinh được âm nhưng khác 0. */
@@ -837,8 +948,12 @@ function buildTx(p, { guessed } = {}) {
   if (s.activeTag && tx.type === 'chi' && !explicit.has('tags') && !tx.tags.includes(s.activeTag)) { tx.tags.push(s.activeTag); tx.auto.push('tags'); }
   if (tx.type === 'chi' || tx.type === 'thu') {
     // khoản định kỳ: parser nghe "hằng tháng…" → tạo Recurring; nếu không thì thử khớp khoản sẵn có
-    if (!tx.recurringId && repeat && repeat.freq) tx.recurringId = recurringFromTx(tx, repeat).id;
-    else if (!tx.recurringId && !explicit.has('recurringId')) { const m = matchRecurringDue(tx); if (m) { tx.recurringId = m.recurring.id; tx.recurringDue = m.due; } }
+    if (tx.type === 'thu' && !tx.incomeId && !tx.recurringId && repeat && repeat.freq) {
+      // "nhận lương hằng tháng" → nguồn thu (không tạo Recurring khoản thu nữa)
+      const inc = incomeFromTx(tx, repeat);
+      tx.incomeId = inc.id; tx.incomeDue = closestDue(inc, tx.date);
+    } else if (!tx.recurringId && repeat && repeat.freq) tx.recurringId = recurringFromTx(tx, repeat).id;
+    else if (!tx.recurringId && !explicit.has('recurringId') && !tx.incomeId) { const m = matchRecurringDue(tx); if (m) { tx.recurringId = m.recurring.id; tx.recurringDue = m.due; } }
     // gợi ý cho trường còn trống (không đè trường người gọi đã truyền)
     const empty = {}; for (const f of [...LEARNABLE, 'fixed', 'planned']) if (!explicit.has(f) && isEmpty(tx[f])) empty[f] = true;
     if (Object.keys(empty).length) {
@@ -851,6 +966,11 @@ function buildTx(p, { guessed } = {}) {
       for (const f of d.auto) if (!explicit.has(f) && isEmpty(tx[f])) { tx[f] = d.patch[f]; tx.auto.push(f); }
     }
     if (tx.recurringId) { if (tx.fixed == null || tx.auto.includes('fixed')) tx.fixed = true; if (tx.planned == null) { tx.planned = true; if (!tx.auto.includes('planned')) tx.auto.push('planned'); } }
+    // 2.7: khoản thu thực tế → khớp nguồn thu (gắn incomeId, incomeDue)
+    if (tx.type === 'thu' && !tx.incomeId && !tx.recurringId && !explicit.has('incomeId')) {
+      const m = matchIncomeDue(tx);
+      if (m) { tx.incomeId = m.income.id; tx.incomeDue = m.due; }
+    }
   } else if (tx.type === 'de-danh') {
     if (!tx.recurringId && repeat && repeat.freq) tx.recurringId = recurringFromTx(tx, repeat).id;
     for (const f of ['forWho', 'necessity', 'place']) if (!explicit.has(f)) tx[f] = null;
@@ -900,13 +1020,13 @@ function patchTx(t, patch) {
   if (p.sourceId && !p.accountId) p.accountId = p.sourceId;
   if (p.accountId) p.sourceId = p.accountId;
   if ('amount' in p) p.amount = checkAmount({ type: p.type || t.type, amount: p.amount });
-  const money = 'recurringId' in p || 'date' in p || 'amount' in p;
+  const money = 'recurringId' in p || 'date' in p || 'amount' in p || 'incomeId' in p || 'incomeDue' in p;
   if (money) revertTxSideEffects(t);
   Object.assign(t, p, { updatedAt: new Date().toISOString() });
   t.auto = (t.auto || []).filter((f) => !(f in p));
   if (t.type === 'chi' && t.categoryId === 'tiet-kiem') t.type = 'de-danh';
   if (t.type === 'de-danh') { t.categoryId = 'tiet-kiem'; t.forWho = null; }
-  if (money) { delete t.debtPrincipal; delete t.debtId; applyTxSideEffects(t); }
+  if (money) { delete t.debtPrincipal; delete t.debtId; if ('incomeId' in p && !p.incomeId) { t.incomeDue = null; delete t.incomePrevDue; } applyTxSideEffects(t); }
   return before;
 }
 export function updateTransaction(id, patch, { learn: doLearn = true } = {}) {
@@ -930,13 +1050,17 @@ export function updateTransactions(ids, patch) {
   return n;
 }
 export function deleteTransaction(id) {
-  const t = transaction(id); if (t) revertTxSideEffects(t);
-  state.transactions = state.transactions.filter((x) => x.id !== id); persist();
+  const t = transaction(id);
+  state.transactions = state.transactions.filter((x) => x.id !== id);
+  if (t) revertTxSideEffects(t);
+  persist();
 }
 export function deleteTransactions(ids) {
   const set = new Set(ids || []);
-  state.transactions.filter((t) => set.has(t.id)).forEach(revertTxSideEffects);
-  state.transactions = state.transactions.filter((t) => !set.has(t.id)); persist();
+  const gone = state.transactions.filter((t) => set.has(t.id));
+  state.transactions = state.transactions.filter((t) => !set.has(t.id));
+  gone.forEach(revertTxSideEffects);
+  persist();
 }
 
 // ================================================================ Định kỳ
@@ -946,6 +1070,11 @@ export function recurrings({ active, kind } = {}) {
 export function recurring(id) { return state.recurrings.find((r) => r.id === id) || null; }
 export function saveRecurring(r, { silent = false } = {}) {
   const cur = r.id ? recurring(r.id) : null;
+  // khoản thu định kỳ (form cũ) → nguồn thu (INCOME_SCHEDULE_SPEC 2.1); không còn Recurring type 'thu'
+  if (!cur && r.type === 'thu') {
+    const { type: _t, kind: _k, forWho, ...rest } = clone(r);
+    return saveIncome({ ...rest, memberId: forWho && forWho !== 'ca-nha' ? forWho : (rest.memberId || 'me'), incomeKind: rest.incomeKind || INCOME_KIND_BY_CAT[rest.categoryId] || 'khac', variable: !!rest.amountVaries }, { silent });
+  }
   const item = {
     type: 'chi', name: 'Khoản định kỳ', kind: 'bill', amount: 0, amountVaries: false, categoryId: 'khac-chi',
     accountId: state.settings.defaultAccountId, forWho: null, necessity: null, freq: 'month', interval: 1, day: 1,
@@ -955,8 +1084,13 @@ export function saveRecurring(r, { silent = false } = {}) {
   };
   if (!item.id) item.id = 'r-' + uid().slice(0, 8);
   item.amount = Math.round(Number(item.amount) || 0);
-  item.day = Number(item.day) || (item.freq === 'week' ? 0 : 1);
+  // day null = chưa rõ ngày (chi tính vào ngày 1, không nhắc) — chỉ khi người gọi truyền null tường minh
+  item.day = item.day === null && item.freq !== 'week' && ('day' in r) ? null : Number(item.day) || (item.freq === 'week' ? 0 : 1);
   if ((item.freq === 'year' || item.freq === 'quarter') && !item.month) item.month = toDate(item.startDate).getMonth() + 1;
+  if (item.freq === 'months' && !(Array.isArray(item.months) && item.months.length)) item.months = [Number(item.month) || toDate(item.startDate).getMonth() + 1];
+  if (item.freq === 'once' && item.day == null) item.day = toDate(item.startDate).getDate();
+  if (item.templateId === undefined) item.templateId = TEMPLATE_BY_NAME.get(fold(item.name)) || (item.kind === 'insurance' ? 'bao-hiem' : item.kind === 'debt' ? 'tra-gop' : null);
+  for (const k of ['amountMin', 'amountMax']) if (item[k] === undefined) item[k] = null;
   if (cur) Object.assign(cur, item); else state.recurrings.push(item);
   if (!silent) persist();
   return cur || item;
@@ -966,60 +1100,46 @@ export function deleteRecurring(id) {
   state.transactions.forEach((t) => { if (t.recurringId === id) t.recurringId = null; });
   persist();
 }
-/** Các ngày đến hạn của r trong [from, to]. */
-export function dueDates(r, from, to) {
-  const out = [];
-  if (!r || !from || !to || from > to) return out;
-  const start = r.startDate || '0000-01-01';
-  const lo = from < start ? start : from;
-  const hi = r.endDate && r.endDate < to ? r.endDate : to;
-  if (lo > hi) return out;
-  const iv = Math.max(1, Number(r.interval) || 1);
-  if (r.freq === 'week') {
-    let d = lo; let guard = 0;
-    while (toDate(d).getDay() !== Number(r.day) % 7 && guard++ < 7) d = addDays(d, 1);
-    const s0 = toDate(start);
-    for (; d <= hi; d = addDays(d, 7)) { const wk = Math.floor(dayDiff(todayStr(s0), d) / 7); if (wk % iv === 0) out.push(d); }
-    return out;
-  }
-  const step = r.freq === 'quarter' ? 3 * iv : r.freq === 'year' ? 12 * iv : iv;
-  const sd = toDate(start);
-  const anchorM = r.freq === 'month' ? sd.getFullYear() * 12 + sd.getMonth()
-    : (sd.getFullYear() * 12 + ((Number(r.month) || sd.getMonth() + 1) - 1));
-  const lD = toDate(lo), hD = toDate(hi);
-  for (let mi = lD.getFullYear() * 12 + lD.getMonth() - 1; mi <= hD.getFullYear() * 12 + hD.getMonth(); mi++) {
-    if (((mi - anchorM) % step + step) % step !== 0) continue;
-    const d = ymdOf(Math.floor(mi / 12), mi % 12, Number(r.day) || 1);
-    if (d >= lo && d <= hi) out.push(d);
-  }
-  return out;
-}
+/** Các ngày đến hạn của r trong [from, to] — gọi lại bộ tính lịch duy nhất js/schedule.js (sửa G9). */
+export function dueDates(r, from, to) { return SCH.dueDates(r, from, to); }
 function handled(r, due) { return (r.lastLoggedDue && due <= r.lastLoggedDue) || (r.skipped || []).includes(due); }
-function span(r) { return r.freq === 'week' ? 4 : r.freq === 'year' ? 190 : r.freq === 'quarter' ? 50 : 18; }
+function span(r) {
+  if (r.freq === 'week') return 4;
+  if (r.freq === 'once') return 36500;
+  return Math.round(SCH.gapMonths(r) * 31 / 2) + 3;
+}
 function closestDue(r, date) {
   const w = span(r);
   const list = dueDates(r, addDays(date, -w), addDays(date, w));
   return list.sort((a, b) => Math.abs(dayDiff(date, a)) - Math.abs(dayDiff(date, b)))[0] || null;
 }
 export function nextDue(r, after) {
-  if (typeof r === 'string') r = recurring(r);
+  if (typeof r === 'string') r = recurring(r) || income(r);
   if (!r) return null;
-  const a = after || todayStr();
-  const list = dueDates(r, a, addDays(a, 800));
-  return list.find((d) => !handled(r, d)) || null;
+  return SCH.nextDue(r, after || todayStr(), (d) => handled(r, d));
 }
-export function upcoming({ days = 7, now = new Date() } = {}) {
+/**
+ * Khoản sắp đến hạn. Mỗi khoản báo trước max(days, remindDaysBefore) ngày (sửa G11); quá hạn ≤ 10 ngày vẫn hiện.
+ * includeIncome: thêm nguồn thu (kind 'in'). Khoản chưa rõ ngày (day null) hoặc autoLog 'off' không nhắc.
+ * → [{ recurring|income, source, kind: 'out'|'in', due, daysLeft, status, amount, name }]
+ */
+export function upcoming({ days = 7, now = new Date(), includeIncome = false } = {}) {
   const today = todayStr(now);
   const out = [];
-  for (const r of state.recurrings) {
-    if (!r.active || r.autoLog === 'off') continue;
-    for (const due of dueDates(r, addDays(today, -10), addDays(today, days))) {
-      if (handled(r, due)) continue;
+  const push = (src, kind) => {
+    if (src.active === false || src.autoLog === 'off' || (src.day === null && src.freq !== 'week')) return;
+    const win = Math.max(Number(days) || 0, Number(src.remindDaysBefore) || 0);
+    for (const due of dueDates(src, addDays(today, -10), addDays(today, win))) {
+      if (handled(src, due)) continue;
       const daysLeft = dayDiff(today, due);
-      out.push({ recurring: r, due, daysLeft, status: daysLeft < 0 ? 'qua-han' : daysLeft === 0 ? 'hom-nay' : 'sap-den' });
+      const item = { source: src, kind, due, daysLeft, status: daysLeft < 0 ? 'qua-han' : daysLeft === 0 ? 'hom-nay' : 'sap-den', amount: Number(src.amount) || 0, name: src.name };
+      if (kind === 'in') item.income = src; else item.recurring = src;
+      out.push(item);
     }
-  }
-  return out.sort((a, b) => a.due.localeCompare(b.due));
+  };
+  for (const r of state.recurrings) if (r.type !== 'thu') push(r, 'out');
+  if (includeIncome) for (const x of state.profile.incomes) push(x, 'in');
+  return out.sort((a, b) => a.due.localeCompare(b.due) || (a.kind === 'in' ? -1 : 1));
 }
 export function logRecurring(id, { due, amount, date, accountId } = {}) {
   const r = recurring(id); if (!r) return null;
@@ -1042,7 +1162,10 @@ export function skipRecurring(id, due) {
 /** Độ dài 1 chu kỳ (ngày, xấp xỉ). */
 function cycleDays(r) {
   const iv = Math.max(1, Number(r.interval) || 1);
-  return r.freq === 'week' ? 7 * iv : r.freq === 'quarter' ? 92 * iv : r.freq === 'year' ? 366 * iv : 31 * iv;
+  if (r.freq === 'week') return 7 * iv;
+  if (r.freq === 'once') return 36500;
+  if (r.freq === 'months') return 366;
+  return SCH.gapMonths(r) * 31 + (r.freq === 'year' || r.freq === 'quarter' ? iv : 0);
 }
 /**
  * NT-26: kỳ mà một khoản trả ngày `date` thuộc về: hạn đầu tiên ≥ date − 7 ngày
@@ -1076,6 +1199,11 @@ export function matchRecurring(draft) { return matchRecurringDue(draft)?.recurri
 export function runAutoLog(now = new Date()) {
   const today = todayStr(now);
   const out = [];
+  for (const x of state.profile.incomes) {
+    if (x.active === false || x.autoLog !== 'auto' || !(Number(x.amount) > 0)) continue;
+    const from = x.lastLoggedDue ? addDays(x.lastLoggedDue, 1) : addDays(today, -60);
+    for (const due of dueDates(x, from, today)) { if (!handled(x, due)) out.push(logIncome(x.id, { due, date: due })); }
+  }
   for (const r of state.recurrings) {
     if (!r.active || r.autoLog !== 'auto') continue;
     const from = r.lastLoggedDue ? addDays(r.lastLoggedDue, 1) : addDays(today, -60);
@@ -1089,29 +1217,282 @@ export function runAutoLog(now = new Date()) {
 const icsEsc = (s) => String(s || '').replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\n/g, '\\n');
 const icsDate = (s) => s.replace(/-/g, '');
 export function icsFor(ids = 'all') {
-  const list = ids === 'all' ? recurrings({ active: true }) : (ids || []).map(recurring).filter(Boolean);
+  const list = ids === 'all' ? recurrings({ active: true }) : (ids || []).map((id) => recurring(id) || income(id)).filter(Boolean);
   const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
-  const BYDAY = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
   const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Kipi//Nhac han//VI', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH'];
   for (const r of list) {
     const first = nextDue(r, r.startDate && r.startDate > todayStr() ? r.startDate : todayStr()) || r.startDate || todayStr();
-    const md = Number(r.day) >= 31 ? -1 : Number(r.day);
-    let rule;
-    if (r.freq === 'week') rule = `FREQ=WEEKLY;BYDAY=${BYDAY[Number(r.day) % 7]}`;
-    else if (r.freq === 'quarter') rule = `FREQ=MONTHLY;INTERVAL=3;BYMONTHDAY=${md}`;
-    else if (r.freq === 'year') rule = `FREQ=YEARLY;BYMONTH=${Number(r.month) || toDate(first).getMonth() + 1};BYMONTHDAY=${md}`;
-    else rule = `FREQ=MONTHLY;BYMONTHDAY=${md}`;
-    if ((r.interval || 1) > 1 && r.freq !== 'quarter') rule += `;INTERVAL=${r.interval}`;
-    if (r.endDate) rule += `;UNTIL=${icsDate(r.endDate)}`;
+    const rule = SCH.toRRule(r); // AC-I23: 'months' → FREQ=YEARLY;BYMONTH=8,1;BYMONTHDAY=10 · 'once' → không có RRULE
     const amt = r.amount ? ` · ${new Intl.NumberFormat('vi-VN').format(r.amount)}đ` : '';
     const n = Number(r.remindDaysBefore ?? 2);
     lines.push('BEGIN:VEVENT', `UID:${r.id}@jingle`, `DTSTAMP:${stamp}`, `DTSTART;VALUE=DATE:${icsDate(first)}`,
-      `DTEND;VALUE=DATE:${icsDate(addDays(first, 1))}`, `RRULE:${rule}`, `SUMMARY:${icsEsc(r.name + amt)}`,
+      `DTEND;VALUE=DATE:${icsDate(addDays(first, 1))}`);
+    if (rule) lines.push(`RRULE:${rule}`);
+    lines.push(`SUMMARY:${icsEsc(r.name + amt)}`,
       `DESCRIPTION:${icsEsc('Nhắc từ Kipi: ' + (r.type === 'thu' ? 'khoản thu' : 'khoản chi') + ' định kỳ')}`,
       'BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${icsEsc(r.name)}`, `TRIGGER:-P${n}D`, 'END:VALARM', 'END:VEVENT');
   }
   lines.push('END:VCALENDAR');
   return lines.join('\r\n') + '\r\n';
+}
+
+// ================================================================ Nguồn thu (INCOME_SCHEDULE_SPEC §2, §5.5)
+const ymOf = (d) => d.slice(0, 7);
+const monthEndOf = (ym) => { const [y, m] = ym.split('-').map(Number); return `${ym}-${pad(dim(y, m - 1))}`; };
+const isEnded = (x, today = todayStr()) => !!(x.endDate && x.endDate < today);
+/** Danh sách nguồn thu. active: true (mặc định) = đang hoạt động; false = đã tắt/kết thúc; null = tất cả. */
+export function incomes({ memberId, active = true } = {}) {
+  const today = todayStr();
+  return state.profile.incomes.filter((x) => {
+    const on = x.active !== false && !isEnded(x, today);
+    if (active != null && on !== !!active) return false;
+    return !memberId || x.memberId === memberId;
+  });
+}
+export function income(id) { return state.profile.incomes.find((x) => x.id === id) || null; }
+/** Tên tự sinh: "Lương của tôi", "Lương của Tuấn", "Cho thuê chung". */
+export function incomeName(incomeKind, memberId = 'me') {
+  const K = incomeKindOf(incomeKind);
+  const base = K.short || K.name;
+  if (!memberId || memberId === 'me') return `${base} của tôi`;
+  if (memberId === 'ca-nha') return `${base} chung`;
+  return `${base} của ${member(memberId)?.name || 'người nhà'}`;
+}
+/** Thêm/sửa nguồn thu: điền mặc định theo loại (lịch, hạng mục, kind cũ, tên); commit + mirror settings.monthlyIncome. */
+export function saveIncome(partial = {}, { silent = false } = {}) {
+  const cur = partial.id ? income(partial.id) : null;
+  const p = clone(partial);
+  if (cur && p.incomeKind && p.incomeKind !== cur.incomeKind && !p.categoryId && cur.categoryId === incomeKindOf(cur.incomeKind).categoryId) p.categoryId = incomeKindOf(p.incomeKind).categoryId;
+  if (cur && p.incomeKind && p.incomeKind !== cur.incomeKind && !('kind' in p)) p.kind = undefined;
+  const merged = { ...(cur || {}), ...p };
+  if (merged.kind === undefined) delete merged.kind;
+  if ('amountVaries' in p && !('variable' in p)) merged.variable = !!p.amountVaries;
+  if (!merged.name) merged.name = incomeName(merged.incomeKind || 'luong', merged.memberId || 'me');
+  const item = normalizeIncome(merged, { kindSchedule: !cur, startDate: todayStr(), accountId: state.settings.defaultAccountId, remindDaysBefore: state.settings.reminders?.daysBefore ?? 2 });
+  if (!item.id) item.id = 'i-' + uid().slice(0, 8);
+  if (item.freq === 'months' && !(item.months || []).length) item.months = [Number(item.month) || Number((item.startDate || todayStr()).slice(5, 7))];
+  if (cur) { for (const k of Object.keys(cur)) if (!(k in item)) delete cur[k]; Object.assign(cur, item); } else state.profile.incomes.push(item);
+  withMirrors(state);
+  if (!silent) persist();
+  return cur || item;
+}
+/** Xoá nguồn thu: đã có giao dịch khớp → tắt (active:false) để giữ lịch sử; chưa có → xoá hẳn. */
+export function deleteIncome(id) {
+  const x = income(id); if (!x) return;
+  if (state.transactions.some((t) => t.incomeId === id)) x.active = false;
+  else state.profile.incomes = state.profile.incomes.filter((y) => y.id !== id);
+  commit();
+}
+/** Ghi khoản thu đã nhận cho một kỳ (nút "Đã nhận") → giao dịch input 'recurring', gắn incomeId/incomeDue. */
+export function logIncome(id, { due, amount, date, accountId } = {}) {
+  const x = income(id); if (!x) return null;
+  const d = due || nextDue(x, addDays(todayStr(), -10)) || todayStr();
+  const tx = addTransaction({
+    type: 'thu', amount: amount != null ? amount : x.amount, categoryId: x.categoryId, note: x.name,
+    date: date || (d > todayStr() ? todayStr() : d), time: null, accountId: accountId || x.accountId || state.settings.defaultAccountId,
+    forWho: x.memberId && x.memberId !== 'me' ? x.memberId : null, planned: true, incomeId: x.id, incomeDue: d, input: 'recurring', raw: '',
+  }, { learn: false });
+  return tx;
+}
+export function skipIncome(id, due) {
+  const x = income(id); if (!x) return;
+  const d = due || nextDue(x);
+  if (d && !x.skipped.includes(d)) x.skipped.push(d);
+  persist();
+}
+/** Cửa sổ khớp: ± 10 ngày; thưởng, lương 13, một lần: ± 30 ngày (2.7). */
+const incomeWindow = (x) => (OCCASIONAL_INCOME_KINDS.includes(x.incomeKind) || x.freq === 'once' ? 30 : 10);
+/** Ứng viên khớp của một khoản thu nháp, điểm giảm dần: [{ income, due, score, dist }]. */
+function incomeCandidates(draft) {
+  if (!draft || draft.type !== 'thu' || draft.settlesTxId) return [];
+  const date = draft.date || todayStr();
+  const amt = Number(draft.amount) || 0;
+  const nk = noteKey(draft.note || '');
+  const out = [];
+  for (const x of incomes()) {
+    const w = incomeWindow(x);
+    const dues = dueDates(x, addDays(date, -w), addDays(date, w)).filter((d) => !handled(x, d));
+    if (!dues.length) continue;
+    const due = dues.sort((a, b) => Math.abs(dayDiff(date, a)) - Math.abs(dayDiff(date, b)) || a.localeCompare(b))[0];
+    let score = 0;
+    const lo = x.amountMin != null ? Number(x.amountMin) : null, hi = x.amountMax != null ? Number(x.amountMax) : null;
+    const inRange = (lo != null || hi != null) && amt >= (lo ?? -Infinity) && amt <= (hi ?? Infinity);
+    if (amt > 0 && ((x.amount > 0 && Math.abs(amt - x.amount) <= x.amount * 0.2) || inRange)) score += 3;
+    if (nk && noteKey(x.name) === nk) score += 3;
+    if (draft.categoryId && draft.categoryId === x.categoryId) score += 2;
+    if (draft.accountId && draft.accountId === x.accountId) score += 2;
+    if (draft.forWho && draft.forWho === x.memberId) score += 2;
+    out.push({ income: x, due, score, dist: Math.abs(dayDiff(date, due)) });
+  }
+  return out.sort((a, b) => b.score - a.score || a.dist - b.dist);
+}
+/**
+ * 2.7: khớp khoản thu thực tế với nguồn thu → { income, due } | null. Điểm ≥ 4; hòa điểm lấy hạn gần nhất;
+ * vẫn hòa (cùng điểm, cùng khoảng cách) thì không tự khớp — capture hỏi "Khoản này là lương của ai?" (incomeMatchCandidates).
+ */
+export function matchIncomeDue(draft) {
+  const c = incomeCandidates(draft).filter((x) => x.score >= 4);
+  if (!c.length) return null;
+  if (c[1] && c[1].score === c[0].score && c[1].dist === c[0].dist) return null;
+  return { income: c[0].income, due: c[0].due };
+}
+/** Các nguồn thu đang hòa điểm cao nhất (≥ 4) cho khoản thu nháp — để capture hỏi "Lương của ai?". [] nếu không hòa. */
+export function incomeMatchCandidates(draft) {
+  const c = incomeCandidates(draft).filter((x) => x.score >= 4);
+  if (c.length < 2 || c[1].score !== c[0].score || c[1].dist !== c[0].dist) return [];
+  return c.filter((x) => x.score === c[0].score && x.dist === c[0].dist).map(({ income: i, due, score }) => ({ income: i, due, score }));
+}
+/** Thu nhập tháng: 'avg' = tính đều Σ perMonth (dùng cho hũ, %, mục tiêu); 'regular' = chỉ nguồn hằng tháng, dao động lấy mức thấp. */
+export function monthlyIncome({ mode = 'avg' } = {}) {
+  const inc = state.profile.incomes || [];
+  return inc.length ? incomeAvgOf(inc, { mode }) : Number(state.settings.monthlyIncome) || 0;
+}
+
+// ---------------------------------------------------------------- Lịch: tháng này, lịch năm, nhóm khoản
+const isOutRec = (r) => r && r.type !== 'thu' && r.active !== false;
+/** Trạng thái một hạn của nguồn thu / khoản chi trong tháng (cho monthPlan). */
+function dueStatus(src, kind, due, today) {
+  const key = kind === 'in' ? 'incomeId' : 'recurringId', dkey = kind === 'in' ? 'incomeDue' : 'recurringDue';
+  const tx = state.transactions.find((t) => t[key] === src.id && t[dkey] === due);
+  if (tx) return { status: kind === 'in' ? 'da-nhan' : 'da-tra', txId: tx.id, paid: effectiveAmount(tx) };
+  if ((src.skipped || []).includes(due)) return { status: 'bo-qua', txId: null, paid: 0 };
+  if (src.lastLoggedDue && due <= src.lastLoggedDue) return { status: kind === 'in' ? 'da-nhan' : 'da-tra', txId: null, paid: 0 };
+  return { status: due < today ? 'tre' : 'cho', txId: null, paid: 0 };
+}
+/**
+ * Thẻ "Tháng này" (§6): thu dự kiến/đã nhận/ngoài kế hoạch, cố định dự kiến/đã trả, và từng hạn.
+ * → { ym, incomeExpected, incomeReceived, incomeUnplanned, fixedExpected, fixedPaid, items: [{ source, sourceType, kind, name, due, amount, status, txId }] }
+ */
+export function monthPlan(ym = todayStr().slice(0, 7), now = new Date()) {
+  const today = todayStr(now);
+  const from = ym + '-01', to = monthEndOf(ym);
+  const items = [];
+  for (const x of state.profile.incomes) {
+    if (x.active === false) continue;
+    for (const due of dueDates(x, from, to)) items.push({ source: x, sourceType: 'income', kind: 'in', name: x.name, due, amount: Number(x.amount) || 0, ...dueStatus(x, 'in', due, today) });
+  }
+  for (const r of state.recurrings) {
+    if (!isOutRec(r)) continue;
+    for (const due of dueDates(r, from, to)) items.push({ source: r, sourceType: 'recurring', kind: 'out', name: r.name, due, amount: Number(r.amount) || 0, ...dueStatus(r, 'out', due, today) });
+  }
+  items.sort((a, b) => a.due.localeCompare(b.due) || (a.kind === 'in' ? -1 : 1));
+  const monthTx = state.transactions.filter((t) => t.date >= from && t.date <= to);
+  const real = monthTx.filter(isRealIncome);
+  const sumA = (a) => a.reduce((s, t) => s + effectiveAmount(t), 0);
+  return {
+    ym,
+    incomeExpected: items.filter((i) => i.kind === 'in' && i.status !== 'bo-qua').reduce((s, i) => s + i.amount, 0),
+    incomeReceived: sumA(real.filter((t) => t.incomeId)),
+    incomeUnplanned: sumA(real.filter((t) => !t.incomeId)),
+    fixedExpected: items.filter((i) => i.kind === 'out' && i.status !== 'bo-qua').reduce((s, i) => s + i.amount, 0),
+    fixedPaid: sumA(state.transactions.filter((t) => t.recurringId && t.recurringDue && t.recurringDue >= from && t.recurringDue <= to && t.type !== 'thu')),
+    items,
+  };
+}
+/**
+ * Lịch năm "tháng nào đóng gì" (§4.6). from: 'YYYY-MM' | 'YYYY-MM-DD' | Date (mặc định tháng này). type: 'chi' | 'thu' | (cả hai).
+ * → [{ ym, items: [{ source, sourceType, id, name, due, amount, kind: 'in'|'out', periodic }], totalIn, totalOut, heavy }]
+ * heavy = chi theo lịch của tháng > thu theo lịch (tính trên cả thu lẫn chi, không phụ thuộc bộ lọc type).
+ */
+export function calendar({ from, months = 12, type } = {}) {
+  let ym0 = from instanceof Date ? todayStr(from).slice(0, 7) : typeof from === 'string' && /^\d{4}-\d{2}/.test(from) ? from.slice(0, 7) : todayStr().slice(0, 7);
+  const out = [];
+  for (let k = 0; k < Math.max(1, Number(months) || 12); k++) {
+    const ym = ymAdd(ym0, k), a = ym + '-01', b = monthEndOf(ym);
+    const items = [];
+    for (const x of state.profile.incomes) {
+      if (x.active === false) continue;
+      for (const due of dueDates(x, a, b)) items.push({ source: x, sourceType: 'income', id: x.id, name: x.name, due, amount: Number(x.amount) || 0, kind: 'in', periodic: !SCH.isMonthly(x) });
+    }
+    for (const r of state.recurrings) {
+      if (!isOutRec(r)) continue;
+      for (const due of dueDates(r, a, b)) items.push({ source: r, sourceType: 'recurring', id: r.id, name: r.name, due, amount: Number(r.amount) || 0, kind: 'out', periodic: !SCH.isMonthly(r) });
+    }
+    items.sort((p, q) => p.due.localeCompare(q.due) || q.amount - p.amount);
+    const allIn = items.filter((i) => i.kind === 'in').reduce((s, i) => s + i.amount, 0);
+    const allOut = items.filter((i) => i.kind === 'out').reduce((s, i) => s + i.amount, 0);
+    const shown = type === 'chi' ? items.filter((i) => i.kind === 'out') : type === 'thu' ? items.filter((i) => i.kind === 'in') : items;
+    out.push({ ym, items: shown, totalIn: type === 'chi' ? 0 : allIn, totalOut: type === 'thu' ? 0 : allOut, heavy: allOut > 0 && allOut > allIn });
+  }
+  return out;
+}
+const TEMPLATE = new Map(COMMON_FIXED.map((c) => [c.id, c]));
+/** Dải 12 ô T1…T12 (số tiền theo tháng) của một nhóm khoản, tính trên 12 tháng tới kể từ hôm nay. */
+function strip12(list, today = todayStr()) {
+  const cells = Array.from({ length: 12 }, (_, i) => ({ month: i + 1, amount: 0, count: 0 }));
+  const end = addDays(ymAdd(today.slice(0, 7), 12) + '-01', -1);
+  for (const r of list) for (const d of dueDates(r, today.slice(0, 7) + '-01', end)) { const c = cells[Number(d.slice(5, 7)) - 1]; c.amount += Number(r.amount) || 0; c.count++; }
+  return cells;
+}
+/**
+ * Nhóm khoản để hiển thị gọn (§3.4). type 'chi': Recurring nhóm theo templateId (không có → nhóm 1 khoản);
+ * type 'thu': nguồn thu nhóm theo người nhận (memberId).
+ * → [{ key, templateId|memberId, name, icon, unit, items, count, monthly, nextDue, strip: [{month, amount, count}×12] }]
+ */
+export function recurringGroups({ type = 'chi', active = true, now = new Date() } = {}) {
+  const today = todayStr(now);
+  const map = new Map();
+  if (type === 'thu') {
+    for (const x of incomes({ active: active ? true : null })) {
+      const key = 'm:' + (x.memberId || 'me');
+      if (!map.has(key)) map.set(key, { key, memberId: x.memberId || 'me', name: memberLabel(x.memberId || 'me'), icon: member(x.memberId)?.icon || '💼', unit: 'nguồn', items: [] });
+      map.get(key).items.push(x);
+    }
+  } else {
+    for (const r of state.recurrings) {
+      if (r.type === 'thu' || (active && r.active === false)) continue;
+      const key = r.templateId ? 't:' + r.templateId : 'r:' + r.id;
+      if (!map.has(key)) {
+        const T = r.templateId ? TEMPLATE.get(r.templateId) : null;
+        map.set(key, { key, templateId: r.templateId || null, name: T?.name || r.name, icon: T?.icon || category(r.categoryId)?.icon || '📌', unit: r.templateId === 'bao-hiem' || r.kind === 'insurance' ? 'hợp đồng' : 'khoản', items: [] });
+      }
+      map.get(key).items.push(r);
+    }
+  }
+  return [...map.values()].map((g) => {
+    const nexts = g.items.map((x) => nextDue(x, today)).filter(Boolean).sort();
+    return { ...g, count: g.items.length, monthly: Math.round(g.items.reduce((s, x) => s + SCH.perMonth(x, { today }), 0)), nextDue: nexts[0] || null, strip: strip12(g.items, today) };
+  });
+}
+/** Nhân bản khoản định kỳ ("+ Thêm hợp đồng nữa", "Nhân bản"): giữ lịch, hạng mục, nhóm; patch để đổi tên/số tiền. */
+export function duplicateRecurring(id, patch = {}) {
+  const r = recurring(id); if (!r) return null;
+  const { id: _i, lastLoggedDue: _l, skipped: _s, usage: _u, usageAskedAt: _ua, debtId: _d, fromInsuranceId: _f, ...rest } = clone(r);
+  return saveRecurring({ ...rest, lastLoggedDue: null, skipped: [], splitDismissed: true, ...clone(patch) });
+}
+const SPLIT_TEMPLATES = ['bao-hiem', 'hoc-phi', 'tra-gop'];
+/** 3.5: khoản gộp cũ nên tách (bảo hiểm/học phí/trả góp duy nhất trong nhóm, chưa đặt tên riêng, nhà ≥ 2 người hoặc bảo hiểm ≥ 10tr). */
+export function suggestSplits() {
+  const people = members().length;
+  const out = [];
+  for (const tid of SPLIT_TEMPLATES) {
+    const list = state.recurrings.filter((r) => r.type !== 'thu' && r.active !== false && r.templateId === tid);
+    if (list.length !== 1) continue;
+    const r = list[0];
+    if (r.splitDismissed) continue;
+    if (fold(r.name).trim() !== fold(TEMPLATE.get(tid)?.name || '')) continue;
+    if (!(people >= 2 || (tid === 'bao-hiem' && Number(r.amount) >= 10e6))) continue;
+    out.push({ recurringId: r.id, templateId: tid, reason: tid === 'bao-hiem' ? 'Nhà mình có mấy hợp đồng bảo hiểm? Tách ra để Kipi nhắc đúng ngày từng hợp đồng.' : `Tách "${r.name}" thành từng khoản để Kipi nhắc đúng ngày từng khoản.` });
+  }
+  return out;
+}
+/** "Chỉ 1 hợp đồng": không gợi ý tách khoản này nữa. */
+export function dismissSplit(id) { const r = recurring(id); if (!r) return null; r.splitDismissed = true; persist(); return r; }
+/** Tách khoản gộp thành n (2–9): bản gốc thành khoản 1 (giữ id, lịch sử, lastLoggedDue), thêm n − 1 bản trống cùng lịch. */
+export function splitRecurring(id, n = 2) {
+  const r = recurring(id); if (!r) return [];
+  const k = Math.min(9, Math.max(2, Math.round(Number(n) || 2)));
+  const base = TEMPLATE.get(r.templateId)?.name || r.name;
+  if (fold(r.name).trim() === fold(base)) r.name = `${base} 1`;
+  r.splitDismissed = true;
+  const out = [r];
+  for (let i = 2; i <= k; i++) {
+    const { id: _i, lastLoggedDue: _l, skipped: _s, usage: _u, usageAskedAt: _ua, debtId: _d, fromInsuranceId: _f, ...rest } = clone(r);
+    const c = { ...rest, id: 'r-' + uid().slice(0, 8), name: `${base} ${i}`, amount: 0, lastLoggedDue: null, skipped: [], splitDismissed: true, usage: null, usageAskedAt: null };
+    state.recurrings.push(c); out.push(c);
+  }
+  persist();
+  return out;
 }
 
 // ================================================================ Nợ, tài sản, phải thu
@@ -1199,10 +1580,22 @@ export function goalSaved(id) {
 
 // ================================================================ Hồ sơ
 export function profile() { return state.profile; }
-export function saveProfile(patch = {}) { state.profile = { ...state.profile, ...clone(patch) }; commit(); return state.profile; }
-export function monthlyIncome() {
-  const inc = state.profile.incomes || [];
-  return inc.length ? inc.reduce((s, x) => s + (Number(x.amount) || 0), 0) : Number(state.settings.monthlyIncome) || 0;
+/**
+ * Sửa Hồ sơ. `incomes` thay cả mảng (mỗi mục được điền đủ trường lịch). `insurances` (mã cũ) được chuyển ngay sang
+ * Recurring kind 'insurance' — bảo hiểm chỉ còn một nơi lưu (INCOME_SCHEDULE_SPEC 3.1).
+ */
+export function saveProfile(patch = {}) {
+  const p = clone(patch);
+  state.profile = { ...state.profile, ...p };
+  if (Array.isArray(p.incomes)) {
+    state.profile.incomes = p.incomes.filter(isObj).map((x) => normalizeIncome(x, { accountId: state.settings.defaultAccountId, remindDaysBefore: state.settings.reminders?.daysBefore ?? 2 }));
+    for (const x of state.profile.incomes) if (!x.id) x.id = 'i-' + uid().slice(0, 8);
+  }
+  if (Array.isArray(p.insurances) && p.insurances.length) {
+    for (const ins of p.insurances) if (isObj(ins)) insuranceToRecurring(state, ins, todayStr());
+    state.profile.insurances = [];
+  }
+  commit(); return state.profile;
 }
 const PROFILE_ITEMS = [
   { key: 'incomes', label: 'Thu nhập & ngày nhận', weight: 15, route: '#/profile?section=incomes', why: 'Thêm ngày nhận lương để Kipi báo trước tuần nào hụt tiền' },
@@ -1222,12 +1615,13 @@ export function profileCompletion() {
   const done = {
     members: state.members.some((m) => !m.isSelf && !m.archived) || p.livesAlone === true,
     home: !!p.housing?.status,
-    incomes: (p.incomes || []).some((x) => x.day != null && x.day !== ''),
+    // ≥ 1 nguồn có ngày nhận, và (không có vợ/chồng, hoặc ≥ 2 nguồn, hoặc "chỉ mình tôi có thu nhập")
+    incomes: incomes().some((x) => x.day != null && x.day !== '') && (!state.members.some((m) => m.relation === 'vo-chong' && !m.archived) || incomes().length >= 2 || !!p.singleEarner),
     accounts: accounts().some((a) => Number(a.openingBalance) !== 0) || !!p.accountsConfirmed,
     recurring: state.recurrings.length > 0,
     debts: state.debts.length > 0 || !!p.noDebt,
     assets: state.assets.length > 0 || !!p.noAssets,
-    insurance: (p.insurances || []).length > 0 || !!p.noInsurance,
+    insurance: state.recurrings.some((r) => r.kind === 'insurance' && r.active !== false) || (p.insurances || []).length > 0 || !!p.noInsurance,
     goals: state.goals.some((g) => g.status !== 'done'),
     habits: Object.values(p.habits || {}).filter((v) => v != null).length >= 3,
     risk: !!p.riskProfile,
@@ -1250,7 +1644,7 @@ export function nudgeFor(tx, now = new Date()) {
   const pick = (key, text, label, href) => (recent(key) ? null : { key, text, action: { label, href } });
   if (tx.categoryId === 'con-cai' && !children().length) { const n = pick('child', 'Thêm con vào thành viên để biết chi cho con bao nhiêu?', 'Thêm', '#/members?new=1&relation=con'); if (n) return n; }
   if (tx.categoryId === 'tra-no' && !state.debts.length) { const n = pick('debt', 'Theo dõi dư nợ khoản này?', 'Thêm', '#/profile?section=debts&new=1'); if (n) return n; }
-  if (tx.categoryId === 'bao-hiem' && tx.amount >= 2000000 && !(state.profile.insurances || []).length) { const n = pick('insurance', 'Thêm vào bảo hiểm đang có để được nhắc tái tục?', 'Thêm', '#/profile?section=insurance&new=1'); if (n) return n; }
+  if (tx.categoryId === 'bao-hiem' && tx.amount >= 2000000 && !(state.profile.insurances || []).length && !state.recurrings.some((r) => r.kind === 'insurance')) { const n = pick('insurance', 'Thêm vào bảo hiểm đang có để được nhắc tái tục?', 'Thêm', '#/profile?section=insurance&new=1'); if (n) return n; }
   const a = account(tx.accountId);
   if (a && !Number(a.openingBalance)) {
     const cnt = state.transactions.filter((t) => t.type === 'chi' && t.accountId === a.id).length;
@@ -1556,5 +1950,8 @@ export const store = {
   bucketOfTx, isSavingBucket, spendPlan, hasRestoreBackup, undoRestore, lastSaveError, learnedType, matchRecurringDue, isValidTx,
   // đợt 2.2
   hideCategory, deleteCategory, reorderCategories, categoryUsage, SYSTEM_CATS,
+  // nhiều nguồn thu, lịch riêng từng khoản (INCOME_SCHEDULE_SPEC §5.5)
+  incomes, income, incomeName, saveIncome, deleteIncome, logIncome, skipIncome, matchIncomeDue, incomeMatchCandidates, incomeFromTx,
+  monthPlan, calendar, recurringGroups, splitRecurring, suggestSplits, dismissSplit, duplicateRecurring,
 };
 export default store;

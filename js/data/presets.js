@@ -1,5 +1,6 @@
 // Dữ liệu mặc định: hạng mục, nguồn tiền, công thức mẫu, loại mục tiêu.
 // Từ khóa viết thường, có dấu; parser tự so khớp cả bản bỏ dấu.
+import { gapMonths, normalize as normalizeSchedule } from '../schedule.js';
 
 export const DEFAULT_CATEGORIES = [
   // ---- CHI ----
@@ -166,18 +167,18 @@ export const KNOWN_PLACES = ['Winmart', 'WinMart+', 'Bách Hóa Xanh', 'Co.op Ma
 
 export const SUBSCRIPTION_HINTS = ['netflix', 'spotify', 'youtube premium', 'google one', 'icloud', 'apple music', 'chatgpt', 'claude', 'fpt play', 'vieon', 'k+'];
 
-/** Chip ở bước khởi tạo 6. */
+/** Chip ở bước khởi tạo 6. multi: nhóm có thể có nhiều hợp đồng/khoản riêng (INCOME_SCHEDULE_SPEC §3.3). */
 export const COMMON_FIXED = [
   { id: 'tien-nha', name: 'Tiền nhà', icon: '🏠', categoryId: 'nha-cua', kind: 'bill', defaultDay: 5 },
   { id: 'dien', name: 'Điện', icon: '💡', categoryId: 'hoa-don', kind: 'bill', defaultDay: 15, amountVaries: true },
   { id: 'nuoc', name: 'Nước', icon: '🚰', categoryId: 'hoa-don', kind: 'bill', defaultDay: 15, amountVaries: true },
   { id: 'internet', name: 'Internet', icon: '🌐', categoryId: 'hoa-don', kind: 'bill', defaultDay: 10 },
-  { id: 'dien-thoai', name: 'Điện thoại', icon: '📱', categoryId: 'hoa-don', kind: 'bill', defaultDay: 10 },
+  { id: 'dien-thoai', name: 'Điện thoại', icon: '📱', categoryId: 'hoa-don', kind: 'bill', defaultDay: 10, multi: true },
   // defaultFreq (2.2, hội đồng R3): học phí mặc định đóng theo kỳ, bảo hiểm theo năm, còn lại hằng tháng
-  { id: 'hoc-phi', name: 'Học phí', icon: '🎒', categoryId: 'con-cai', kind: 'bill', defaultDay: 10, defaultFreq: 'ky' },
-  { id: 'bao-hiem', name: 'Bảo hiểm', icon: '🛡️', categoryId: 'bao-hiem', kind: 'insurance', defaultDay: 1, defaultFreq: 'year' },
-  { id: 'tra-gop', name: 'Trả góp', icon: '💳', categoryId: 'tra-no', kind: 'debt', defaultDay: 25 },
-  { id: 'gui-xe', name: 'Gửi xe', icon: '🅿️', categoryId: 'di-lai', kind: 'bill', defaultDay: 1 },
+  { id: 'hoc-phi', name: 'Học phí', icon: '🎒', categoryId: 'con-cai', kind: 'bill', defaultDay: 10, defaultFreq: 'ky', multi: true },
+  { id: 'bao-hiem', name: 'Bảo hiểm', icon: '🛡️', categoryId: 'bao-hiem', kind: 'insurance', defaultDay: 1, defaultFreq: 'year', multi: true },
+  { id: 'tra-gop', name: 'Trả góp', icon: '💳', categoryId: 'tra-no', kind: 'debt', defaultDay: 25, multi: true },
+  { id: 'gui-xe', name: 'Gửi xe', icon: '🅿️', categoryId: 'di-lai', kind: 'bill', defaultDay: 1, multi: true },
   { id: 'giup-viec', name: 'Giúp việc', icon: '🧹', categoryId: 'nha-cua', kind: 'bill', defaultDay: 1 },
   { id: 'hoc-them', name: 'Học thêm', icon: '📝', categoryId: 'con-cai', kind: 'bill', defaultDay: 5 },
   { id: 'bieu-bo-me', name: 'Biếu bố mẹ', icon: '👵', categoryId: 'phung-duong', kind: 'bill', defaultDay: 10 },
@@ -207,6 +208,8 @@ export const FREQS = [
   { id: 'month', name: 'Hằng tháng' },
   { id: 'quarter', name: 'Hằng quý' },
   { id: 'year', name: 'Hằng năm' },
+  { id: 'months', name: 'Theo tháng' },
+  { id: 'once', name: 'Một lần' },
 ];
 
 // ======================================================================
@@ -221,15 +224,16 @@ export const isSaving = (t) => !!t && (t.type === 'de-danh' || (t.type === 'chi'
 export const isRealIncome = (t) => !!t && t.type === 'thu' && !t.settlesTxId;
 /** Chi tiêu thật (tiêu xài). */
 export const isConsume = (t) => !!t && t.type === 'chi' && t.categoryId !== 'tiet-kiem';
-/** Số tháng chia đều của một giao dịch (H2). recurrings: mảng Recurring để tra theo recurringId. */
+/**
+ * Số tháng chia đều của một giao dịch (H2). recurrings: mảng Recurring để tra theo recurringId.
+ * Lịch 'months' (học phí T8 và T1): số tháng từ hạn này tới hạn kế (T8→T1 = 5, T1→T8 = 7); 'once' = 1 (schedule.gapMonths).
+ */
 export function spreadMonthsOf(t, recurrings = []) {
   const n = Number(t?.spreadMonths);
   if (Number.isInteger(n) && n >= 2 && n <= 24) return n;
-  const r = t?.recurringId ? recurrings.find((x) => x.id === t.recurringId) : null;
+  const r = t?.recurringId ? (recurrings || []).find((x) => x.id === t.recurringId) : null;
   if (!r) return 1;
-  const iv = Math.max(1, Number(r.interval) || 1);
-  const m = r.freq === 'year' ? 12 * iv : r.freq === 'quarter' ? 3 * iv : r.freq === 'month' ? iv : 1;
-  return Math.min(24, Math.max(1, m));
+  return gapMonths(r, t.recurringDue || t.date || null);
 }
 /** Phần của giao dịch tính vào tháng ym ('YYYY-MM'). eff: hàm số tiền hiệu lực (split). */
 export function monthShare(t, ym, { recurrings = [], eff = (x) => Number(x.amount) || 0 } = {}) {
@@ -244,3 +248,68 @@ export function monthShare(t, ym, { recurrings = [], eff = (x) => Number(x.amoun
 export const SPREAD_HINT_CATS = ['bao-hiem', 'con-cai', 'hoc-tap', 'nha-cua', 'giai-tri'];
 /** Hạng mục mới đợt 2.1 (H5) — ensureShape bổ sung cho dữ liệu cũ. */
 export const NEW_CATS_V21 = ['tho-cung', 'phung-duong', 'lam-dep'];
+
+// ======================================================================
+// Nhiều nguồn thu, lịch đóng riêng từng khoản (docs/ba/INCOME_SCHEDULE_SPEC.md §2.3, §3.1, §4.4). Gói A sở hữu.
+// ======================================================================
+
+/**
+ * 11 loại thu nhập. legacy = `kind` bản cũ (mã cũ vẫn đọc được). sched = lịch mặc định khi tạo mới.
+ * day null với khoản thu = tính vào cuối tháng.
+ */
+export const INCOME_KINDS = [
+  { id: 'luong', name: 'Lương', icon: '💼', categoryId: 'luong', legacy: 'luong', sched: { freq: 'month', day: 5 }, variable: false },
+  { id: 'thuong', name: 'Thưởng (Tết, quý, dự án)', short: 'Thưởng', icon: '🎁', categoryId: 'luong', legacy: 'luong', sched: { freq: 'months', months: [1], day: null }, variable: true },
+  { id: 'luong-13', name: 'Lương tháng 13', icon: '🧧', categoryId: 'luong', legacy: 'luong', sched: { freq: 'months', months: [12], day: null }, variable: false },
+  { id: 'phu-cap', name: 'Phụ cấp', icon: '🍱', categoryId: 'luong', legacy: 'luong', sched: { freq: 'month', day: 5 }, variable: false },
+  { id: 'lam-them', name: 'Làm thêm', icon: '✨', categoryId: 'thu-them', legacy: 'thu-them', sched: { freq: 'month', day: 20 }, variable: true },
+  { id: 'kinh-doanh', name: 'Kinh doanh', icon: '🏪', categoryId: 'thu-them', legacy: 'kinh-doanh', sched: { freq: 'month', day: 31 }, variable: true },
+  { id: 'cho-thue', name: 'Cho thuê', icon: '🏠', categoryId: 'thu-them', legacy: 'cho-thue', sched: { freq: 'month', day: 1 }, variable: false },
+  { id: 'lai-co-tuc', name: 'Lãi, cổ tức', icon: '📈', categoryId: 'dau-tu-thu', legacy: 'thu-them', sched: { freq: 'year', day: null }, variable: true },
+  { id: 'luong-huu', name: 'Lương hưu', icon: '👵', categoryId: 'luong', legacy: 'luong-huu', sched: { freq: 'month', day: 5 }, variable: false },
+  { id: 'duoc-cho', name: 'Con, bố mẹ cho', icon: '💝', categoryId: 'duoc-cho', legacy: 'khac', sched: { freq: 'month', day: 1 }, variable: false },
+  { id: 'khac', name: 'Khác', icon: '🪙', categoryId: 'khac-thu', legacy: 'khac', sched: { freq: 'month', day: null }, variable: false },
+];
+/** incomeKind → kind bản cũ ('luong'|'kinh-doanh'|'thu-them'|'cho-thue'|'luong-huu'|'khac'). */
+export const INCOME_KIND_LEGACY = Object.fromEntries(INCOME_KINDS.map((k) => [k.id, k.legacy]));
+/** kind bản cũ → incomeKind (ánh xạ ngược khi migrate). */
+export const LEGACY_INCOME_KIND = { luong: 'luong', 'kinh-doanh': 'kinh-doanh', 'thu-them': 'lam-them', 'cho-thue': 'cho-thue', 'luong-huu': 'luong-huu', khac: 'khac' };
+export const incomeKindOf = (id) => INCOME_KINDS.find((k) => k.id === id) || INCOME_KINDS[INCOME_KINDS.length - 1];
+/** Loại khoản thu "theo dịp" (thưởng, lương 13): cửa sổ khớp giao dịch ± 30 ngày thay vì ± 10. */
+export const OCCASIONAL_INCOME_KINDS = ['thuong', 'luong-13'];
+
+/**
+ * Chuẩn hóa một nguồn thu (Income = Schedule & {...}, §5.3). Không đổi `day` (kể cả null), không đoán startDate.
+ * opts.kindSchedule: true khi TẠO MỚI → lấy lịch mặc định theo loại cho trường lịch còn thiếu.
+ * opts.startDate: ngày bắt đầu khi thiếu (migrate: ngày giao dịch cũ nhất hoặc hôm nay).
+ */
+export function normalizeIncome(x = {}, { kindSchedule = false, startDate = null, accountId = null, remindDaysBefore = 2 } = {}) {
+  const ik = x.incomeKind && INCOME_KINDS.some((k) => k.id === x.incomeKind) ? x.incomeKind : (LEGACY_INCOME_KIND[x.kind] || (kindSchedule ? 'luong' : 'luong'));
+  const K = incomeKindOf(ik);
+  const base = kindSchedule && !x.freq ? { ...K.sched, ...('day' in x ? { day: x.day } : {}) } : {};
+  const variable = x.variable ?? x.amountVaries ?? (kindSchedule ? K.variable : false);
+  const out = {
+    type: 'thu', freq: 'month', interval: 1, memberId: 'me', amountMin: null, amountMax: null,
+    accountId, autoLog: 'ask', remindDaysBefore, lastLoggedDue: null, skipped: [], active: true, gross: null, recurringId: null,
+    endDate: null,
+    ...base, ...x,
+    incomeKind: ik, kind: x.kind && LEGACY_INCOME_KIND[x.kind] === ik ? x.kind : K.legacy, type: 'thu',
+    categoryId: x.categoryId || K.categoryId, variable: !!variable, amountVaries: !!variable,
+  };
+  if (!('day' in out)) out.day = null;
+  if (!out.startDate && startDate) out.startDate = startDate;
+  if (!out.name) out.name = K.short || K.name;
+  out.amount = Math.round(Number(out.amount) || 0);
+  if (!Array.isArray(out.skipped)) out.skipped = [];
+  if (out.recurringId === undefined) out.recurringId = null;
+  if (out.freq === 'year' && !out.month && out.startDate) out.month = Number(out.startDate.slice(5, 7));
+  const n = normalizeSchedule(out);
+  out.interval = n.interval; out.freq = n.freq;
+  return out;
+}
+
+/** Ngày mùng 1 Tết âm lịch (hệ số chi Tết trong dự báo, §4.4 — Should). */
+export const TET_DATES = {
+  2025: '2025-01-29', 2026: '2026-02-17', 2027: '2027-02-06', 2028: '2028-01-26', 2029: '2029-02-13', 2030: '2030-02-03',
+  2031: '2031-01-23', 2032: '2032-02-11', 2033: '2033-01-31', 2034: '2034-02-19', 2035: '2035-02-08',
+};
