@@ -218,9 +218,13 @@ export function render(root, ctx) {
   function exampleSentence() {
     try {
       const kids = (has(store, 'members') ? store.members() : []).filter((m) => m.relation === 'con' && !m.archived);
-      if (kids.length) return `Mua sữa cho ${kids[0].name} 300k`;
       const age = has(store, 'memberAge') ? store.memberAge('me') : null;
       if (age != null && age >= 55) return 'Đi chợ 200 nghìn';
+      // chỉ gợi "mua sữa" cho con nhỏ có tên thật (con tên mặc định "Con" hoặc đã lớn thì không hợp)
+      const y = new Date().getFullYear();
+      const kid = kids.find((k) => k.name && k.name !== 'Con' && (!k.birthYear || y - Number(k.birthYear) <= 12));
+      if (kid) return `Mua sữa cho ${kid.name} 300k`;
+      if (kids.length) return 'Đi chợ 200 nghìn';
     } catch { /* bỏ qua */ }
     return 'Cà phê 35k';
   }
