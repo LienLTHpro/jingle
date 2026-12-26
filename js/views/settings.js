@@ -113,6 +113,7 @@ export function render(root, ctx) {
         <h2 class="section-title">Nhắc nhở & báo cáo</h2>
         <div class="card card--flush set-group">
           ${row({ act: 'days-before', ic: icon('bell', 20), iconBg: 'b2-50', title: 'Báo trước hạn', sub: rem.daysBefore ? `${rem.daysBefore} ngày trước khi đến hạn` : 'Đúng ngày đến hạn' })}
+          ${row({ act: 'go', ic: '📈', iconBg: 'b2-50', title: 'Thị trường hôm nay', sub: 'Lãi suất, vàng, tỷ giá, chứng khoán', extra: ' data-to="market"' })}
           ${row({ act: 'reports', ic: '📊', iconBg: 'b3-50', title: 'Báo cáo định kỳ', sub: repOn.length ? `Mỗi ${repOn.join(', ').toLowerCase()}` : 'Đang tắt' })}
           ${row({ act: 'ics', ic: '📅', iconBg: 'b1-50', title: 'Thêm tất cả nhắc vào Lịch', sub: recs.length ? 'Điện thoại tự nhắc dù không mở app' : 'Chưa có khoản định kỳ nào', chevron: false })}
           ${row({ act: 'backup-every', ic: '💾', iconBg: 'b4-50', title: 'Nhắc sao lưu', sub: rem.backupEveryDays ? `Mỗi ${rem.backupEveryDays} ngày` : 'Không nhắc' })}

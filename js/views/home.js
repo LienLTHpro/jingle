@@ -2,6 +2,7 @@
 // 1 gợi ý duy nhất, 3 khoản gần đây, các hũ thu gọn 1 dòng. Không hiện khối rỗng.
 import { money, moneyShort, dateLabel, greeting, monthLabel, escapeHTML } from '../format.js';
 import { upcomingOf, monthPlanOf, forecastOf, warningText, shownWarnings } from './reports.js';
+import { marketTeaser } from './market.js';
 
 const WD = ['Chủ nhật', 'Thứ 2', 'Thứ 3', 'Thứ 4', 'Thứ 5', 'Thứ 6', 'Thứ 7'];
 const pad = (n) => String(n).padStart(2, '0');
@@ -177,6 +178,8 @@ export function render(root, ctx) {
       </section>` : ''}
 
       ${!isNew && allTx.length ? jarsHTML(sum) : ''}
+
+      ${marketTeaser({ store })}
     `;
 
     // ---- sự kiện

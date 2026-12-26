@@ -17,6 +17,7 @@ const ROUTES = {
   goals: () => import('./views/goal-list.js'),
   budgets: () => import('./views/budgets.js'),
   data: () => import('./views/data.js'),        // màn của Gói C
+  market: () => import('./views/market.js'),    // Thị trường hôm nay (data/market/latest.json)
 };
 const TABS = [
   { id: 'home', label: 'Trang chủ', icon: 'home' },

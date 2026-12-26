@@ -1,6 +1,6 @@
 // Service worker Kipi — offline-first cho khung app.
 // Đổi VERSION mỗi lần phát hành để máy người dùng tải bản mới và xóa cache cũ.
-const VERSION = 'kipi-v2.4.0';
+const VERSION = 'kipi-v2.5.0';
 const SHELL_CACHE = `${VERSION}-shell`;
 const RUNTIME_CACHE = `${VERSION}-runtime`;
 const FONT_CACHE = 'kipi-fonts-v1';    // font ít đổi, giữ qua các phiên bản
@@ -31,6 +31,7 @@ const SHELL = [
   './css/home.css',
   './css/reports.css',
   './css/settings.css',
+  './css/market.css',
   './css/tokens.css',
   './js/analysis.js',
   './js/brand.js',
@@ -40,6 +41,7 @@ const SHELL = [
   './js/goals.js',
   './js/io.js',
   './js/lock.js',
+  './js/market-data.js',
   './js/money-input.js',
   './js/schedule.js',
   './js/ocr.js',
@@ -57,6 +59,7 @@ const SHELL = [
   './js/views/goal-list.js',
   './js/views/history.js',
   './js/views/home.js',
+  './js/views/market.js',
   './js/views/members.js',
   './js/views/onboarding.js',
   './js/views/pf-kit.js',
@@ -112,7 +115,11 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(cacheFirst(req, CDN_CACHE)); return;
   }
 
-  // 4) Tài nguyên cùng nguồn → trả cache ngay, cập nhật ngầm (stale-while-revalidate).
+  // 4) Dữ liệu thị trường (data/market/*.json, tác vụ hằng ngày ghi) → mạng trước; mất mạng thì trả bản đã lưu
+  //    kèm header X-Kipi-Cache: offline để màn hình báo "Bản lưu ngày …".
+  if (url.origin === self.location.origin && url.pathname.includes('/data/market/')) { event.respondWith(networkFirstData(req)); return; }
+
+  // 5) Tài nguyên cùng nguồn → trả cache ngay, cập nhật ngầm (stale-while-revalidate).
   if (url.origin === self.location.origin) { event.respondWith(staleWhileRevalidate(event)); }
 });
 
@@ -128,6 +135,21 @@ async function networkFirstPage(event) {
     return (await c.match('./index.html')) || (await c.match('./')) ||
       new Response('<meta charset="utf-8"><p style="font-family:sans-serif;padding:24px">Kipi đang ngoại tuyến. Bạn kết nối mạng rồi mở lại nhé.</p>',
         { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+  }
+}
+
+async function networkFirstData(req) {
+  const c = await caches.open(RUNTIME_CACHE);
+  const key = new URL(req.url); key.search = '';   // một bản cho mọi ?d=YYYY-MM-DD
+  try {
+    const res = await fetch(req, { cache: 'no-cache' });
+    if (res.ok) await c.put(key.href, res.clone());
+    return res;
+  } catch {
+    const hit = await c.match(key.href);
+    if (!hit) return new Response('', { status: 504, statusText: 'Offline' });
+    const headers = new Headers(hit.headers); headers.set('X-Kipi-Cache', 'offline');
+    return new Response(await hit.blob(), { status: 200, headers });
   }
 }
 
