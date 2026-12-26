@@ -112,7 +112,7 @@ export function render(root, ctx) {
       let meta = '';
       try {
         const fc = forecastOf(store, new Date());
-        const t = fc.months.filter((m) => m.tight).map((m) => Number(m.ym.slice(5)));
+        const t = shownWarnings(fc).map((w) => Number(w.ym.slice(5)));
         meta = t.length ? `<span class="badge badge--warn">Tháng ${t.length > 2 ? `${t.slice(0, 2).join(', ')} và ${t.length - 2} tháng khác` : t.join(' và ')} căng</span>` : '<span class="badge badge--ok">Ổn cả năm</span>';
       } catch (e) { console.warn('forecast', e); }
       html += foldHTML('forecast', '12 tháng tới', meta);
@@ -313,18 +313,19 @@ export function render(root, ctx) {
   function foldForecast(body, now) {
     const fc = forecastOf(store, now);
     const ahead = fc.months.slice(1);
+    const ws = shownWarnings(fc);
+    const warnYm = new Set(ws.map((w) => w.ym));
     const yr = (ym) => (ym.slice(0, 4) === String(now.getFullYear()) ? '' : `/${ym.slice(0, 4)}`);
     body.append(h(`<p class="rp-fc__ref"><span class="badge badge--neutral">Số liệu tham khảo</span> Tính theo lịch thu, chi đã nhập.</p>`));
     // 1. biểu đồ: thu | cố định + linh hoạt + để dành; tháng thiếu tô cảnh báo
     const keys = [{ key: 'fix', name: 'Chi cố định', color: 'var(--b2)' }, { key: 'flex', name: 'Linh hoạt (ước)', color: 'var(--b3)' }];
     if (ahead.some((m) => m.goal > 0)) keys.push({ key: 'goal', name: 'Để dành', color: 'var(--b4)' });
     body.append(flowBars(ahead.map((m) => ({
-      label: 'T' + Number(m.ym.slice(5)), title: `Tháng ${Number(m.ym.slice(5))}/${m.ym.slice(0, 4)}`, in: m.in, warn: m.tight,
+      label: 'T' + Number(m.ym.slice(5)), title: `Tháng ${Number(m.ym.slice(5))}/${m.ym.slice(0, 4)}`, in: m.in, warn: warnYm.has(m.ym),
       parts: [{ key: 'fix', value: m.fix }, { key: 'flex', value: m.flex }, { key: 'goal', value: m.goal }],
       note: `${m.net < 0 ? 'Thiếu' : 'Dư'} ${moneyShort(Math.abs(m.net))} · cuối tháng còn ${moneyShort(m.balance)}`,
-    })), { keys, ariaLabel: `Dòng tiền 12 tháng tới. ${ahead.filter((m) => m.tight).map((m) => `Tháng ${Number(m.ym.slice(5))} thiếu ${moneyShort(-m.net)}`).join('. ') || 'Không tháng nào thiếu'}` }));
+    })), { keys, ariaLabel: `Dòng tiền 12 tháng tới. ${ahead.filter((m) => warnYm.has(m.ym)).map((m) => `Tháng ${Number(m.ym.slice(5))} thiếu ${moneyShort(-m.net)}`).join('. ') || 'Không tháng nào thiếu'}` }));
     // 2. tháng cần lưu ý
-    const ws = fc.warnings || [];
     const yearNet = ahead.reduce((a, m) => a + m.net, 0);
     if (ws.length) {
       const sec = h(`<div class="rp-sub rp-fc__warns"><h3 class="rp-card-title">Tháng cần lưu ý</h3></div>`);
@@ -359,9 +360,10 @@ export function render(root, ctx) {
       const row = (e) => `<li class="rp-cal__ev${e.kind === 'in' ? ' is-in' : ''}"><span class="rp-cal__d num">${Number(e.due.slice(8))}/${Number(e.due.slice(5, 7))}</span>
         <span class="rp-cal__n">${esc(e.source?.name || (e.kind === 'in' ? 'Khoản thu' : 'Khoản chi'))}</span>
         <span class="rp-cal__a num">${e.kind === 'in' ? '+' : '−'}${esc(moneyShort(e.amount))}</span></li>`;
-      ul.append(h(`<li><details class="rp-cal__m${m.tight ? ' is-tight' : ''}"><summary>
+      const tight = warnYm.has(m.ym);
+      ul.append(h(`<li><details class="rp-cal__m${tight ? ' is-tight' : ''}"><summary>
           <span class="rp-cal__name">${esc(name)}</span>
-          ${m.tight ? `<span class="badge badge--warn">Thiếu ${esc(moneyShort(-m.net))}</span>` : ''}
+          ${tight ? `<span class="badge badge--warn">Thiếu ${esc(moneyShort(-m.net))}</span>` : ''}
           <span class="rp-cal__sum num"><span class="amt-thu">+${esc(moneyShort(m.in))}</span> · −${esc(moneyShort(m.fix))}</span></summary>
         <ul class="rp-cal__list">${ev.map(row).join('') || '<li class="rp-cal__ev rp-cal__none">Không có khoản theo lịch</li>'}</ul>
         <p class="rp-cal__foot">Linh hoạt ước ~${esc(moneyShort(m.flex))}${m.goal ? ` · để dành ${esc(moneyShort(m.goal))}` : ''} · cuối tháng còn <b class="num${m.balance < 0 ? ' rp-neg' : ''}">${esc(moneyShort(m.balance))}</b></p>
@@ -739,7 +741,16 @@ function flexOf(store, D, now, Favg) {
 /** Dự báo 12 tháng: analysis.forecast12 nếu Gói A đã có, không thì tính theo 4.4–4.5. */
 export function forecastOf(store, now = new Date(), months = 12) {
   if (typeof AN.forecast12 === 'function') {
-    try { const f = AN.forecast12({ store, now, months }); if (f && Array.isArray(f.months)) return { ...f, api: true }; } catch (e) { console.warn('forecast12', e); }
+    try {
+      const f = AN.forecast12({ store, now, months });
+      if (f && Array.isArray(f.months)) {
+        // gắn lại nguồn (khoản định kỳ / nguồn thu) cho từng sự kiện để gộp nhóm câu cảnh báo, lịch từng tháng
+        const recs = new Map((fnS(store, 'recurrings') ? store.recurrings() : []).map((r) => [r.id, r]));
+        const incs = new Map(incomesOf(store).map((x) => [x.id, x]));
+        const withSrc = (e) => (e.source ? e : { ...e, source: (e.kind === 'in' ? incs.get(e.id) : recs.get(e.id)) || { id: e.id, name: e.name, freq: e.periodic ? 'year' : 'month' } });
+        return { ...f, months: f.months.map((m) => ({ ...m, events: (m.events || []).map(withSrc) })), api: true };
+      }
+    } catch (e) { console.warn('forecast12', e); }
   }
   const D = toData(store);
   const today = ymd(now);
@@ -772,6 +783,10 @@ export function forecastOf(store, now = new Date(), months = 12) {
     out.push({ ym, in: inn, fix, flex, goal, net, balance: Math.round(bal), events: ev, tight: i > 0 && net < 0, short: bal < buffer, heavy: fix > inn && fix > 0 });
   }
   return { start: B0, buffer, flexMonthly: fx.flex, flexSource: fx.source, goalMonthly: goalNeed, months: out, warnings: warningsOf(out, buffer), api: false };
+}
+/** Cảnh báo đáng hiện: bỏ tháng mà số dư hiện có đã bù đủ (VD phần còn lại của tháng này). */
+export function shownWarnings(fc) {
+  return (fc.warnings || []).filter((w) => !(Number(w.fromBalance) >= Number(w.shortfall) && !(w.plan || []).length));
 }
 /** 4.5: rải đều có trần phần thiếu của các tháng tight lên các tháng dư trước đó. */
 export function warningsOf(months, buffer = 0) {

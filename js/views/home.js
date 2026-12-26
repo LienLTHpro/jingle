@@ -1,7 +1,7 @@
 // Trang chủ bản 2 (docs/PRODUCT_V2.md 8.2): thoáng — hôm nay tiêu được bao nhiêu, mic, việc sắp đến hạn,
 // 1 gợi ý duy nhất, 3 khoản gần đây, các hũ thu gọn 1 dòng. Không hiện khối rỗng.
 import { money, moneyShort, dateLabel, greeting, monthLabel, escapeHTML } from '../format.js';
-import { upcomingOf, monthPlanOf, forecastOf, warningText } from './reports.js';
+import { upcomingOf, monthPlanOf, forecastOf, warningText, shownWarnings } from './reports.js';
 
 const WD = ['Chủ nhật', 'Thứ 2', 'Thứ 3', 'Thứ 4', 'Thứ 5', 'Thứ 6', 'Thứ 7'];
 const pad = (n) => String(n).padStart(2, '0');
@@ -367,7 +367,7 @@ export function render(root, ctx) {
     try {
       const fc = forecastOf(store, now);
       const limit = fc.months[Math.min(3, fc.months.length - 1)]?.ym;
-      const w = (fc.warnings || []).find((x) => x.ym <= limit);
+      const w = shownWarnings(fc).find((x) => x.ym <= limit);
       if (w) warn = warningText(w, fc).short;
     } catch (e) { console.warn('forecast', e); }
     const line = (label, total, done, doneLabel, kind) => {
