@@ -346,9 +346,9 @@ export function render(root, ctx) {
         <h1 class="brand-splash__title ob-splash-title">${esc(BRAND.name)}</h1>
         ${BRAND.slogan ? `<p class="brand-splash__tagline ob-splash-tag">${esc(BRAND.slogan)}</p>` : ''}
         <ul class="ob-perks">
-          <li><span>🗣️</span>Ghi chi tiêu bằng giọng nói, không cần gõ</li>
+          <li><span>🗣️</span>Nói là ghi, không cần gõ</li>
           <li><span>🔔</span>Nhắc trước hạn tiền nhà, học phí</li>
-          <li><span>💡</span>Tổng kết cuối tháng, gợi ý chỗ tiết kiệm</li>
+          <li><span>💡</span>Tổng kết tháng, gợi ý tiết kiệm</li>
         </ul>
         <p class="ob-private">${icon('lock', 14)} Dữ liệu chỉ lưu trên máy của bạn</p>
       </div>`,

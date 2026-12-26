@@ -1,6 +1,6 @@
 // Service worker Kipi — offline-first cho khung app.
 // Đổi VERSION mỗi lần phát hành để máy người dùng tải bản mới và xóa cache cũ.
-const VERSION = 'kipi-v2.3.5';
+const VERSION = 'kipi-v2.3.6';
 const SHELL_CACHE = `${VERSION}-shell`;
 const RUNTIME_CACHE = `${VERSION}-runtime`;
 const FONT_CACHE = 'kipi-fonts-v1';    // font ít đổi, giữ qua các phiên bản
@@ -19,6 +19,12 @@ const SHELL = [
   './icons/icon-maskable-192.png',
   './icons/icon-maskable-512.png',
   './icons/icon.svg',
+  './fonts/nunito-latin-800-normal.woff2',
+  './fonts/nunito-latin-ext-800-normal.woff2',
+  './fonts/nunito-vietnamese-800-normal.woff2',
+  './fonts/nunito-latin-900-normal.woff2',
+  './fonts/nunito-latin-ext-900-normal.woff2',
+  './fonts/nunito-vietnamese-900-normal.woff2',
   './icons/logo-mark.svg',
   './icons/logo-wordmark.svg',
   './css/base.css',

@@ -70,7 +70,7 @@
 .ob-brand { font-size: var(--fs-hero); font-weight: var(--fw-semibold); letter-spacing: -.03em; margin: 0; line-height: 1.1; color: var(--ink); }
 .ob-tagline { font-size: var(--fs-md); color: var(--ink-3); margin: var(--sp-2) 0 var(--sp-8); font-weight: var(--fw-regular); }
 .ob-perks { list-style: none; padding: 0; margin: 0 0 var(--sp-6); display: grid; gap: var(--sp-3); width: 100%; max-width: 320px; text-align: left; }
-.ob-perks li { display: flex; align-items: center; gap: var(--sp-3); background: transparent; border-radius: var(--r-md); padding: var(--sp-1) 0;
+.ob-perks li { display: flex; align-items: center; gap: var(--sp-3); background: transparent; border-radius: var(--r-md); padding: var(--sp-1) 0; text-wrap: balance;
   font-size: var(--fs-md); color: var(--ink-2); animation: ob-in-fwd var(--dur-3) var(--ease) both; }
 .ob-perks li:nth-child(2) { animation-delay: 80ms; }
 .ob-perks li:nth-child(3) { animation-delay: 160ms; }
@@ -646,7 +646,7 @@ html.fx-lock, html.fx-lock body { overflow: hidden; }
 .ob.brand-splash { min-height: inherit; overflow: visible; background: var(--brand-deep-grad); }
 .ob.brand-splash .ob-top, .ob.brand-splash .ob-foot { background: none; }
 .ob-splash-logo { margin-bottom: var(--sp-5); animation: ob-pop var(--dur-3) var(--ease-spring) both; }
-.ob-splash-title { font-size: 34px; line-height: 1.1; }
+.ob-splash-title { font-size: 42px; line-height: 1.05; margin-top: var(--sp-4); }
 .ob-splash-tag { margin: var(--sp-2) 0 var(--sp-8); }
 .ob.brand-splash .ob-perks li span { background: rgba(255, 255, 255, .10); box-shadow: none; }
 .ob.brand-splash .ob-private { color: var(--on-brand-2); }
