@@ -113,6 +113,41 @@ export function dueDates(s, from, to) {
   return out.sort();
 }
 
+/**
+ * Số tiền của hạn `due` (V2 §4.1): lịch 2 lần/tháng có `dayAmounts` (song song `days`) → số của ngày đó; không thì `amount`.
+ * Ngày 31 trong tháng ngắn (hạn rơi vào ngày cuối tháng) vẫn khớp ô 31.
+ */
+export function amountAt(s, due) {
+  if (!s) return 0;
+  const n = normalize(s);
+  const amts = Array.isArray(s.dayAmounts) ? s.dayAmounts : null;
+  if (amts && amts.length && n.days && due && DATE_RE.test(due)) {
+    const dd = Number(due.slice(8, 10));
+    const [y, m] = due.split('-').map(Number);
+    const last = dim(y, m - 1);
+    const raw = Array.isArray(s.days) ? s.days.map(Number) : n.days;
+    let i = raw.findIndex((x) => Math.min(x, last) === dd);
+    if (i < 0) i = n.days.findIndex((x) => Math.min(x, last) === dd);
+    if (i >= 0 && amts[i] != null && Number.isFinite(Number(amts[i]))) return Number(amts[i]);
+  }
+  return Number(s.amount) || 0;
+}
+
+/**
+ * Như dueDates nhưng áp `s.shifted` ({ [hạn gốc]: hạn mới }, V2 §3.3 "Lùi 1 tháng"): bỏ hạn gốc, thêm hạn mới nếu nằm trong [from, to].
+ */
+export function dueDatesShifted(s, from, to) {
+  const sh = s && s.shifted && typeof s.shifted === 'object' ? s.shifted : null;
+  if (!sh || !Object.keys(sh).length) return dueDates(s, from, to);
+  const moved = new Set(Object.keys(sh));
+  const out = dueDates(s, from, to).filter((d) => !moved.has(d));
+  for (const [orig, nd] of Object.entries(sh)) {
+    if (!DATE_RE.test(orig) || !DATE_RE.test(String(nd))) continue;
+    if (nd >= from && nd <= to && !out.includes(nd)) out.push(nd);
+  }
+  return out.sort();
+}
+
 /** Số hạn của lịch trong tháng ym ('YYYY-MM'). */
 export function duesInMonth(s, ym) {
   const [y, m] = ym.split('-').map(Number);
@@ -303,4 +338,4 @@ export function daysToNext(s, today = ymdOfDate(new Date())) {
 }
 
 export const _util = { toDate, addDays, dayDiff, ymdOfDate, dim, monthIndex };
-export default { dueDates, duesInMonth, nextDue, prevDue, perMonth, gapMonths, isMonthly, scheduleLabel, toRRule, FREQ_OPTIONS, freqOptionOf, normalize, effectiveDay, isActiveOn, monthsOfYear, daysToNext };
+export default { amountAt, dueDatesShifted, dueDates, duesInMonth, nextDue, prevDue, perMonth, gapMonths, isMonthly, scheduleLabel, toRRule, FREQ_OPTIONS, freqOptionOf, normalize, effectiveDay, isActiveOn, monthsOfYear, daysToNext };

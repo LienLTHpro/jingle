@@ -1,6 +1,6 @@
 // Dữ liệu mặc định: hạng mục, nguồn tiền, công thức mẫu, loại mục tiêu.
 // Từ khóa viết thường, có dấu; parser tự so khớp cả bản bỏ dấu.
-import { gapMonths, normalize as normalizeSchedule } from '../schedule.js';
+import { gapMonths, normalize as normalizeSchedule, perMonth as schPerMonth, isMonthly as schIsMonthly, amountAt as schAmountAt } from '../schedule.js';
 
 export const DEFAULT_CATEGORIES = [
   // ---- CHI ----
@@ -254,29 +254,58 @@ export const NEW_CATS_V21 = ['tho-cung', 'phung-duong', 'lam-dep'];
 // ======================================================================
 
 /**
- * 11 loại thu nhập. legacy = `kind` bản cũ (mã cũ vẫn đọc được). sched = lịch mặc định khi tạo mới.
+ * Loại thu nhập V2 (docs/ba/INCOME_V2_CB_SPEC.md §1.2). legacy = `kind` bản cũ (mã cũ vẫn đọc được). sched = lịch mặc định khi tạo mới.
  * day null với khoản thu = tính vào cuối tháng.
+ *  group: 'luong'|'thuong'|'dau-tu'|'kinh-doanh' · nature: 'co-dinh'|'bien-dong'|'bat-dinh' (suy ra, không lưu)
+ *  certainty: mức chắc chắn mặc định · inBase: true | false | 'floor' (chỉ phần thấp nhất vào nền khi người dùng bật)
+ *  basis: cách tính số tiền mặc định · askMonth: bắt chạm tháng nhận · hint: 1 câu dưới ô số tiền · hidden: không có trong lưới chọn
+ *  tetMonth: tháng mặc định = tháng chứa (mùng 1 Tết − 10 ngày) · fromAsset: sinh từ sổ tiết kiệm · noForecast: không dự báo
  */
+export const BONUS_HINT = 'Tháng nhận thưởng thường bị khấu trừ thuế thu nhập cá nhân nhiều hơn nên thực nhận có thể thấp hơn đáng kể. Nhập số về tài khoản, gần đúng là được.';
+const IK = (id, name, icon, group, o = {}) => ({ id, name, icon, group, categoryId: 'luong', legacy: 'luong', variable: false, nature: 'co-dinh', certainty: 'chac-chan', inBase: false, basis: 'fixed', askMonth: false, ...o });
+export const INCOME_GROUPS = [
+  { id: 'luong', name: 'Lương' }, { id: 'thuong', name: 'Thưởng' },
+  { id: 'dau-tu', name: 'Đầu tư & tiết kiệm' }, { id: 'kinh-doanh', name: 'Kinh doanh & khác' },
+];
 export const INCOME_KINDS = [
-  { id: 'luong', name: 'Lương', icon: '💼', categoryId: 'luong', legacy: 'luong', sched: { freq: 'month', day: 5 }, variable: false },
-  { id: 'thuong', name: 'Thưởng (Tết, quý, dự án)', short: 'Thưởng', icon: '🎁', categoryId: 'luong', legacy: 'luong', sched: { freq: 'months', months: [1], day: null }, variable: true },
-  { id: 'luong-13', name: 'Lương tháng 13', icon: '🧧', categoryId: 'luong', legacy: 'luong', sched: { freq: 'months', months: [12], day: null }, variable: false },
-  { id: 'phu-cap', name: 'Phụ cấp', icon: '🍱', categoryId: 'luong', legacy: 'luong', sched: { freq: 'month', day: 5 }, variable: false },
-  { id: 'lam-them', name: 'Làm thêm', icon: '✨', categoryId: 'thu-them', legacy: 'thu-them', sched: { freq: 'month', day: 20 }, variable: true },
-  { id: 'kinh-doanh', name: 'Kinh doanh', icon: '🏪', categoryId: 'thu-them', legacy: 'kinh-doanh', sched: { freq: 'month', day: 31 }, variable: true },
-  { id: 'cho-thue', name: 'Cho thuê', icon: '🏠', categoryId: 'thu-them', legacy: 'cho-thue', sched: { freq: 'month', day: 1 }, variable: false },
-  { id: 'lai-co-tuc', name: 'Lãi, cổ tức', icon: '📈', categoryId: 'dau-tu-thu', legacy: 'thu-them', sched: { freq: 'year', day: null }, variable: true },
-  { id: 'luong-huu', name: 'Lương hưu', icon: '👵', categoryId: 'luong', legacy: 'luong-huu', sched: { freq: 'month', day: 5 }, variable: false },
-  { id: 'duoc-cho', name: 'Con, bố mẹ cho', icon: '💝', categoryId: 'duoc-cho', legacy: 'khac', sched: { freq: 'month', day: 1 }, variable: false },
-  { id: 'khac', name: 'Khác', icon: '🪙', categoryId: 'khac-thu', legacy: 'khac', sched: { freq: 'month', day: null }, variable: false },
+  IK('luong', 'Lương', '💼', 'luong', { sched: { freq: 'month', day: 5 }, inBase: true }),
+  IK('phu-cap', 'Phụ cấp', '🍱', 'luong', { sched: { freq: 'month', day: 5 }, inBase: true }),
+  IK('luong-13', 'Lương tháng 13', '🧧', 'thuong', { short: 'Lương 13', sched: { freq: 'months', months: [1], day: null }, tetMonth: true, certainty: 'du-kien', basis: 'salary-months', hint: BONUS_HINT }),
+  IK('thuong-tet', 'Thưởng Tết', '🎁', 'thuong', { sched: { freq: 'months', months: [1], day: null }, tetMonth: true, nature: 'bien-dong', certainty: 'du-kien', hint: BONUS_HINT }),
+  IK('thuong-quy', 'Thưởng quý', '📊', 'thuong', { sched: { freq: 'months', months: [3, 6, 9, 12], day: null }, altMonths: [1, 4, 7, 10], nature: 'bien-dong', certainty: 'du-kien', hint: BONUS_HINT }),
+  IK('thuong-nua-nam', 'Thưởng nửa năm', '🗓️', 'thuong', { sched: { freq: 'months', months: [6, 12], day: null }, altMonths: [7, 1], nature: 'bien-dong', certainty: 'du-kien', hint: BONUS_HINT }),
+  IK('thuong-kpi', 'Thưởng KPI / hiệu suất năm', '🏆', 'thuong', { short: 'Thưởng KPI', sched: { freq: 'year', month: 3, day: null }, nature: 'bien-dong', certainty: 'du-kien', askMonth: true, suggestMonths: [3], hint: BONUS_HINT }),
+  IK('thuong-du-an', 'Thưởng dự án', '🚀', 'thuong', { sched: { freq: 'once', day: null }, nature: 'bat-dinh', certainty: 'chua-chac', askMonth: true, hint: BONUS_HINT }),
+  IK('hoa-hong', 'Thưởng doanh số, hoa hồng', '🤝', 'thuong', { short: 'Hoa hồng', sched: { freq: 'month', day: 10 }, variable: true, nature: 'bien-dong', certainty: 'du-kien', inBase: 'floor', basis: 'avg' }),
+  IK('thuong', 'Thưởng khác', '🎁', 'thuong', { short: 'Thưởng', sched: { freq: 'months', months: [1], day: null }, variable: true, nature: 'bien-dong', certainty: 'du-kien', askMonth: true, hidden: true, hint: BONUS_HINT }),
+  IK('lai-tiet-kiem', 'Lãi tiết kiệm', '🏦', 'dau-tu', { categoryId: 'dau-tu-thu', legacy: 'thu-them', sched: { freq: 'month', interval: 6, day: null }, fromAsset: true }),
+  IK('co-tuc', 'Cổ tức', '📈', 'dau-tu', { categoryId: 'dau-tu-thu', legacy: 'thu-them', sched: { freq: 'year', month: 7, day: null }, nature: 'bat-dinh', certainty: 'chua-chac', askMonth: true, suggestMonths: [5, 6, 7, 8, 9] }),
+  IK('trai-phieu', 'Lãi trái phiếu, chứng chỉ quỹ chia lãi', '📜', 'dau-tu', { short: 'Lãi trái phiếu', categoryId: 'dau-tu-thu', legacy: 'thu-them', sched: { freq: 'month', interval: 6, day: null }, askMonth: true }),
+  IK('lai-dau-tu', 'Lãi chứng khoán, coin đã chốt', '💹', 'dau-tu', { short: 'Lãi đầu tư', categoryId: 'dau-tu-thu', legacy: 'thu-them', sched: { freq: 'once', day: null }, nature: 'bat-dinh', certainty: 'chua-chac', noForecast: true }),
+  IK('lai-co-tuc', 'Lãi, cổ tức', '📈', 'dau-tu', { categoryId: 'dau-tu-thu', legacy: 'thu-them', sched: { freq: 'year', day: null }, variable: true, nature: 'bat-dinh', certainty: 'chua-chac', hidden: true }),
+  IK('kinh-doanh', 'Lợi nhuận kinh doanh', '🏪', 'kinh-doanh', { short: 'Kinh doanh', categoryId: 'thu-them', legacy: 'kinh-doanh', sched: { freq: 'month', day: 31 }, variable: true, nature: 'bien-dong', certainty: 'du-kien', inBase: 'floor', basis: 'avg', hint: 'Nhập phần lợi nhuận rút về cho gia đình, không phải doanh thu.' }),
+  IK('lam-them', 'Làm thêm, freelance', '✨', 'kinh-doanh', { short: 'Làm thêm', categoryId: 'thu-them', legacy: 'thu-them', sched: { freq: 'month', day: 20 }, variable: true, nature: 'bien-dong', certainty: 'du-kien', inBase: 'floor', basis: 'avg' }),
+  IK('cho-thue', 'Cho thuê nhà', '🏠', 'kinh-doanh', { short: 'Cho thuê', categoryId: 'thu-them', legacy: 'cho-thue', sched: { freq: 'month', day: 1 }, inBase: true, hint: 'Tiền cọc không phải thu nhập.' }),
+  IK('luong-huu', 'Lương hưu', '👵', 'kinh-doanh', { legacy: 'luong-huu', sched: { freq: 'month', day: 5 }, inBase: true }),
+  IK('duoc-cho', 'Con, bố mẹ cho', '💝', 'kinh-doanh', { categoryId: 'duoc-cho', legacy: 'khac', sched: { freq: 'month', day: 1 }, inBase: true }),
+  IK('khac', 'Khác', '🪙', 'kinh-doanh', { categoryId: 'khac-thu', legacy: 'khac', sched: { freq: 'month', day: null }, certainty: 'chua-chac' }),
 ];
 /** incomeKind → kind bản cũ ('luong'|'kinh-doanh'|'thu-them'|'cho-thue'|'luong-huu'|'khac'). */
 export const INCOME_KIND_LEGACY = Object.fromEntries(INCOME_KINDS.map((k) => [k.id, k.legacy]));
 /** kind bản cũ → incomeKind (ánh xạ ngược khi migrate). */
 export const LEGACY_INCOME_KIND = { luong: 'luong', 'kinh-doanh': 'kinh-doanh', 'thu-them': 'lam-them', 'cho-thue': 'cho-thue', 'luong-huu': 'luong-huu', khac: 'khac' };
 export const incomeKindOf = (id) => INCOME_KINDS.find((k) => k.id === id) || INCOME_KINDS[INCOME_KINDS.length - 1];
-/** Loại khoản thu "theo dịp" (thưởng, lương 13): cửa sổ khớp giao dịch ± 30 ngày thay vì ± 10. */
-export const OCCASIONAL_INCOME_KINDS = ['thuong', 'luong-13'];
+/**
+ * Loại khoản thu "theo dịp": cửa sổ khớp giao dịch ± 30 ngày thay vì ± 10 (S1 2.7, V2 §3.3: mọi loại nhóm Thưởng, cổ tức, trái phiếu).
+ * Hoa hồng (hằng tháng) giữ ± 10 ngày để không khớp nhầm sang tháng kề.
+ */
+export const OCCASIONAL_INCOME_KINDS = INCOME_KINDS.filter((k) => (k.group === 'thuong' && k.id !== 'hoa-hong') || k.id === 'co-tuc' || k.id === 'trai-phieu').map((k) => k.id);
+export const CERTAINTIES = [
+  { id: 'chac-chan', name: 'Chắc chắn' }, { id: 'du-kien', name: 'Dự kiến' }, { id: 'chua-chac', name: 'Chưa chắc' },
+];
+export const SCENARIOS = [
+  { id: 'than-trong', name: 'Thận trọng' }, { id: 'thuong', name: 'Thường' }, { id: 'lac-quan', name: 'Lạc quan' },
+];
 
 /**
  * Chuẩn hóa một nguồn thu (Income = Schedule & {...}, §5.3). Không đổi `day` (kể cả null), không đoán startDate.
@@ -287,6 +316,7 @@ export function normalizeIncome(x = {}, { kindSchedule = false, startDate = null
   const ik = x.incomeKind && INCOME_KINDS.some((k) => k.id === x.incomeKind) ? x.incomeKind : (LEGACY_INCOME_KIND[x.kind] || (kindSchedule ? 'luong' : 'luong'));
   const K = incomeKindOf(ik);
   const base = kindSchedule && !x.freq ? { ...K.sched, ...('day' in x ? { day: x.day } : {}) } : {};
+  if (kindSchedule && !x.freq && K.tetMonth && !(Array.isArray(x.months) && x.months.length)) base.months = [tetBonusMonth(x.startDate || startDate || undefined)];
   const variable = x.variable ?? x.amountVaries ?? (kindSchedule ? K.variable : false);
   const out = {
     type: 'thu', freq: 'month', interval: 1, memberId: 'me', amountMin: null, amountMax: null,
@@ -313,3 +343,127 @@ export const TET_DATES = {
   2025: '2025-01-29', 2026: '2026-02-17', 2027: '2027-02-06', 2028: '2028-01-26', 2029: '2029-02-13', 2030: '2030-02-03',
   2031: '2031-01-23', 2032: '2032-02-11', 2033: '2033-01-31', 2034: '2034-02-19', 2035: '2035-02-08',
 };
+
+const ymdLocal = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+/**
+ * Tháng nhận lương 13 / thưởng Tết mặc định (V2 §3.1): tháng chứa (mùng 1 Tết − 10 ngày) của cái Tết SẮP TỚI tính từ `date`.
+ * 26/12/2026 → Tết 6/2/2027 → 27/1/2027 → 1.
+ */
+export function tetBonusMonth(date) {
+  const today = typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : ymdLocal(date instanceof Date ? date : new Date());
+  const y = Number(today.slice(0, 4));
+  for (const yy of [y, y + 1]) {
+    const t = TET_DATES[yy];
+    if (!t) continue;
+    const [a, b, c] = t.split('-').map(Number);
+    const d = new Date(a, b - 1, c - 10);
+    if (ymdLocal(d) >= today) return d.getMonth() + 1;
+  }
+  return 1;
+}
+
+// ======================================================================
+// Thu nhập V2: thu nhập nền, mức chắc chắn, số tiền theo kịch bản (INCOME_V2_CB_SPEC §1.1, §2.2, §2.3). Gói A sở hữu.
+// Hàm THUẦN: store.js và analysis.js (cả dữ liệu thuần trong test) dùng chung một công thức.
+// ======================================================================
+const CERT_IDS = ['chac-chan', 'du-kien', 'chua-chac'];
+const FLOOR_KINDS = ['hoa-hong', 'kinh-doanh', 'lam-them'];
+/**
+ * Mức chắc chắn mặc định cho nguồn thu CHƯA có `certainty` (dữ liệu cũ, migrate §4.4 bước 3):
+ * nhóm Thưởng → dao động ? 'du-kien' : 'chac-chan' (người dùng cũ tự nhập số cố định thì coi là chắc);
+ * luong, phu-cap, luong-huu, cho-thue → 'chac-chan'; kinh-doanh, lam-them, hoa-hong → 'du-kien' (cũ không bật dao động → 'chac-chan', như thưởng);
+ * duoc-cho, khac → hằng tháng ? 'chac-chan' : 'chua-chac'; co-tuc → 'chua-chac'; còn lại → mặc định của loại.
+ */
+export function defaultCertainty(x = {}) {
+  const K = incomeKindOf(x.incomeKind);
+  const variable = !!(x.variable ?? x.amountVaries);
+  if (K.group === 'thuong' && K.id !== 'hoa-hong') return variable ? 'du-kien' : 'chac-chan';
+  if (['luong', 'phu-cap', 'luong-huu', 'cho-thue'].includes(K.id)) return 'chac-chan';
+  if (FLOOR_KINDS.includes(K.id)) return variable ? 'du-kien' : 'chac-chan';
+  if (K.id === 'duoc-cho' || K.id === 'khac') return schIsMonthly(x) ? 'chac-chan' : 'chua-chac';
+  if (K.id === 'lai-co-tuc') return /tiet kiem|lai so|gui/.test(foldVN(x.name)) ? 'chac-chan' : 'chua-chac';
+  return K.certainty || 'chua-chac';
+}
+const foldVN = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[đĐ]/g, 'd').toLowerCase();
+/** Mức chắc chắn hiệu lực của một nguồn thu. */
+export const certaintyOf = (x) => (x && CERT_IDS.includes(x.certainty) ? x.certainty : defaultCertainty(x || {}));
+/** Tính chất (suy ra từ loại): 'co-dinh' | 'bien-dong' | 'bat-dinh'. */
+export const incomeNature = (x) => (x?.variable && incomeKindOf(x?.incomeKind).nature === 'co-dinh' ? 'bien-dong' : incomeKindOf(x?.incomeKind).nature);
+const endedOn = (x, today) => !!(x.endDate && today && x.endDate < today);
+/** Có tính vào thu nhập nền không, theo loại khi `inBase` chưa đặt. Loại ◐ (hoa hồng, kinh doanh, làm thêm): chỉ khi số tiền cố định (không dao động). */
+const inBaseFlag = (x) => {
+  if (x.inBase === true || x.inBase === false) return x.inBase;
+  const K = incomeKindOf(x.incomeKind);
+  return K.inBase === true || (K.inBase === 'floor' && !x.variable);
+};
+/**
+ * §2.2: inBaseOf(x) = đang hoạt động && chưa kết thúc && hằng tháng (kể cả 2 lần/tháng, hằng tuần)
+ *   && certainty 'chac-chan' && inBase !== false && có dòng tiền về ví (cashflow !== false) && loại có dự báo.
+ */
+export function isBaseIncomeOf(x, { today } = {}) {
+  if (!x || x.active === false || endedOn(x, today)) return false;
+  if (x.cashflow === false || incomeKindOf(x.incomeKind).noForecast) return false;
+  if (!schIsMonthly(x)) return false;
+  if (certaintyOf(x) !== 'chac-chan') return false;
+  return inBaseFlag(x) !== false;
+}
+/** Phần của nguồn nền tính vào thu nhập nền mỗi tháng: dao động → mức thấp nhất (amountMin ?? 0), cố định → perMonth. */
+export function baseAmountOf(x, { today } = {}) {
+  if (!isBaseIncomeOf(x, { today })) return 0;
+  if (x.variable) return schPerMonth(x, { amount: Number(x.amountMin) || 0, today });
+  return schPerMonth(x, { today });
+}
+/** §2.2: Σ baseAmount của các nguồn nền. */
+export function incomeBaseOf(list = [], { today } = {}) {
+  return Math.round((list || []).reduce((s, x) => s + (x ? baseAmountOf(x, { today }) : 0), 0));
+}
+const addMonthsYmd = (ymd, k) => { const [y, m, d] = ymd.split('-').map(Number); const dt = new Date(y, m - 1 + k, Math.min(d, 28)); return ymdLocal(dt); };
+/**
+ * Ước tính số tiền một kỳ (§2.3 `est`) → { value, source: 'avg'|'salary'|'day'|'user', n }.
+ * (1) thu biến động hằng tháng có ≥ 3 giao dịch khớp incomeId trong 6 tháng gần nhất → TB tối đa avgWindow (3|6) lần gần nhất;
+ * (2) basis 'salary-months' → salaryMonths × amount của nguồn lương salaryRefId; (3) lịch 2 lần/tháng có dayAmounts → số của ngày đó; (4) amount.
+ * ctx: { incomes, transactions, today, due }.
+ */
+export function incomeEstimateOf(x, { incomes = [], transactions = [], today, due } = {}) {
+  if (!x) return { value: 0, source: 'user', n: 0 };
+  const t = today || ymdLocal(new Date());
+  if (x.variable && schIsMonthly(x) && x.basis !== 'fixed' && x.basis !== 'salary-months') {
+    const from = addMonthsYmd(t, -6);
+    const got = (transactions || []).filter((tx) => tx && tx.type === 'thu' && !tx.settlesTxId && tx.incomeId === x.id && tx.date >= from && tx.date <= t)
+      .sort((a, b) => b.date.localeCompare(a.date));
+    if (got.length >= 3) {
+      const w = Number(x.avgWindow) === 3 ? 3 : 6;
+      const use = got.slice(0, w);
+      const amt = (tx) => (tx.split && Number.isFinite(Number(tx.split.mine)) ? Number(tx.split.mine) : Number(tx.amount) || 0);
+      return { value: Math.round(use.reduce((s, tx) => s + amt(tx), 0) / use.length), source: 'avg', n: use.length };
+    }
+  }
+  if (x.basis === 'salary-months' && x.salaryRefId) {
+    const ref = (incomes || []).find((y) => y && y.id === x.salaryRefId);
+    if (ref) return { value: Math.round((Number(x.salaryMonths) || 1) * (Number(ref.amount) || 0)), source: 'salary', n: 0 };
+  }
+  if (due && Array.isArray(x.dayAmounts) && x.dayAmounts.length) return { value: Math.round(schAmountAt(x, due)), source: 'day', n: 0 };
+  return { value: Math.round(Number(x.amount) || 0), source: 'user', n: 0 };
+}
+/**
+ * §2.3: số tiền một hạn theo kịch bản — nguồn duy nhất cho dự báo, lịch, tháng này.
+ * |           | than-trong                         | thuong | lac-quan          |
+ * | chac-chan | variable ? (amountMin ?? est) : est | est    | amountMax ?? est  |
+ * | du-kien   | amountMin ?? 0                     | est    | amountMax ?? est  |
+ * | chua-chac | 0                                  | 0      | amountMax ?? est  |
+ * Lãi đầu tư đã chốt (noForecast) luôn 0.
+ */
+export function expectedAmountOf(x, due, { scenario = 'thuong', ...ctx } = {}) {
+  if (!x || incomeKindOf(x.incomeKind).noForecast) return 0;
+  const est = incomeEstimateOf(x, { ...ctx, due }).value;
+  const c = certaintyOf(x);
+  const min = x.amountMin != null && x.amountMin !== '' ? Number(x.amountMin) : null;
+  const max = x.amountMax != null && x.amountMax !== '' ? Number(x.amountMax) : null;
+  if (scenario === 'lac-quan') return max ?? est;
+  if (scenario === 'than-trong') {
+    if (c === 'chac-chan') return x.variable ? (min ?? est) : est;
+    if (c === 'du-kien') return min ?? 0;
+    return 0;
+  }
+  return c === 'chua-chac' ? 0 : est;
+}

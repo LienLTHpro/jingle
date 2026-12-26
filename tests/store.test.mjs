@@ -741,7 +741,7 @@ const D27 = new Date(2027, 0, 1, 9);
 check('AC-I3: monthlyIncome tính đều 48.750.000, regular 45.000.000; settings.monthlyIncome mirror', () => {
   store.importJSON(FXI);
   assert.equal(store.monthlyIncome(), 48750000); assert.equal(store.monthlyIncome({ mode: 'regular' }), 45000000);
-  assert.equal(store.settings().monthlyIncome, 48750000);
+  assert.equal(store.settings().monthlyIncome, 45000000); // V2 §4.5: mirror = thu nhập nền (đổi có chủ đích)
   // dựng bằng saveIncome: thưởng 45tr mặc định "Theo tháng: [1]"
   store.importJSON(MIN());
   store.saveIncome({ incomeKind: 'luong', amount: 25e6 });

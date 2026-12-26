@@ -7,8 +7,11 @@ import {
   KNOWN_PLACES, SUBSCRIPTION_HINTS, NECESSITY, ACCOUNT_KINDS,
   TX_TYPES, isSaving, isRealIncome, isConsume, spreadMonthsOf, monthShare,
   COMMON_FIXED, INCOME_KINDS, OCCASIONAL_INCOME_KINDS, normalizeIncome, incomeKindOf,
+  certaintyOf, defaultCertainty, isBaseIncomeOf, incomeBaseOf, expectedAmountOf, incomeEstimateOf,
 } from './data/presets.js';
 import * as SCH from './schedule.js';
+import { moneyShort } from './format.js';
+import { forecast12 as forecast12A } from './analysis.js';
 
 // Tên app đổi Jingle → Kipi (2.3) nhưng GIỮ NGUYÊN mọi khóa 'jingle:*' (localStorage, sự kiện, UID lịch, trường app trong file sao lưu):
 // đổi khóa là máy người dùng đang dùng sẽ mất sổ cũ, file sao lưu/lịch cũ không khớp. Đây là khóa nội bộ, người dùng không thấy.
@@ -91,6 +94,7 @@ function defaults() {
     transactions: [], recurrings: [], debts: [], assets: [], goals: [], budgets: [],
     rules: {}, snapshots: {},
     meta: { nudges: {} },
+    spendBoost: {}, // V2 §2.4: phần thưởng người dùng chia "để tiêu" theo tháng { 'YYYY-MM': số tiền }
   };
 }
 
@@ -242,6 +246,38 @@ function ensureShape(s) {
   st.recurrings = st.recurrings.map((r) => ({ interval: 1, skipped: [], lastLoggedDue: null, active: true, autoLog: 'ask', remindDaysBefore: st.settings.reminders.daysBefore, endDate: null, amountVaries: false, usage: null, usageAskedAt: null, forWho: null, necessity: null, amountMin: null, amountMax: null, splitDismissed: false, ...r }));
   if (!st.settings.defaultAccountId) st.settings.defaultAccountId = st.settings.defaultSourceId || st.accounts[0]?.id || 'ngan-hang';
   migrateIncomeSchedule(st);
+  st.spendBoost = isObj(st.spendBoost) ? st.spendBoost : {};
+  migrateIncomeV2(st);
+  return st;
+}
+
+// ---------------------------------------------------------------- Migrate thu nhập V2 (INCOME_V2_CB_SPEC §4.4)
+const MIG_INCOME_V2 = 'income-v2-cb';
+/**
+ * Chạy MỘT lần (meta.migrations có 'income-v2-cb'): thưởng cũ → thưởng Tết/quý/nửa năm; 'lai-co-tuc' → lãi tiết kiệm/cổ tức;
+ * điền certainty (theo §4.4 bước 3), inBase null, basis, cashflow, shifted. importJSON cũng đi qua đây.
+ */
+function migrateIncomeV2(st) {
+  const migs = Array.isArray(st.meta.migrations) ? st.meta.migrations : [];
+  if (migs.includes(MIG_INCOME_V2)) return st;
+  for (const x of st.profile.incomes) {
+    if (x.incomeKind === 'thuong') {
+      const ms = SCH.normalize(x).freq === 'months' ? (SCH.normalize(x).months || []) : [];
+      const sorted = [...ms].sort((a, b) => a - b);
+      if ((ms.length === 1 && (ms[0] === 1 || ms[0] === 2)) || /tet/.test(fold(x.name))) x.incomeKind = 'thuong-tet';
+      else if (ms.length === 4) x.incomeKind = 'thuong-quy';
+      else if (ms.length === 2 && sorted[1] - sorted[0] === 6) x.incomeKind = 'thuong-nua-nam';
+    } else if (x.incomeKind === 'lai-co-tuc') {
+      if (/tiet kiem|lai so|gui/.test(fold(x.name))) { x.incomeKind = 'lai-tiet-kiem'; x.autoFromAsset = false; } else x.incomeKind = 'co-tuc';
+    }
+    if (!['chac-chan', 'du-kien', 'chua-chac'].includes(x.certainty)) x.certainty = defaultCertainty(x);
+    if (x.inBase === undefined) x.inBase = null;
+    if (!x.basis) x.basis = x.variable && SCH.isMonthly(x) ? 'avg' : 'fixed';
+    if (x.cashflow === undefined) x.cashflow = true;
+    if (!isObj(x.shifted)) x.shifted = {};
+  }
+  st.spendBoost = isObj(st.spendBoost) ? st.spendBoost : {};
+  st.meta.migrations = [...migs, MIG_INCOME_V2];
   return st;
 }
 
@@ -380,7 +416,8 @@ function withMirrors(st) {
   s.defaultSourceId = s.defaultAccountId;
   const g1 = [...st.goals].filter((g) => g.status !== 'done').sort((a, b) => a.priority - b.priority)[0];
   s.goal = g1 ? clone(g1) : null;
-  if (st.profile.incomes?.length) s.monthlyIncome = incomeAvgOf(st.profile.incomes);
+  // V2 §2.5: settings.monthlyIncome (mặc định của hũ theo %, gợi ý hạn mức, mục tiêu) = THU NHẬP NỀN, không còn tính đều
+  if (st.profile.incomes?.length) s.monthlyIncome = incomeBaseOf(st.profile.incomes, { today: todayStr() });
   return st;
 }
 const commit = () => { withMirrors(state); persist(); };
@@ -1131,12 +1168,18 @@ export function upcoming({ days = 7, now = new Date(), includeIncome = false } =
   const out = [];
   const push = (src, kind) => {
     if (src.active === false || src.autoLog === 'off' || (src.day === null && src.freq !== 'week')) return;
+    if (kind === 'in' && incomeKindOf(src.incomeKind).noForecast) return;
     const win = Math.max(Number(days) || 0, Number(src.remindDaysBefore) || 0);
-    for (const due of dueDates(src, addDays(today, -10), addDays(today, win))) {
+    for (const due of (kind === 'in' ? incomeDues : dueDates)(src, addDays(today, -10), addDays(today, win))) {
       if (handled(src, due)) continue;
       const daysLeft = dayDiff(today, due);
       const item = { source: src, kind, due, daysLeft, status: daysLeft < 0 ? 'qua-han' : daysLeft === 0 ? 'hom-nay' : 'sap-den', amount: Number(src.amount) || 0, name: src.name };
-      if (kind === 'in') item.income = src; else item.recurring = src;
+      if (kind === 'in') {
+        // V2: số tiền theo ước tính kỳ (TB thực nhận, theo lương, từng kỳ); 'chua-chac' gắn cờ unsure; sổ tiết kiệm gắn assetId
+        item.income = src; item.amount = incomeEstimateOf(src, { ...incCtx(now), due }).value;
+        item.certainty = certaintyOf(src); item.unsure = item.certainty === 'chua-chac'; item.cashflow = src.cashflow !== false;
+        if (src.linkedAssetId) { item.assetId = src.linkedAssetId; item.maturity = true; }
+      } else item.recurring = src;
       out.push(item);
     }
   };
@@ -1273,6 +1316,17 @@ export function saveIncome(partial = {}, { silent = false } = {}) {
   if (!merged.name) merged.name = incomeName(merged.incomeKind || 'luong', merged.memberId || 'me');
   const item = normalizeIncome(merged, { kindSchedule: !cur, startDate: todayStr(), accountId: state.settings.defaultAccountId, remindDaysBefore: state.settings.reminders?.daysBefore ?? 2 });
   if (!item.id) item.id = 'i-' + uid().slice(0, 8);
+  // V2 §4.1: trường mới (tùy chọn) — tạo mới thì lấy mặc định theo loại
+  const K = incomeKindOf(item.incomeKind);
+  if (!['chac-chan', 'du-kien', 'chua-chac'].includes(item.certainty)) item.certainty = cur ? defaultCertainty(item) : (K.id === 'duoc-cho' && !SCH.isMonthly(item) ? 'chua-chac' : K.certainty);
+  if (item.inBase === undefined) item.inBase = null;
+  if (!item.basis) item.basis = item.salaryRefId && K.basis === 'salary-months' ? 'salary-months' : item.variable && SCH.isMonthly(item) ? 'avg' : 'fixed';
+  if (item.cashflow === undefined) item.cashflow = true;
+  if (!isObj(item.shifted)) item.shifted = {};
+  if (item.basis === 'salary-months' && item.salaryRefId) {
+    const ref = state.profile.incomes.find((y) => y.id === item.salaryRefId);
+    if (ref && !('amount' in p && !('salaryMonths' in p))) item.amount = Math.round((Number(item.salaryMonths) || 1) * (Number(ref.amount) || 0));
+  }
   if (item.freq === 'months' && !(item.months || []).length) item.months = [Number(item.month) || Number((item.startDate || todayStr()).slice(5, 7))];
   if (cur) { for (const k of Object.keys(cur)) if (!(k in item)) delete cur[k]; Object.assign(cur, item); } else state.profile.incomes.push(item);
   withMirrors(state);
@@ -1304,6 +1358,7 @@ export function skipIncome(id, due) {
   persist();
 }
 /** Cửa sổ khớp: ± 10 ngày; thưởng, lương 13, một lần: ± 30 ngày (2.7). */
+const KIND_IDS = new Set(INCOME_KINDS.map((k) => k.id));
 const incomeWindow = (x) => (OCCASIONAL_INCOME_KINDS.includes(x.incomeKind) || x.freq === 'once' ? 30 : 10);
 /** Ứng viên khớp của một khoản thu nháp, điểm giảm dần: [{ income, due, score, dist }]. */
 function incomeCandidates(draft) {
@@ -1314,7 +1369,8 @@ function incomeCandidates(draft) {
   const out = [];
   for (const x of incomes()) {
     const w = incomeWindow(x);
-    const dues = dueDates(x, addDays(date, -w), addDays(date, w)).filter((d) => !handled(x, d));
+    if (incomeKindOf(x.incomeKind).noForecast) continue;
+    const dues = SCH.dueDatesShifted(x, addDays(date, -w), addDays(date, w)).filter((d) => !handled(x, d));
     if (!dues.length) continue;
     const due = dues.sort((a, b) => Math.abs(dayDiff(date, a)) - Math.abs(dayDiff(date, b)) || a.localeCompare(b))[0];
     let score = 0;
@@ -1325,6 +1381,16 @@ function incomeCandidates(draft) {
     if (draft.categoryId && draft.categoryId === x.categoryId) score += 2;
     if (draft.accountId && draft.accountId === x.accountId) score += 2;
     if (draft.forWho && draft.forWho === x.memberId) score += 2;
+    // V2 §3.3: loại thu parser nhận ra (thưởng quý, cổ tức…) và mã cổ phiếu
+    if (draft.incomeKindHint && KIND_IDS.has(draft.incomeKindHint)) {
+      if (draft.incomeKindHint === x.incomeKind) score += 3;
+      else if (incomeKindOf(draft.incomeKindHint).group === incomeKindOf(x.incomeKind).group) score += 1;
+    }
+    if (draft.ticker) {
+      const tk = fold(draft.ticker);
+      const a = x.linkedAssetId ? asset(x.linkedAssetId) : null;
+      if (fold(x.name).includes(tk) || fold(x.ticker || '') === tk || (a && fold(a.name || '').includes(tk))) score += 3;
+    }
     out.push({ income: x, due, score, dist: Math.abs(dayDiff(date, due)) });
   }
   return out.sort((a, b) => b.score - a.score || a.dist - b.dist);
@@ -1345,14 +1411,386 @@ export function incomeMatchCandidates(draft) {
   if (c.length < 2 || c[1].score !== c[0].score || c[1].dist !== c[0].dist) return [];
   return c.filter((x) => x.score === c[0].score && x.dist === c[0].dist).map(({ income: i, due, score }) => ({ income: i, due, score }));
 }
-/** Thu nhập tháng: 'avg' = tính đều Σ perMonth (dùng cho hũ, %, mục tiêu); 'regular' = chỉ nguồn hằng tháng, dao động lấy mức thấp. */
+/**
+ * Thu nhập tháng. 'avg' = bình quân năm Σ perMonth (CHỈ còn nội bộ: khả năng đạt mục tiêu dài hạn, V2 §2.5);
+ * 'base' = thu nhập nền (§2.2); 'regular' = bí danh của 'base' (V2 §4.2).
+ */
 export function monthlyIncome({ mode = 'avg' } = {}) {
+  if (mode === 'base' || mode === 'regular') return incomeBase();
   const inc = state.profile.incomes || [];
   return inc.length ? incomeAvgOf(inc, { mode }) : Number(state.settings.monthlyIncome) || 0;
 }
 
+// ---------------------------------------------------------------- Thu nhập V2: nền, kịch bản, thu thêm (INCOME_V2_CB_SPEC §2, §4.2)
+const incCtx = (now) => ({ incomes: state.profile.incomes, transactions: state.transactions, today: todayStr(now instanceof Date ? now : new Date()) });
+/** §2.2: nguồn này có vào thu nhập nền không (hằng tháng + chắc chắn + loại cho phép, chưa kết thúc). */
+export function isBaseIncome(x, { now = new Date() } = {}) { return isBaseIncomeOf(typeof x === 'string' ? income(x) : x, { today: todayStr(now) }); }
+/** §2.2: thu nhập nền = cơ sở duy nhất cho ngân sách hằng tháng. Chưa khai nguồn thu nào → settings.monthlyIncome (bản 1). */
+export function incomeBase({ now = new Date() } = {}) {
+  const inc = state.profile.incomes || [];
+  return inc.length ? incomeBaseOf(inc, { today: todayStr(now) }) : Number(state.settings.monthlyIncome) || 0;
+}
+/** §2.3: số tiền một hạn theo kịch bản 'than-trong' | 'thuong' | 'lac-quan' (nguồn duy nhất). */
+export function expectedAmount(x, due, { scenario = 'thuong', now = new Date() } = {}) {
+  const src = typeof x === 'string' ? income(x) : x;
+  return Math.round(expectedAmountOf(src, due, { scenario, ...incCtx(now) }));
+}
+/** Ước tính một kỳ → { value, source: 'avg'|'salary'|'day'|'user', n } (TB thực nhận / theo lương / số nhập). */
+export function incomeEstimate(x, { due, now = new Date() } = {}) {
+  const src = typeof x === 'string' ? income(x) : x;
+  return incomeEstimateOf(src, { ...incCtx(now), due });
+}
+const incomeDues = (x, from, to) => SCH.dueDatesShifted(x, from, to);
+const isMonthlyVar = (x) => !!x && !!x.variable && SCH.isMonthly(x);
+const kindLabel = (x) => { const K = incomeKindOf(x.incomeKind); return String(K.short || K.name).toLowerCase(); };
+/**
+ * §2.5: thẻ tổng "Thu nhập nền · Thưởng & thu khác dự kiến". Cửa sổ: `months` tháng kể từ đầu tháng của `now`.
+ * → { base, extrasYear, extrasCertain, extrasUnsure, extraMonths, variableMonthly: [{ id, name, label, avg }], text }
+ */
+export function incomeSummary({ now = new Date(), months = 12 } = {}) {
+  const today = todayStr(now), ym0 = today.slice(0, 7);
+  const from = ym0 + '-01', to = monthEndOf(ymAdd(ym0, Math.max(1, months) - 1));
+  const base = incomeBase({ now });
+  let extrasYear = 0, extrasCertain = 0, extrasUnsure = 0;
+  const mset = new Set(), variableMonthly = [];
+  for (const x of incomes()) {
+    if (isBaseIncomeOf(x, { today }) || x.cashflow === false || incomeKindOf(x.incomeKind).noForecast) continue;
+    const c = certaintyOf(x);
+    let n = 0, opt = 0;
+    for (const due of incomeDues(x, from, to)) {
+      const v = expectedAmount(x, due, { now });
+      n += v; opt += expectedAmount(x, due, { scenario: 'lac-quan', now });
+      if (v > 0 && !SCH.isMonthly(x)) mset.add(Number(due.slice(5, 7)));
+    }
+    extrasYear += n;
+    if (c === 'chac-chan') extrasCertain += n;
+    if (c === 'chua-chac') extrasUnsure += opt;
+    if (SCH.isMonthly(x) && n > 0) variableMonthly.push({ id: x.id, name: x.name, label: kindLabel(x), avg: incomeEstimate(x, { now }).value });
+  }
+  const extraMonths = [...mset].sort((a, b) => a - b);
+  const inner = [extraMonths.map((m) => `T${m}`).join(', '), variableMonthly.map((v) => `${v.label} ~${moneyShort(v.avg)}/tháng`).join(', ')].filter(Boolean).join('; ');
+  let text = `Thu nhập nền ~${moneyShort(base)}/tháng`;
+  if (extrasYear > 0) text += ` · Thưởng & thu khác dự kiến ${moneyShort(extrasYear)}/năm${inner ? ` (${inner})` : ''}`;
+  if (extrasUnsure > 0) text += ` · chưa tính ${moneyShort(extrasUnsure)} chưa chắc`;
+  return { base, extrasYear: Math.round(extrasYear), extrasCertain: Math.round(extrasCertain), extrasUnsure: Math.round(extrasUnsure), extraMonths, variableMonthly, text };
+}
+/**
+ * §2.4: khoản thu thêm (không vào ngân sách tháng): đánh dấu extra · khớp nguồn không thuộc nền · gợi ý loại nhóm Thưởng/Đầu tư · hạng mục dau-tu-thu.
+ * Lương khớp nguồn nền, hoặc thu không khớp và không có gợi ý thưởng → thu nền.
+ */
+export function isExtraIncomeTx(t) {
+  if (!isRealIncome(t)) return false;
+  if (t.extra === true) return true;
+  if (t.extra === false) return false;
+  if (t.incomeId) { const x = income(t.incomeId); if (x) return !isBaseIncomeOf(x, { today: t.date }); }
+  if (t.incomeKindHint && KIND_IDS.has(t.incomeKindHint) && ['thuong', 'dau-tu'].includes(incomeKindOf(t.incomeKindHint).group)) return true;
+  return t.categoryId === 'dau-tu-thu';
+}
+/**
+ * Thu nhập tháng ym (§2.5): nền + thu thêm có hạn trong tháng theo kịch bản; đã nhận tách nền/thêm.
+ * → { ym, base, extra, expected, received, receivedBase, receivedExtra, unsure, items: [{ income, id, name, due, amount, base, certainty, unsure, cashflow, status, txId }] }
+ */
+export function monthIncome(ym = todayStr().slice(0, 7), { scenario = 'thuong', now = new Date() } = {}) {
+  const today = todayStr(now), from = ym + '-01', to = monthEndOf(ym);
+  const items = [];
+  for (const x of state.profile.incomes) {
+    if (x.active === false || incomeKindOf(x.incomeKind).noForecast) continue;
+    for (const due of incomeDues(x, from, to)) {
+      const c = certaintyOf(x);
+      items.push({ income: x, id: x.id, name: x.name, due, amount: expectedAmount(x, due, { scenario, now }), estimate: incomeEstimate(x, { due, now }).value,
+        base: isBaseIncomeOf(x, { today }), certainty: c, unsure: c === 'chua-chac', cashflow: x.cashflow !== false, ...dueStatus(x, 'in', due, today) });
+    }
+  }
+  items.sort((a, b) => a.due.localeCompare(b.due));
+  const live = items.filter((i) => i.status !== 'bo-qua' && i.cashflow);
+  const base = live.filter((i) => i.base).reduce((s, i) => s + i.amount, 0);
+  const extra = live.filter((i) => !i.base).reduce((s, i) => s + i.amount, 0);
+  const real = state.transactions.filter((t) => t.date >= from && t.date <= to && isRealIncome(t));
+  const sumA = (a) => a.reduce((s, t) => s + effectiveAmount(t), 0);
+  const receivedExtra = sumA(real.filter(isExtraIncomeTx));
+  const received = sumA(real);
+  return { ym, scenario, base, extra, expected: base + extra, received, receivedBase: received - receivedExtra, receivedExtra,
+    unsure: items.filter((i) => i.unsure && i.status !== 'bo-qua').reduce((s, i) => s + i.estimate, 0), items };
+}
+
+// ---- Thu thêm về: gợi ý chia (§2.4)
+/** Phần của giao dịch thu thêm cần hỏi chia (0 = dưới ngưỡng, cộng vào "Thu thêm tháng này" mà không hỏi). */
+function windfallAmount(t) {
+  const x = t.incomeId ? income(t.incomeId) : null;
+  const amt = effectiveAmount(t);
+  if (!x || !isMonthlyVar(x)) return amt; // thưởng, lãi đáo hạn, cổ tức, lãi đầu tư, thu ngoài kế hoạch: luôn hỏi
+  // thu biến động hằng tháng (kinh doanh, hoa hồng, làm thêm): chỉ hỏi khi phần vượt sàn trong tháng ≥ max(2tr, 10% thu nhập nền)
+  const ym = t.date.slice(0, 7);
+  const monthTx = state.transactions.filter((y) => y.incomeId === x.id && y.date.startsWith(ym) && isRealIncome(y)).sort((a, b) => (a.date + a.createdAt).localeCompare(b.date + b.createdAt));
+  const floor = isBaseIncomeOf(x, { today: t.date }) ? Number(x.amountMin) || 0 : 0;
+  const total = monthTx.reduce((s, y) => s + effectiveAmount(y), 0);
+  const excess = total - (Number(x.amountMin) || 0);
+  if (excess < Math.max(2e6, 0.1 * incomeBase())) return 0;
+  // phần của riêng giao dịch này vượt sàn (giao dịch trước đã lấp sàn trước)
+  let before = 0; for (const y of monthTx) { if (y === t || y.id === t.id) break; before += effectiveAmount(y); }
+  return Math.max(0, Math.min(amt, before + amt - floor));
+}
+/**
+ * Khoản thu thêm chờ chia. status 'pending' (chưa chia; "Để sau" quá 7 ngày cũng hiện lại 1 lần) | 'deferred' | 'done' | 'all'.
+ * ym: chỉ tháng đó; không có ym → 60 ngày gần nhất (tính từ now). → [{ tx, income, amount, suggested }]
+ */
+export function windfalls({ ym, status = 'pending', now = new Date(), suggest = true } = {}) {
+  const today = todayStr(now), lo = addDays(today, -60);
+  const out = [];
+  for (const t of state.transactions) {
+    if (ym ? !t.date.startsWith(ym) : t.date < lo) continue;
+    if (!isExtraIncomeTx(t) || t.input === 'maturity-principal') continue;
+    const al = t.allocation;
+    const st = !al ? 'pending' : al.deferred ? (!al.reminded && al.at && dayDiff(al.at.slice(0, 10), today) >= 7 ? 'pending' : 'deferred') : 'done';
+    if (status !== 'all' && st !== status) continue;
+    const amount = windfallAmount(t);
+    if (!(amount > 0) && st === 'pending') continue;
+    out.push({ tx: t, income: t.incomeId ? income(t.incomeId) : null, amount, status: st, suggested: suggest && st === 'pending' ? suggestAllocation(amount, { now }) : null });
+  }
+  return out.sort((a, b) => b.tx.date.localeCompare(a.tx.date));
+}
+const round100k = (v) => Math.round((Number(v) || 0) / 1e5) * 1e5;
+/**
+ * §2.4: thứ tự gợi ý chia một khoản thu thêm `amount`:
+ *  1. Quỹ khoản lớn: phần `unfunded` của tháng căng trong 3 tháng tới theo kịch bản Thận trọng;
+ *  2. Để tiêu cho vui = round(spendPct% × phần còn lại, 100.000đ) (mặc định 20%, tối đa 50%);
+ *  3. phần còn lại: Quỹ dự phòng (mục tiêu quy-du-phong: còn thiếu) → Nợ lãi ≥ 15%/năm → Mục tiêu ưu tiên 1, 2… → Để dành chung.
+ * → [{ key: 'big-fund'|'spend'|'emergency'|'debt'|'goal'|'account', to, label, amount, targetId, reason }]
+ */
+export function suggestAllocation(amount, { now = new Date(), spendPct = 20 } = {}) {
+  const total = Math.max(0, Math.round(Number(amount) || 0));
+  const out = [];
+  if (!total) return out;
+  let rest = total;
+  // 1. tháng căng (Thận trọng) trong 3 tháng tới
+  let big = 0, bigYm = null;
+  try {
+    const f = forecast12A({ store, now, months: 4, scenario: 'than-trong' });
+    for (const w of f.warnings || []) if (w.unfunded > 0) { big += w.unfunded; bigYm = bigYm || w.ym; }
+  } catch { big = 0; }
+  if (big > 0) {
+    const v = Math.min(big, rest);
+    const fund = state.goals.find((g) => g.status !== 'done' && /khoan lon/.test(fold(g.title)));
+    out.push({ key: 'big-fund', to: fund ? 'goal' : 'account', label: 'Quỹ khoản lớn', amount: v, targetId: fund?.id || savingsAccountId(),
+      reason: `Tháng ${Number(bigYm.slice(5, 7))} có thể thiếu ${moneyShort(big)} nếu thu nhập thấp (kể cả khi thưởng không về).` });
+    rest -= v;
+  }
+  if (rest <= 0) return out;
+  // 2. để tiêu cho vui
+  const pct = Math.min(50, Math.max(0, Number(spendPct) || 0));
+  const spend = Math.min(rest, round100k(rest * pct / 100));
+  if (spend > 0) { out.push({ key: 'spend', to: 'spend', label: 'Để tiêu cho vui', amount: spend, targetId: null, reason: `Tự thưởng một phần (${pct}%), cộng vào tiền có thể tiêu tháng này.` }); rest -= spend; }
+  // 3. dự phòng → nợ lãi cao → mục tiêu theo ưu tiên → để dành chung
+  const active = goals().filter((g) => g.status !== 'done' && g.status !== 'paused' && Number(g.targetAmount) > 0);
+  const missing = (g) => Math.max(0, Math.round(Number(g.targetAmount) - goalSaved(g.id)));
+  for (const g of active.filter((x) => x.type === 'quy-du-phong')) {
+    if (rest <= 0) break;
+    const m = missing(g); if (!m) continue;
+    const v = Math.min(m, rest);
+    out.push({ key: 'emergency', to: 'goal', label: g.title || 'Quỹ dự phòng', amount: v, targetId: g.id, reason: `${g.title || 'Quỹ dự phòng'} còn thiếu ${moneyShort(m)} để đủ mục tiêu.` });
+    rest -= v;
+  }
+  for (const d of debts().filter((x) => x.direction !== 'cho-vay' && Number(x.ratePct) >= 15 && Number(x.balance) > 0).sort((a, b) => Number(b.ratePct) - Number(a.ratePct))) {
+    if (rest <= 0) break;
+    const v = Math.min(Math.round(Number(d.balance)), rest);
+    out.push({ key: 'debt', to: 'debt', label: d.name || 'Trả nợ', amount: v, targetId: d.id, reason: `Nợ lãi ${d.ratePct}%/năm: trả sớm là khoản "lời" chắc nhất.` });
+    rest -= v;
+  }
+  for (const g of active.filter((x) => x.type !== 'quy-du-phong')) {
+    if (rest <= 0) break;
+    const m = missing(g); if (!m) continue;
+    const v = Math.min(m, rest);
+    out.push({ key: 'goal', to: 'goal', label: g.title || 'Mục tiêu', amount: v, targetId: g.id, reason: `${g.title || 'Mục tiêu'} còn thiếu ${moneyShort(m)}.` });
+    rest -= v;
+  }
+  if (rest > 0) out.push({ key: 'account', to: 'account', label: 'Để dành chung', amount: rest, targetId: savingsAccountId(), reason: 'Phần còn lại cất vào ví tiết kiệm.' });
+  return out;
+}
+function savingsAccountId() { return accounts({ kind: 'tiet-kiem' })[0]?.id || accounts().find((a) => !a.spendable)?.id || null; }
+/**
+ * Chia một khoản thu thêm: mỗi phần → giao dịch 'de-danh' (mục tiêu), 'chuyen' (ví tiết kiệm) hoặc 'chi' trả nợ, gắn fromTxId;
+ * phần "Để tiêu" cộng vào spendBoost[tháng] (spendPlan.limit tăng tương ứng). Ghi tx.allocation = { parts, at }.
+ */
+export function allocateWindfall(txId, parts = []) {
+  const t = transaction(txId); if (!t) return [];
+  const ym = t.date.slice(0, 7);
+  const created = [], saved = [];
+  for (const raw of parts || []) {
+    const amt = Math.round(Number(raw?.amount) || 0);
+    if (!(amt > 0)) continue;
+    const to = raw.to || ({ 'big-fund': raw.targetId && goal(raw.targetId) ? 'goal' : 'account', emergency: 'goal' }[raw.key]) || raw.key;
+    const id = raw.id ?? raw.targetId ?? null;
+    const base = { amount: amt, date: t.date, time: null, fromTxId: t.id, input: 'allocation', raw: '' };
+    let tx = null;
+    if (to === 'spend') { state.spendBoost[ym] = (Number(state.spendBoost[ym]) || 0) + amt; }
+    else if (to === 'goal' && goal(id)) {
+      const g = goal(id);
+      const sav = accounts({ kind: 'tiet-kiem' }).find((a) => !(g.linkedAccountIds || []).includes(a.id));
+      tx = addTransaction({ ...base, type: 'de-danh', goalId: g.id, accountId: t.accountId, toAccountId: sav?.id || undefined, note: `${g.title} (chia từ ${t.note || 'khoản thu'})` }, { learn: false });
+    } else if (to === 'debt' && debt(id)) {
+      const d = debt(id);
+      tx = addTransaction({ ...base, type: 'chi', categoryId: 'tra-no', accountId: t.accountId, note: `Trả nợ ${d.name || ''} (chia từ ${t.note || 'khoản thu'})`.replace(/\s+/g, ' '), fixed: true, planned: true, necessity: 'thiet-yeu' }, { learn: false });
+      d.balance = Math.max(0, (Number(d.balance) || 0) - amt); d.balanceDate = t.date;
+    } else {
+      const acc = (id && account(id)) ? id : savingsAccountId();
+      if (acc && acc !== t.accountId) tx = addTransaction({ ...base, type: 'chuyen', categoryId: null, accountId: t.accountId, toAccountId: acc, note: `Để dành (chia từ ${t.note || 'khoản thu'})` }, { learn: false });
+    }
+    if (tx) created.push(tx);
+    saved.push({ to, id, amount: amt, txId: tx?.id || null });
+  }
+  t.allocation = { parts: saved, at: new Date().toISOString() };
+  persist();
+  return created;
+}
+/** "Để sau": giữ tiền trong ví, không cộng vào "có thể tiêu"; nhắc lại 1 lần sau 7 ngày (windfalls). Lần nhắc thứ hai trở đi thì im. */
+export function deferWindfall(txId, { now = new Date() } = {}) {
+  const t = transaction(txId); if (!t) return null;
+  const prev = t.allocation;
+  t.allocation = { deferred: true, at: todayStr(now) + 'T00:00:00.000Z', reminded: !!(prev && prev.deferred) };
+  persist(); return t;
+}
+
+// ---- Lệch dự kiến, quá hạn (§2.1 e, §3.3)
+const PERIOD_WORD = (x) => (x.incomeKind === 'thuong-quy' ? 'quý' : SCH.normalize(x).freq === 'months' && (SCH.normalize(x).months || []).length === 2 ? 'kỳ' : SCH.isMonthly(x) ? 'tháng' : 'năm');
+/**
+ * Giao dịch thu khớp nguồn thưởng/thu theo kỳ mà |thực nhận − ước tính| > 10% → câu hỏi "Các quý sau cũng khoảng 15tr?".
+ * Thu biến động hằng tháng không hỏi (trung bình tự chạy lại). → { income, due, expected, actual, question } | null
+ */
+export function estimateCheck(txOrId) {
+  const t = typeof txOrId === 'string' ? transaction(txOrId) : txOrId;
+  if (!t || !t.incomeId || !isRealIncome(t)) return null;
+  const x = income(t.incomeId); if (!x || isMonthlyVar(x) || SCH.isMonthly(x)) return null;
+  const expected = incomeEstimateOf(x, { ...incCtx(), due: t.incomeDue, transactions: state.transactions.filter((y) => y.id !== t.id) }).value;
+  const actual = effectiveAmount(t);
+  if (!expected || Math.abs(actual - expected) <= expected * 0.1) return null;
+  const K = incomeKindOf(x.incomeKind);
+  return { income: x, due: t.incomeDue, expected, actual,
+    text: `${K.short || K.name} lần này ${moneyShort(actual)}, dự kiến ${moneyShort(expected)}.`, question: `Các ${PERIOD_WORD(x)} sau cũng khoảng ${moneyShort(actual)}?` };
+}
+/** Trả lời "Các quý sau cũng khoảng…?": apply → amount = số mới, estimate = { source:'last' }; không → giữ số cũ (estimate source 'user'). */
+export function reviewEstimate(incomeId, amount, { apply = true } = {}) {
+  const x = income(incomeId); if (!x) return null;
+  const v = Math.round(Number(amount) || 0);
+  if (apply && v > 0) { x.amount = v; x.estimate = { source: 'last', value: v, at: todayStr() }; if (x.basis === 'salary-months') x.basis = 'fixed'; }
+  else x.estimate = { source: 'user', value: Number(x.amount) || 0, at: todayStr() };
+  commit(); return x;
+}
+/** "Lùi 1 tháng": hạn `due` dời sang `newDue` (mặc định cuối tháng sau của due). Dự báo dời tiền theo. */
+export function shiftIncomeDue(incomeId, due, newDue) {
+  const x = income(incomeId); if (!x || !due) return null;
+  const nd = newDue || monthEndOf(ymAdd(due.slice(0, 7), 1));
+  x.shifted = { ...(isObj(x.shifted) ? x.shifted : {}), [due]: nd };
+  persist(); return x;
+}
+/** Nguồn thu quá hạn chưa về: thưởng, cổ tức, trái phiếu qua 30 ngày; còn lại qua 10 ngày (nhìn lại tối đa 120 ngày). → [{ income, due, days }] */
+export function overdueIncomes({ now = new Date() } = {}) {
+  const today = todayStr(now);
+  const out = [];
+  for (const x of incomes()) {
+    const K = incomeKindOf(x.incomeKind);
+    if (K.noForecast || x.cashflow === false) continue;
+    const late = OCCASIONAL_INCOME_KINDS.includes(x.incomeKind) || x.freq === 'once' ? 30 : 10;
+    for (const due of incomeDues(x, addDays(today, -120), addDays(today, -(late + 1)))) {
+      if (handled(x, due) || state.transactions.some((t) => t.incomeId === x.id && t.incomeDue === due)) continue;
+      out.push({ income: x, due, days: dayDiff(due, today) });
+    }
+  }
+  return out.sort((a, b) => a.due.localeCompare(b.due));
+}
+
+// ---- Sổ tiết kiệm → lãi đáo hạn (§3.4)
+const SAVINGS_KIND = 'tien-gui-co-ky-han';
+const r3 = (v) => Math.round(v / 1000) * 1000;
+const addMonthsYmd = (d, k) => { const [y, m, dd] = d.split('-').map(Number); return ymdOf(y, m - 1 + k, dd); };
+/** Ngày đáo hạn = ngày gửi + kỳ hạn (ngày 31 → ngày cuối tháng). */
+export function maturityOf(a) {
+  if (!a || !DATE_RE.test(a.openDate || '') || !(Number(a.termMonths) > 0)) return null;
+  return addMonthsYmd(a.openDate, Number(a.termMonths));
+}
+/** Lãi ước tính (làm tròn nghìn): cuối kỳ = gốc × lãi suất × kỳ hạn/12; lĩnh hằng tháng = gốc × lãi suất / 12. */
+export function savingsInterest(a) {
+  if (!a) return 0;
+  const p = Number(a.value) || 0, r = Number(a.ratePct) || 0, n = Number(a.termMonths) || 0;
+  if (!p || !r) return 0;
+  return a.payout === 'hang-thang' ? r3(p * r / 100 / 12) : r3(p * r / 100 * n / 12);
+}
+/** Tạo/cập nhật MỘT nguồn lãi 'lai-tiet-kiem' gắn sổ (linkedAssetId, autoFromAsset). Sổ thiếu lãi suất/kỳ hạn/ngày gửi → null. */
+export function syncAssetIncome(a, { silent = false } = {}) {
+  if (typeof a === 'string') a = asset(a);
+  if (!a || a.kind !== SAVINGS_KIND) return null;
+  const cur = (a.incomeId && income(a.incomeId)) || state.profile.incomes.find((x) => x.linkedAssetId === a.id) || null;
+  const mat = maturityOf(a);
+  if (!mat || !(Number(a.ratePct) > 0) || a.closed) {
+    if (cur) { if (state.transactions.some((t) => t.incomeId === cur.id)) cur.active = false; else state.profile.incomes = state.profile.incomes.filter((x) => x !== cur); a.incomeId = null; }
+    if (!silent) commit();
+    return null;
+  }
+  a.maturityDate = mat;
+  const term = Number(a.termMonths), day = Number(a.openDate.slice(8, 10)), mm = Number(mat.slice(5, 7));
+  const payout = a.payout === 'hang-thang' ? 'hang-thang' : 'cuoi-ky';
+  const onMat = ['rut-lai', 'tai-tuc-goc-lai', 'rut-het'].includes(a.onMaturity) ? a.onMaturity : 'rut-lai';
+  let sched;
+  if (payout === 'hang-thang') sched = { freq: 'month', interval: 1, day, days: null, month: null, months: null, startDate: addMonthsYmd(a.openDate, 1), endDate: onMat === 'rut-het' ? mat : null };
+  else if (onMat === 'rut-het') sched = { freq: 'once', interval: 1, day, days: null, month: null, months: null, startDate: mat, endDate: null };
+  else if (term % 12 === 0) sched = { freq: 'year', interval: term / 12, day, month: mm, days: null, months: null, startDate: mat, endDate: null };
+  else sched = { freq: 'month', interval: term, day, month: mm, days: null, months: null, startDate: mat, endDate: null };
+  const partial = {
+    ...(cur ? { id: cur.id } : {}), incomeKind: 'lai-tiet-kiem', name: `Lãi sổ ${a.bank || a.name || 'tiết kiệm'}`, amount: savingsInterest(a), variable: false, amountMin: null, amountMax: null,
+    linkedAssetId: a.id, autoFromAsset: true, certainty: 'chac-chan', basis: 'fixed', accountId: a.payoutAccountId || state.settings.defaultAccountId,
+    memberId: a.memberId || cur?.memberId || 'me', cashflow: payout === 'cuoi-ky' && onMat === 'tai-tuc-goc-lai' ? false : true, remindDaysBefore: 7, active: true, ...sched,
+  };
+  const inc = saveIncome(partial, { silent: true });
+  a.incomeId = inc.id;
+  if (!silent) commit();
+  return inc;
+}
+/**
+ * Sổ đến hạn ("Đến hạn rồi, mình làm gì?"): ghi thu lãi (khớp nguồn lãi); 'rut-het' thêm 'chuyen' gốc từ sổ về ví và đóng sổ;
+ * 'tai-tuc-goc-lai' thì value += lãi (không có tiền về ví). Sổ còn chạy: openDate = ngày đáo hạn, tính lại kỳ mới và nguồn lãi.
+ * → { incomeTx, transferTx }
+ */
+export function logMaturity(assetId, { action, interest, date, accountId } = {}) {
+  const a = asset(assetId); if (!a || a.kind !== SAVINGS_KIND) return { incomeTx: null, transferTx: null };
+  const due = a.maturityDate || maturityOf(a);
+  const act = action || a.onMaturity || 'rut-lai';
+  const inc = (a.incomeId && income(a.incomeId)) || null;
+  const lai = Math.round(interest != null ? Number(interest) : savingsInterest(a));
+  const d = date || (due && due < todayStr() ? due : todayStr());
+  const acc = accountId || a.payoutAccountId || state.settings.defaultAccountId;
+  let incomeTx = null, transferTx = null;
+  if (act === 'tai-tuc-goc-lai') {
+    a.value = (Number(a.value) || 0) + lai; a.valueDate = d;
+    if (inc && (!inc.lastLoggedDue || due > inc.lastLoggedDue)) inc.lastLoggedDue = due;
+  } else if (lai > 0) {
+    incomeTx = addTransaction({ type: 'thu', amount: lai, categoryId: 'dau-tu-thu', note: inc?.name || `Lãi sổ ${a.bank || a.name || ''}`.trim(), date: d, time: null, accountId: acc,
+      incomeId: inc?.id || null, incomeDue: inc ? due : null, incomeKindHint: 'lai-tiet-kiem', planned: true, input: 'recurring', raw: '' }, { learn: false });
+  }
+  if (act === 'rut-het') {
+    const principal = Math.round(Number(a.value) || 0);
+    if (principal > 0) transferTx = addTransaction({ type: 'chuyen', amount: principal, categoryId: null, accountId: 'asset:' + a.id, toAccountId: acc, fromAssetId: a.id, note: `Gốc sổ ${a.bank || a.name || ''} về ví`.trim(), date: d, input: 'maturity-principal', raw: '' }, { learn: false });
+    a.closedValue = principal; a.value = 0; a.closed = true; a.valueDate = d;
+    if (inc) inc.active = false;
+  } else if (due) {
+    a.openDate = due; a.maturityDate = maturityOf(a);
+    syncAssetIncome(a, { silent: true });
+    const ni = a.incomeId && income(a.incomeId);
+    if (ni && (!ni.lastLoggedDue || due > ni.lastLoggedDue)) ni.lastLoggedDue = due;
+  }
+  commit();
+  return { incomeTx, transferTx };
+}
+
 // ---------------------------------------------------------------- Lịch: tháng này, lịch năm, nhóm khoản
 const isOutRec = (r) => r && r.type !== 'thu' && r.active !== false;
+/**
+ * Số tiền một hạn của nguồn thu cho monthPlan/calendar (V2 §4.2): kịch bản Thường qua expectedAmount; nguồn 'chua-chac' giữ số ước tính
+ * nhưng gắn cờ unsure (không cộng vào tổng thu); nguồn cashflow:false (gửi tiếp cả gốc lẫn lãi) gắn cashflow:false (không cộng).
+ */
+function incomeItemAmount(x, due, now = new Date()) {
+  const certainty = certaintyOf(x), unsure = certainty === 'chua-chac';
+  const amount = unsure ? incomeEstimateOf(x, { ...incCtx(now), due }).value : expectedAmount(x, due, { now });
+  return { amount, certainty, unsure, cashflow: x.cashflow !== false, base: isBaseIncomeOf(x, { today: todayStr(now) }) };
+}
 /** Trạng thái một hạn của nguồn thu / khoản chi trong tháng (cho monthPlan). */
 function dueStatus(src, kind, due, today) {
   const key = kind === 'in' ? 'incomeId' : 'recurringId', dkey = kind === 'in' ? 'incomeDue' : 'recurringDue';
@@ -1371,8 +1809,8 @@ export function monthPlan(ym = todayStr().slice(0, 7), now = new Date()) {
   const from = ym + '-01', to = monthEndOf(ym);
   const items = [];
   for (const x of state.profile.incomes) {
-    if (x.active === false) continue;
-    for (const due of dueDates(x, from, to)) items.push({ source: x, sourceType: 'income', kind: 'in', name: x.name, due, amount: Number(x.amount) || 0, ...dueStatus(x, 'in', due, today) });
+    if (x.active === false || incomeKindOf(x.incomeKind).noForecast) continue;
+    for (const due of incomeDues(x, from, to)) items.push({ source: x, sourceType: 'income', kind: 'in', name: x.name, due, ...incomeItemAmount(x, due, now), ...dueStatus(x, 'in', due, today) });
   }
   for (const r of state.recurrings) {
     if (!isOutRec(r)) continue;
@@ -1384,7 +1822,7 @@ export function monthPlan(ym = todayStr().slice(0, 7), now = new Date()) {
   const sumA = (a) => a.reduce((s, t) => s + effectiveAmount(t), 0);
   return {
     ym,
-    incomeExpected: items.filter((i) => i.kind === 'in' && i.status !== 'bo-qua').reduce((s, i) => s + i.amount, 0),
+    incomeExpected: items.filter((i) => i.kind === 'in' && i.status !== 'bo-qua' && !i.unsure && i.cashflow !== false).reduce((s, i) => s + i.amount, 0),
     incomeReceived: sumA(real.filter((t) => t.incomeId)),
     incomeUnplanned: sumA(real.filter((t) => !t.incomeId)),
     fixedExpected: items.filter((i) => i.kind === 'out' && i.status !== 'bo-qua').reduce((s, i) => s + i.amount, 0),
@@ -1404,15 +1842,15 @@ export function calendar({ from, months = 12, type } = {}) {
     const ym = ymAdd(ym0, k), a = ym + '-01', b = monthEndOf(ym);
     const items = [];
     for (const x of state.profile.incomes) {
-      if (x.active === false) continue;
-      for (const due of dueDates(x, a, b)) items.push({ source: x, sourceType: 'income', id: x.id, name: x.name, due, amount: Number(x.amount) || 0, kind: 'in', periodic: !SCH.isMonthly(x) });
+      if (x.active === false || incomeKindOf(x.incomeKind).noForecast) continue;
+      for (const due of incomeDues(x, a, b)) items.push({ source: x, sourceType: 'income', id: x.id, name: x.name, due, ...incomeItemAmount(x, due), kind: 'in', periodic: !SCH.isMonthly(x) });
     }
     for (const r of state.recurrings) {
       if (!isOutRec(r)) continue;
       for (const due of dueDates(r, a, b)) items.push({ source: r, sourceType: 'recurring', id: r.id, name: r.name, due, amount: Number(r.amount) || 0, kind: 'out', periodic: !SCH.isMonthly(r) });
     }
     items.sort((p, q) => p.due.localeCompare(q.due) || q.amount - p.amount);
-    const allIn = items.filter((i) => i.kind === 'in').reduce((s, i) => s + i.amount, 0);
+    const allIn = items.filter((i) => i.kind === 'in' && !i.unsure && i.cashflow !== false).reduce((s, i) => s + i.amount, 0);
     const allOut = items.filter((i) => i.kind === 'out').reduce((s, i) => s + i.amount, 0);
     const shown = type === 'chi' ? items.filter((i) => i.kind === 'out') : type === 'thu' ? items.filter((i) => i.kind === 'in') : items;
     out.push({ ym, items: shown, totalIn: type === 'chi' ? 0 : allIn, totalOut: type === 'thu' ? 0 : allOut, heavy: allOut > 0 && allOut > allIn });
@@ -1515,10 +1953,22 @@ export function saveAsset(a) {
   const cur = a.id ? asset(a.id) : null;
   const item = { kind: 'khac', value: 0, valueDate: todayStr(), liquid: false, emergency: false, note: '', ...(cur || {}), ...clone(a) };
   if (!item.id) item.id = 's-' + uid().slice(0, 8);
-  if (cur) Object.assign(cur, item); else state.assets.push(item);
-  persist(); return cur || item;
+  if (item.kind === SAVINGS_KIND) {
+    // sổ tiết kiệm (V2 §3.4): ngày đáo hạn suy ra, nguồn lãi tự sinh
+    for (const [k, v] of Object.entries({ bank: null, ratePct: null, termMonths: null, openDate: null, payout: 'cuoi-ky', onMaturity: 'rut-lai', payoutAccountId: null, incomeId: null, closed: false })) if (item[k] === undefined) item[k] = v;
+    item.maturityDate = maturityOf(item);
+  }
+  const target = cur ? Object.assign(cur, item) : item;
+  if (!cur) state.assets.push(item);
+  if (target.kind === SAVINGS_KIND || target.incomeId) syncAssetIncome(target, { silent: true });
+  commit(); return target;
 }
-export function deleteAsset(id) { state.assets = state.assets.filter((a) => a.id !== id); persist(); }
+export function deleteAsset(id) {
+  const a = asset(id);
+  const inc = a && ((a.incomeId && income(a.incomeId)) || state.profile.incomes.find((x) => x.linkedAssetId === id));
+  if (inc) { if (state.transactions.some((t) => t.incomeId === inc.id)) inc.active = false; else state.profile.incomes = state.profile.incomes.filter((x) => x !== inc); }
+  state.assets = state.assets.filter((x) => x.id !== id); commit();
+}
 export function receivables() {
   const out = [];
   for (const t of state.transactions) {
@@ -1775,7 +2225,11 @@ export function spendPlan(ym = todayStr().slice(0, 7), now = new Date()) {
   const recs = state.recurrings;
   const monthTx = state.transactions.filter((t) => t.date.startsWith(ym));
   const incomeLogged = monthTx.filter(isRealIncome).reduce((a, t) => a + effectiveAmount(t), 0);
-  const base = Math.max(monthlyIncome(), incomeLogged);
+  // V2 §2.5: base = max(thu nhập nền, thu thật trong tháng TRỪ khoản thu thêm); thưởng không vào ngân sách tháng
+  const extraLogged = monthTx.filter(isExtraIncomeTx).reduce((a, t) => a + effectiveAmount(t), 0);
+  const ib = incomeBase({ now });
+  const base = Math.max(ib, incomeLogged - extraLogged);
+  const boost = Math.round(Number(state.spendBoost?.[ym]) || 0);
   const f = activeFormula();
   let limit = 0, source = 'none';
   const total = state.budgets.find((b) => b.scope === 'total' && Number(b.amount) > 0);
@@ -1789,11 +2243,13 @@ export function spendPlan(ym = todayStr().slice(0, 7), now = new Date()) {
       limit = Math.max(0, base - need); source = 'income';
     }
   }
+  // phần thưởng người dùng chủ động chia "Để tiêu" (allocateWindfall)
+  if (boost > 0) { limit += boost; if (source === 'none') source = 'boost'; }
   // chi tiêu thật đã chia đều, theo hạng mục để tìm lý do vượt
   const byCat = {};
   let spent = 0;
   for (const t of spreadCandidates(ym)) {
-    if (!isConsume(t)) continue;
+    if (!isConsume(t) || (t.fromTxId && t.input === 'allocation')) continue; // trả nợ bằng tiền thưởng đã chia: không trừ vào tiền tiêu
     const a = monthShare(t, ym, { recurrings: recs, eff: effectiveAmount });
     if (!a) continue;
     spent += a; byCat[t.categoryId] = (byCat[t.categoryId] || 0) + a;
@@ -1823,7 +2279,7 @@ export function spendPlan(ym = todayStr().slice(0, 7), now = new Date()) {
     if (top) overReason = { categoryId: top[0], amount: Math.round(top[1]) };
   }
   const enoughData = !(base === 0 && monthTx.filter((t) => !NON_FLOW.includes(t.type)).length < 3);
-  return { base, limit, spent, unpaid, room, daysLeft, perDay, over, overReason, source, enoughData, incomeLogged };
+  return { base, limit, spent, unpaid, room, daysLeft, perDay, over, overReason, source, enoughData, incomeLogged, incomeBase: ib, extraLogged, boost };
 }
 export function checkLimit(tx) {
   if (!tx || tx.type !== 'chi') return null;
@@ -1956,5 +2412,9 @@ export const store = {
   // nhiều nguồn thu, lịch riêng từng khoản (INCOME_SCHEDULE_SPEC §5.5)
   incomes, income, incomeName, saveIncome, deleteIncome, logIncome, skipIncome, matchIncomeDue, incomeMatchCandidates, incomeFromTx,
   monthPlan, calendar, recurringGroups, splitRecurring, suggestSplits, dismissSplit, duplicateRecurring,
+  // thu nhập V2: nền, kịch bản, thu thêm, sổ tiết kiệm (INCOME_V2_CB_SPEC §4.2)
+  incomeBase, isBaseIncome, expectedAmount, incomeEstimate, incomeSummary, monthIncome, isExtraIncomeTx,
+  windfalls, suggestAllocation, allocateWindfall, deferWindfall, estimateCheck, reviewEstimate, shiftIncomeDue, overdueIncomes,
+  savingsInterest, maturityOf, syncAssetIncome, logMaturity,
 };
 export default store;
