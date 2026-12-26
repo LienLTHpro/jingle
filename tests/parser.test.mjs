@@ -370,5 +370,38 @@ check('"10 000 000" là 10 triệu; "2 700k" vẫn là 700k (không gộp khi c�
 check('số rất dài (bị coi là số tài khoản) không thành ghi chú', () => {
   assert.equal(parseEntry('1000000000', { now: NOW }).note, '');
 });
+/* ---------- Thu nhập V2 (INCOME_V2_CB_SPEC §3.3, AC-V10) ---------- */
+const v2 = (text, exp) => check(`V2: parseEntry("${text}")`, () => {
+  const r = parseEntry(text, { now: new Date(2027, 2, 31, 10, 0), members: MI });
+  for (const [k, v] of Object.entries(exp)) assert.deepEqual(r[k], v, `${k}: nhận ${JSON.stringify(r[k])}, cần ${JSON.stringify(v)}\n   kết quả: ${JSON.stringify(r)}`);
+});
+v2('nhận thưởng quý 15 triệu', { type: 'thu', amount: 15000000, categoryId: 'luong', incomeKindHint: 'thuong-quy', ticker: null });
+v2('lương tháng 13 của chồng 20 triệu', { type: 'thu', amount: 20000000, incomeKindHint: 'luong-13', forWho: 'h' });
+v2('thưởng Tết 25 triệu', { type: 'thu', amount: 25000000, incomeKindHint: 'thuong-tet' });
+v2('hoa hồng tháng này 7 triệu', { type: 'thu', amount: 7000000, incomeKindHint: 'hoa-hong' });
+v2('tiền lời bán hàng online 4 triệu', { type: 'thu', amount: 4000000, incomeKindHint: 'kinh-doanh' });
+v2('lợi nhuận shop 4tr', { type: 'thu', amount: 4000000, incomeKindHint: 'kinh-doanh' });
+v2('lãi tiết kiệm 2tr3', { type: 'thu', amount: 2300000, categoryId: 'dau-tu-thu', incomeKindHint: 'lai-tiet-kiem' });
+v2('cổ tức FPT 1tr2', { type: 'thu', amount: 1200000, categoryId: 'dau-tu-thu', incomeKindHint: 'co-tuc', ticker: 'FPT' });
+v2('bán cổ phiếu lãi 5 triệu', { type: 'thu', amount: 5000000, incomeKindHint: 'lai-dau-tu', needsSplit: false });
+v2('chốt lời coin 3 triệu', { type: 'thu', amount: 3000000, incomeKindHint: 'lai-dau-tu', needsSplit: false });
+v2('bán cổ phiếu được 50 triệu', { type: 'thu', amount: 50000000, incomeKindHint: 'lai-dau-tu', needsSplit: true });
+v2('bán cổ phiếu lỗ 2 triệu', { type: null, amount: 2000000, loss: true, categoryId: null });
+v2('sổ tiết kiệm đáo hạn 512 triệu', { type: 'chuyen', amount: 512000000, incomeKindHint: 'lai-tiet-kiem', principal: null, categoryId: null, missing: [] });
+v2('tất toán sổ 512tr', { type: 'chuyen', amount: 512000000, incomeKindHint: 'lai-tiet-kiem', principal: null });
+// thêm: các loại thưởng, không dấu, không làm lệch câu cũ
+v2('thưởng nửa năm 30tr', { type: 'thu', incomeKindHint: 'thuong-nua-nam' });
+v2('thưởng KPI 40 triệu', { type: 'thu', incomeKindHint: 'thuong-kpi' });
+v2('thưởng dự án 10tr', { type: 'thu', incomeKindHint: 'thuong-du-an' });
+v2('thưởng doanh số 3tr', { type: 'thu', incomeKindHint: 'hoa-hong' });
+v2('nhan thuong quy 15 trieu', { type: 'thu', amount: 15000000, incomeKindHint: 'thuong-quy' });
+v2('so tiet kiem dao han 512 trieu', { type: 'chuyen', amount: 512000000 });
+v2('cổ tức của VNM 3 triệu', { ticker: 'VNM', incomeKindHint: 'co-tuc' });
+v2('nhận lương 25 triệu', { type: 'thu', incomeKindHint: null });
+v2('trả lãi ngân hàng 3 triệu', { type: 'chi', incomeKindHint: null });
+v2('tự thưởng đi spa 800k', { incomeKindHint: null });
+v2('rút tiết kiệm 10 triệu', { type: null, incomeKindHint: null });
+v2('ăn phở 45k', { type: 'chi', incomeKindHint: null, loss: false, needsSplit: false });
+
 console.log(`\nParser: ${pass} đạt, ${fail} trượt (tổng ${pass + fail})`);
 process.exit(fail ? 1 : 0);

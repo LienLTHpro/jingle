@@ -1099,6 +1099,57 @@ const PARENT_GIVE_RE = /(^|\s)(bieu|gui|dua|phung duong|cho)(?=\s|$)/;
 const NOT_PARENT_GIVE_RE = /(^|\s)(qua|mung|sinh nhat|li xi|mua|thuoc|kham|vien phi)(?=\s|$)/;
 
 /* ------------------------------------------------------------------ */
+/* Thu nhập V2 (INCOME_V2_CB_SPEC §3.3): loại thu, mã cổ phiếu, đáo hạn */
+/* ------------------------------------------------------------------ */
+
+const anyPhrase = (F, R, list) => list.some((p) => findPhrase(F, R, p).length > 0);
+// "quý" (không nhầm "quỹ" khi câu có dấu)
+const hasQuarter = (F, R) => findPhrase(F, R, 'quý').some((h) => !STRICT || R.slice(h.s, h.e).toLowerCase() === 'quý');
+const INVEST_SELL = ['bán cổ phiếu', 'bán chứng khoán', 'bán cp', 'bán coin', 'bán bitcoin', 'bán vàng', 'bán chứng chỉ quỹ',
+  'chốt lời', 'chốt lãi', 'lãi chứng khoán', 'lời chứng khoán', 'lãi cổ phiếu', 'lời cổ phiếu', 'lãi coin', 'lời coin', 'cắt lỗ', 'chốt lỗ'];
+const INVEST_WORDS = ['cổ phiếu', 'chứng khoán', 'cp', 'coin', 'bitcoin', 'crypto', 'chứng chỉ quỹ'];
+const MATURITY = ['đáo hạn', 'tất toán', 'rút sổ', 'tất toán sổ'];
+
+/**
+ * Loại khoản thu từ chữ (đã che số tiền/ngày). Trả { kind, ticker?, needsSplit?, loss?, maturity? } hoặc null.
+ * Không đổi cách chấm thu/chi; hàm chính dùng kết quả để chỉnh loại cho vài trường hợp đặc biệt.
+ */
+function incomeKindHintOf(F, R) {
+  const P = (list) => anyPhrase(F, R, Array.isArray(list) ? list : [list]);
+  const isSell = P(INVEST_SELL) || (P(INVEST_WORDS) && P(['bán', 'chốt']));
+  // lỗ đầu tư: không phải chi tiêu
+  if ((isSell || P(INVEST_WORDS)) && P(['lỗ', 'cắt lỗ', 'chốt lỗ', 'bị lỗ'])) return { kind: 'lai-dau-tu', loss: true };
+  // sổ tiết kiệm đáo hạn/tất toán: gốc là tiền chuyển về ví, chỉ phần lãi là thu
+  if (P(MATURITY)) return { kind: 'lai-tiet-kiem', maturity: true };
+  if (isSell) return { kind: 'lai-dau-tu', needsSplit: !P(['lãi', 'lời', 'chốt lời', 'chốt lãi', 'tiền lãi', 'tiền lời']) };
+  const ct = findPhrase(F, R, 'cổ tức');
+  if (ct.length) {
+    // mã 2–4 chữ in hoa ngay sau: "cổ tức FPT", "cổ tức của VNM"
+    const m = /^\s+(?:(?:của|cua|từ|tu|mã|ma)\s+)?([A-Z][A-Z0-9]{1,3})(?![A-Za-z0-9À-ỹ])/.exec(R.slice(ct[0].e));
+    return { kind: 'co-tuc', ticker: m ? m[1] : null };
+  }
+  if (P(['lãi tiết kiệm', 'lãi sổ', 'lãi sổ tiết kiệm', 'tiền lãi ngân hàng', 'lãi ngân hàng', 'lãi gửi', 'lãi tiền gửi', 'lãi gửi tiết kiệm'])) return { kind: 'lai-tiet-kiem' };
+  if (P(['lãi trái phiếu', 'coupon trái phiếu', 'trái phiếu'])) return { kind: 'trai-phieu' };
+  if (P(['tháng 13', 'lương 13', 'lương tháng mười ba', 'tháng mười ba'])) return { kind: 'luong-13' };
+  if (P(['thưởng tết', 'tiền thưởng tết'])) return { kind: 'thuong-tet' };
+  const bonus = P(['thưởng', 'tiền thưởng']);
+  if (P(['hoa hồng', 'thưởng doanh số', 'thưởng doanh thu', 'tiền hoa hồng'])) return { kind: 'hoa-hong' };
+  if (bonus && P(['dự án', 'nghiệm thu'])) return { kind: 'thuong-du-an' };
+  if (bonus && P(['nửa năm', '6 tháng', 'sáu tháng', 'giữa năm'])) return { kind: 'thuong-nua-nam' };
+  if (bonus && hasQuarter(F, R)) return { kind: 'thuong-quy' };
+  if (P(['kpi', 'thưởng hiệu suất', 'thưởng năm', 'thưởng cuối năm', 'hiệu suất'])) return { kind: 'thuong-kpi' };
+  if (P(['lợi nhuận', 'tiền lời', 'lãi bán hàng', 'lời bán hàng', 'lãi kinh doanh', 'lợi nhuận kinh doanh'])) return { kind: 'kinh-doanh' };
+  if (bonus) return { kind: 'thuong' };
+  return null;
+}
+// Hạng mục hợp với từng loại thu (khi hạng mục đang chọn không cùng nhóm)
+const HINT_CATEGORY = {
+  'lai-dau-tu': 'dau-tu-thu', 'co-tuc': 'dau-tu-thu', 'lai-tiet-kiem': 'dau-tu-thu', 'trai-phieu': 'dau-tu-thu',
+  'hoa-hong': 'thu-them', 'kinh-doanh': 'thu-them',
+  'luong-13': 'luong', 'thuong-tet': 'luong', 'thuong-quy': 'luong', 'thuong-nua-nam': 'luong', 'thuong-kpi': 'luong', 'thuong-du-an': 'luong', thuong: 'luong',
+};
+
+/* ------------------------------------------------------------------ */
 /* Hàm chính                                                            */
 /* ------------------------------------------------------------------ */
 
@@ -1232,14 +1283,37 @@ export function parseEntry(text, opts = {}) {
     categoryId = 'phung-duong';
   }
 
+  // Thu nhập V2 (§3.3): loại thu, mã cổ phiếu, lỗ đầu tư, đáo hạn sổ
+  let incomeKindHint = null, ticker = null, needsSplit = false, loss = false, principal;
+  const ih = (amt && amt.sign === '-') || (mood && mood.value === 'tu-thuong') ? null : incomeKindHintOf(TF, R);
+  if (ih && ih.loss) {
+    // "bán cổ phiếu lỗ 2 triệu": không phải thu, không phải chi
+    type = null; categoryId = null; loss = true; incomeKindHint = 'lai-dau-tu'; typeGuessed = false;
+  } else if (ih && ih.maturity) {
+    // "sổ tiết kiệm đáo hạn 512 triệu": gốc là tiền chuyển về ví; phần lãi tách ở thẻ xác nhận
+    type = 'chuyen'; categoryId = null; incomeKindHint = 'lai-tiet-kiem'; principal = null; typeGuessed = false;
+  } else if (ih) {
+    const strongInvest = ['lai-dau-tu', 'co-tuc', 'lai-tiet-kiem', 'trai-phieu'].includes(ih.kind);
+    // chữ đầu tư rõ ràng ("chốt lời coin") mà bị đoán là chi do tín hiệu yếu → thu
+    if (strongInvest && type !== 'thu' && !(amt && amt.sign) && !giver && cues.chi < 3) { type = 'thu'; typeGuessed = false; categoryId = null; }
+    if (type === 'thu') {
+      incomeKindHint = ih.kind;
+      ticker = ih.ticker || null;
+      needsSplit = !!ih.needsSplit;
+      const want = HINT_CATEGORY[ih.kind];
+      const isBonus = want === 'luong';
+      if (want && catOK(want) && (!categoryId || (!isBonus && categoryId !== want) || (isBonus && !['luong', 'thu-them'].includes(categoryId)))) categoryId = want;
+    }
+  }
+
   // Ghi chú, mục đích
   const note = buildNote(R, F, regionS, regionE, holes);
   const purpose = extractPurpose(note);
 
   const missing = [];
   if (amount === null) missing.push('amount');
-  if (!type) missing.push('type');
-  if (!categoryId) missing.push('category');
+  if (!type && !loss) missing.push('type');
+  if (!categoryId && type !== 'chuyen' && !loss) missing.push('category');
   const spreadHint = type === 'chi' ? spreadHintOf(TF, R, repeat) : null;
 
   let confidence = 0.1;
@@ -1263,7 +1337,10 @@ export function parseEntry(text, opts = {}) {
     necessityHint, planned: necessityHint ? false : plan ? plan.value : null, mood: mood ? mood.value : null,
     split: spl ? spl.split : null, accountHint: acc ? acc.value : null, goalId: gl.goalId,
     // hạng mục khả dĩ theo điểm (để thẻ xác nhận gợi ý 3 hạng mục tiếp theo)
-    categoryCandidates: (type === 'de-danh' ? [] : scored.filter((x) => !type || x.cat.kind === type).sort((a, b) => b.score - a.score).map((x) => x.cat.id)).slice(0, 4),
+    // --- thu nhập V2 (INCOME_V2_CB_SPEC §3.3)
+    incomeKindHint, ticker, needsSplit, loss,
+    ...(principal !== undefined ? { principal } : {}),
+    categoryCandidates: (type === 'de-danh' || type === 'chuyen' || loss ? [] :scored.filter((x) => !type || x.cat.kind === type).sort((a, b) => b.score - a.score).map((x) => x.cat.id)).slice(0, 4),
   };
   if (amt && amt.foreign) out.foreignCurrency = amt.foreign; // ngoại tệ: chưa quy đổi, UI hỏi lại
   return out;
