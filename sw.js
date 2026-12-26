@@ -1,6 +1,6 @@
 // Service worker Jingle — offline-first cho khung app.
 // Đổi VERSION mỗi lần phát hành để máy người dùng tải bản mới và xóa cache cũ.
-const VERSION = 'jingle-v2.1.1';
+const VERSION = 'jingle-v2.2.0';
 const SHELL_CACHE = `${VERSION}-shell`;
 const RUNTIME_CACHE = `${VERSION}-runtime`;
 const FONT_CACHE = 'jingle-fonts-v1';   // font ít đổi, giữ qua các phiên bản
@@ -33,6 +33,7 @@ const SHELL = [
   './js/goals.js',
   './js/io.js',
   './js/lock.js',
+  './js/money-input.js',
   './js/ocr.js',
   './js/parser.js',
   './js/store.js',
@@ -42,6 +43,7 @@ const SHELL = [
   './js/views/accounts.js',
   './js/views/budgets.js',
   './js/views/capture.js',
+  './js/views/category-editor.js',
   './js/views/data.js',
   './js/views/formulas.js',
   './js/views/goal-list.js',
