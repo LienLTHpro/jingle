@@ -371,7 +371,7 @@ check('fixture state-v2.json nạp được bằng importJSON', () => {
  * Đợt sửa 2.1 (docs/qa/ACCEPTANCE.md) — hợp đồng H1–H5, NT-04…10, 13, 24–26
  * ====================================================================== */
 const P = await import('../js/data/presets.js');
-const { ImportError, _reload } = await import('../js/store.js');
+const { ImportError, _reload, migrateV1: migrateV1Fn } = await import('../js/store.js');
 const bus = new EventTarget();
 globalThis.dispatchEvent = bus.dispatchEvent.bind(bus);
 globalThis.addEventListener = bus.addEventListener.bind(bus);
@@ -731,6 +731,216 @@ check('2.2: reorderCategories đổi thứ tự trong một loại, loại khác
   assert.deepEqual(store.categories('thu').map((c) => c.id), thuBefore);
   store.importJSON(store.exportJSON());
   assert.equal(store.categories('chi')[0].id, 'mua-sam', 'giữ thứ tự sau khi nạp lại');
+});
+
+/* ======================================================================
+ * Nhiều nguồn thu, lịch đóng riêng từng khoản (docs/ba/INCOME_SCHEDULE_SPEC.md) — Gói A
+ * ====================================================================== */
+const FXI = readFileSync(new URL('./fixtures/state-income.json', import.meta.url), 'utf8');
+const D27 = new Date(2027, 0, 1, 9);
+check('AC-I3: monthlyIncome tính đều 48.750.000, regular 45.000.000; settings.monthlyIncome mirror', () => {
+  store.importJSON(FXI);
+  assert.equal(store.monthlyIncome(), 48750000); assert.equal(store.monthlyIncome({ mode: 'regular' }), 45000000);
+  assert.equal(store.settings().monthlyIncome, 48750000);
+  // dựng bằng saveIncome: thưởng 45tr mặc định "Theo tháng: [1]"
+  store.importJSON(MIN());
+  store.saveIncome({ incomeKind: 'luong', amount: 25e6 });
+  store.saveIncome({ incomeKind: 'luong', amount: 20e6, memberId: 'me', day: 10 });
+  const t = store.saveIncome({ incomeKind: 'thuong', amount: 45e6 });
+  assert.equal(t.freq, 'months'); assert.deepEqual(t.months, [1]); assert.equal(t.kind, 'luong'); assert.equal(t.categoryId, 'luong'); assert.equal(t.variable, true);
+  assert.equal(store.monthlyIncome(), 48750000); assert.equal(store.monthlyIncome({ mode: 'regular' }), 45000000);
+  assert.equal(store.incomes()[0].name, 'Lương của tôi'); assert.equal(store.incomes()[0].day, 5);
+});
+check('saveIncome: tên tự sinh theo người nhận; đổi loại thì đổi hạng mục mặc định; deleteIncome có giao dịch → tắt', () => {
+  store.importJSON(MIN({ members: [{ id: 'me', name: 'Li', relation: 'ban-than', isSelf: true }, { id: 'h', name: 'anh Tuấn', relation: 'vo-chong' }] }));
+  const a = store.saveIncome({ incomeKind: 'luong', memberId: 'h', amount: 20e6, day: 10 });
+  assert.equal(a.name, 'Lương của anh Tuấn'); assert.equal(a.memberId, 'h');
+  const b = store.saveIncome({ incomeKind: 'lam-them', amount: 3e6 });
+  assert.equal(b.categoryId, 'thu-them'); assert.equal(b.kind, 'thu-them'); assert.equal(b.day, 20);
+  store.saveIncome({ id: b.id, incomeKind: 'lai-co-tuc' });
+  assert.equal(store.income(b.id).categoryId, 'dau-tu-thu');
+  store.logIncome(a.id, { due: '2026-12-10', date: '2026-12-10' });
+  store.deleteIncome(a.id); assert.equal(store.income(a.id).active, false); assert.equal(store.incomes().length, 1);
+  store.deleteIncome(b.id); assert.equal(store.income(b.id), null);
+});
+check('AC-I5: lương anh Tuấn 20tr ngày 9/1 vào ví anh Tuấn → khớp kỳ 10/1, không khớp lương chị Li; xoá → lastLoggedDue trở lại', () => {
+  store.importJSON(FXI);
+  const before = store.income('i-tuan').lastLoggedDue;
+  const t = store.addTransaction({ type: 'thu', amount: 20e6, categoryId: 'luong', note: 'Nhận lương', date: '2027-01-09', accountId: 'tk-tuan' });
+  assert.equal(t.incomeId, 'i-tuan'); assert.equal(t.incomeDue, '2027-01-10');
+  assert.equal(store.income('i-tuan').lastLoggedDue, '2027-01-10'); assert.equal(store.income('i-li').lastLoggedDue, null);
+  assert.deepEqual(store.matchIncomeDue({ type: 'thu', amount: 25e6, categoryId: 'luong', date: '2027-01-05', accountId: 'ngan-hang' }).income.id, 'i-li');
+  store.deleteTransaction(t.id);
+  assert.equal(store.income('i-tuan').lastLoggedDue, before);
+});
+check('AC-I6: hai nguồn cùng 20tr, cùng ngày, cùng ví → không tự khớp, có danh sách để hỏi "Lương của ai?"', () => {
+  store.importJSON(MIN({ members: [{ id: 'me', name: 'Li', relation: 'ban-than', isSelf: true }, { id: 'h', name: 'anh Tuấn', relation: 'vo-chong' }],
+    profile: { incomes: [{ id: 'a', amount: 20e6, day: 10, memberId: 'me', accountId: 'ngan-hang', startDate: '2026-01-01' }, { id: 'b', amount: 20e6, day: 10, memberId: 'h', accountId: 'ngan-hang', startDate: '2026-01-01' }] } }));
+  const d = { type: 'thu', amount: 20e6, categoryId: 'luong', date: '2026-12-09', accountId: 'ngan-hang' };
+  assert.equal(store.matchIncomeDue(d), null);
+  assert.deepEqual(store.incomeMatchCandidates(d).map((c) => c.income.id).sort(), ['a', 'b']);
+  const t = store.addTransaction({ ...d, note: 'Lương về' });
+  assert.equal(t.incomeId || null, null);
+  // nói rõ người nhận (parser giữ forWho cho khoản thu) → phân biệt được
+  assert.equal(store.matchIncomeDue({ ...d, forWho: 'h' }).income.id, 'b');
+});
+check('AC-I16: migrate dữ liệu cũ (nguồn thu đơn, Recurring thu, bảo hiểm Hồ sơ) và chạy lần 2 không đổi gì', () => {
+  const OLD = MIN({
+    profile: {
+      incomes: [{ amount: 25e6, day: 5 }],
+      insurances: [{ id: 'ins1', name: 'Nhân thọ', kind: 'nhan-tho', memberIds: ['me'], premium: 12e6, freq: 'year', renewDate: '2027-03-20', coverage: 5e8, recurringId: 'r-ins' },
+        { id: 'ins2', name: 'BH xe', kind: 'xe', memberIds: [], premium: 1e6, freq: 'year', renewDate: null, coverage: null, recurringId: null }],
+    },
+    recurrings: [{ id: 'r-ins', name: 'Bảo hiểm nhân thọ', type: 'chi', kind: 'insurance', amount: 12e6, categoryId: 'bao-hiem', freq: 'year', month: 3, day: 20, startDate: '2026-01-01' },
+      { id: 'r-luong', name: 'Lương', type: 'thu', kind: 'income', amount: 10e6, categoryId: 'luong', freq: 'month', day: 10, startDate: '2026-01-01', lastLoggedDue: '2026-12-10', skipped: ['2026-11-10'] },
+      { id: 'r-nha', name: 'Tiền nhà', type: 'chi', kind: 'bill', amount: 6e6, categoryId: 'nha-cua', freq: 'month', day: 5, startDate: '2026-01-01' }],
+    transactions: [{ id: 't1', type: 'thu', amount: 10e6, categoryId: 'luong', note: 'Lương', date: '2026-12-10', recurringId: 'r-luong', recurringDue: '2026-12-10' }],
+  });
+  store.importJSON(OLD);
+  const inc = store.incomes();
+  assert.equal(inc.length, 2);
+  const i0 = inc.find((x) => x.amount === 25e6);
+  assert.equal(i0.freq, 'month'); assert.equal(i0.memberId, 'me'); assert.equal(i0.day, 5); assert.equal(i0.incomeKind, 'luong'); assert.equal(i0.type, 'thu'); assert.ok(i0.id); assert.ok(i0.startDate);
+  const il = store.income('r-luong');
+  assert.equal(il.lastLoggedDue, '2026-12-10'); assert.deepEqual(il.skipped, ['2026-11-10']); assert.equal(il.day, 10);
+  assert.equal(store.recurring('r-luong'), null);
+  assert.equal(store.transaction('t1').incomeId, 'r-luong'); assert.equal(store.transaction('t1').incomeDue, '2026-12-10'); assert.equal(store.transaction('t1').recurringId, 'r-luong');
+  const insR = store.recurrings({ kind: 'insurance' });
+  assert.equal(insR.length, 2); assert.deepEqual(store.profile().insurances, []);
+  assert.deepEqual(store.recurring('r-ins').insuredIds, ['me']); assert.equal(store.recurring('r-ins').coverage, 5e8); assert.equal(store.recurring('r-ins').insKind, 'nhan-tho');
+  const xe = insR.find((r) => r.id !== 'r-ins');
+  assert.equal(xe.name, 'BH xe'); assert.equal(xe.day, null); assert.equal(xe.autoLog, 'off'); assert.equal(xe.templateId, 'bao-hiem');
+  assert.equal(store.recurring('r-ins').templateId, 'bao-hiem'); assert.equal(store.recurring('r-nha').templateId, 'tien-nha');
+  assert.ok(store.meta().migrations.includes('income-schedule-1'));
+  assert.equal(store.monthlyIncome(), 35e6);
+  // lần 2: nạp lại bản đã migrate → không đổi gì
+  const canon = (v) => (Array.isArray(v) ? v.map(canon) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, canon(v[k])])) : v);
+  const snap = (x) => JSON.stringify(canon({ i: x.profile.incomes, r: x.recurrings, t: x.transactions, ins: x.profile.insurances }));
+  const once = snap(JSON.parse(store.exportJSON()));
+  store.importJSON(store.exportJSON());
+  assert.equal(snap(JSON.parse(store.exportJSON())), once);
+  _reload();
+  assert.equal(snap(JSON.parse(store.exportJSON())), once);
+});
+check('AC-I16: v1 có thu nhập → 1 nguồn thu hằng tháng, giữ jingle:v2', () => {
+  const v1 = migrateV1Fn({ settings: { monthlyIncome: 18e6, name: 'X' }, transactions: [] });
+  assert.equal(v1.profile.incomes.length, 1); assert.equal(v1.profile.incomes[0].amount, 18e6);
+  store.importJSON(JSON.stringify(v1));
+  assert.equal(store.incomes()[0].freq, 'month'); assert.equal(store.monthlyIncome(), 18e6);
+  assert.ok(localStorage.getItem('jingle:v2'));
+});
+check('repeat + khoản thu → tạo nguồn thu (không tạo Recurring thu); saveRecurring type thu → nguồn thu', () => {
+  store.importJSON(MIN());
+  const n = store.recurrings().length;
+  const t = store.addTransaction({ type: 'thu', amount: 3e6, categoryId: 'thu-them', note: 'Dạy thêm', repeat: { freq: 'month', day: 20 }, date: '2026-12-20' });
+  assert.equal(store.recurrings().length, n);
+  const inc = store.income(t.incomeId);
+  assert.equal(inc.name, 'Dạy thêm'); assert.equal(inc.day, 20); assert.equal(inc.incomeKind, 'lam-them'); assert.equal(t.incomeDue, '2026-12-20'); assert.equal(inc.lastLoggedDue, '2026-12-20');
+  const x = store.saveRecurring({ type: 'thu', name: 'Cho thuê phòng', amount: 4e6, categoryId: 'thu-them', freq: 'month', day: 1 });
+  assert.equal(store.recurrings().length, n); assert.equal(store.income(x.id).type, 'thu');
+});
+check('AC-I18: Bảo hiểm 12tr duy nhất, nhà 3 người → gợi ý tách; tách 3 giữ id + giao dịch; "Chỉ 1 hợp đồng" → không hiện lại', () => {
+  const ST = () => MIN({
+    members: [{ id: 'me', name: 'Li', relation: 'ban-than', isSelf: true }, { id: 'h', name: 'Tuấn', relation: 'vo-chong' }, { id: 'c', name: 'Uyên', relation: 'con' }],
+    recurrings: [{ id: 'r-bh', name: 'Bảo hiểm', type: 'chi', kind: 'insurance', amount: 12e6, categoryId: 'bao-hiem', freq: 'year', month: 8, day: 15, startDate: '2026-01-01', lastLoggedDue: '2026-08-15' }],
+    transactions: [{ id: 'tb', type: 'chi', amount: 12e6, categoryId: 'bao-hiem', note: 'Bảo hiểm', date: '2026-08-15', recurringId: 'r-bh', recurringDue: '2026-08-15' }],
+  });
+  store.importJSON(ST());
+  assert.deepEqual(store.suggestSplits().map((x) => x.recurringId), ['r-bh']);
+  const parts = store.splitRecurring('r-bh', 3);
+  assert.equal(parts.length, 3); assert.equal(parts[0].id, 'r-bh'); assert.equal(parts[0].lastLoggedDue, '2026-08-15');
+  assert.deepEqual(parts.slice(1).map((r) => [r.name, r.amount, r.freq, r.month, r.day, r.templateId]), [['Bảo hiểm 2', 0, 'year', 8, 15, 'bao-hiem'], ['Bảo hiểm 3', 0, 'year', 8, 15, 'bao-hiem']]);
+  assert.equal(store.transaction('tb').recurringId, 'r-bh');
+  assert.equal(store.recurrings({ kind: 'insurance' }).length, 3);
+  assert.deepEqual(store.suggestSplits(), []);
+  store.importJSON(ST());
+  store.dismissSplit('r-bh');
+  assert.deepEqual(store.suggestSplits(), []);
+});
+check('AC-I19: bảo hiểm chỉ còn một nơi — sửa phí là sửa Recurring; saveProfile({insurances}) kiểu cũ → Recurring', () => {
+  store.importJSON(FXI);
+  store.saveRecurring({ id: 'r-pru', amount: 19e6 });
+  assert.equal(store.recurring('r-pru').amount, 19e6); assert.deepEqual(store.profile().insurances, []);
+  const n = store.recurrings({ kind: 'insurance' }).length;
+  store.saveProfile({ insurances: [{ id: 'x1', name: 'BH nhà', kind: 'nha', memberIds: ['me'], premium: 2e6, freq: 'year', renewDate: '2027-05-01', recurringId: null }] });
+  assert.equal(store.recurrings({ kind: 'insurance' }).length, n + 1); assert.deepEqual(store.profile().insurances, []);
+  assert.equal(store.profileCompletion().items.find((i) => i.key === 'insurance').done, true);
+});
+check('AC-I10: nhóm "Bảo hiểm · 5 hợp đồng · ~4,9tr/tháng", dải 12 ô T1, T4, T7, T8, T10, T11', () => {
+  store.importJSON(FXI);
+  const g = store.recurringGroups({ now: D27 }).find((x) => x.templateId === 'bao-hiem');
+  assert.equal(g.count, 5); assert.equal(g.unit, 'hợp đồng'); assert.equal(g.monthly, 4916667);
+  assert.deepEqual(g.strip.filter((c) => c.amount).map((c) => [c.month, c.amount / 1e6]), [[1, 3], [4, 3], [7, 3], [8, 39], [10, 3], [11, 8]]);
+  assert.equal(g.nextDue, '2027-01-15');
+  const t = store.recurringGroups({ type: 'thu' });
+  assert.deepEqual(t.map((x) => [x.memberId, x.count]), [['me', 2], ['h', 2]]);
+});
+check('AC-I7 (lõi): 5 hợp đồng templateId bao-hiem, lịch riêng → 5 Recurring trong một nhóm; duplicateRecurring giữ lịch', () => {
+  store.importJSON(MIN());
+  const days = [[8, 15], [8, 20], [8, 5], [1, 15], [11, 10]];
+  days.forEach(([m, d], i) => store.saveRecurring({ name: `Bảo hiểm ${i + 1}`, templateId: 'bao-hiem', kind: 'insurance', categoryId: 'bao-hiem', amount: 1e6, freq: 'year', month: m, day: d, startDate: '2026-01-01' }));
+  const g = store.recurringGroups().find((x) => x.templateId === 'bao-hiem');
+  assert.equal(g.count, 5);
+  assert.equal(new Set(g.items.map((r) => `${r.month}/${r.day}`)).size, 5);
+  const c = store.duplicateRecurring(g.items[0].id, { name: 'Bảo hiểm 6', amount: 0 });
+  assert.equal(c.templateId, 'bao-hiem'); assert.equal(c.month, 8); assert.equal(c.day, 15); assert.equal(c.amount, 0); assert.notEqual(c.id, g.items[0].id);
+});
+check('AC-I14: calendar 12 tháng đúng lịch năm 4.7; tháng 8 heavy', () => {
+  store.importJSON(FXI);
+  const cal = store.calendar({ from: '2027-01', months: 12 });
+  assert.equal(cal.length, 12);
+  const per = Object.fromEntries(cal.map((m) => [m.ym.slice(5), m.items.filter((i) => i.kind === 'out' && i.periodic).map((i) => i.amount / 1e6).sort((a, b) => b - a)]));
+  assert.deepEqual(per, { '01': [48, 3], '02': [], '03': [], '04': [3], '05': [], '06': [], '07': [3], '08': [48, 18, 15, 6], '09': [], 10: [3], 11: [8], 12: [] });
+  assert.deepEqual(cal.filter((m) => m.heavy).map((m) => m.ym), ['2027-08']);
+  assert.equal(cal[7].totalOut, 101e6); assert.equal(cal[0].totalIn, 70e6);
+  const chi = store.calendar({ from: '2027-08-01', months: 1, type: 'chi' })[0];
+  assert.ok(chi.items.every((i) => i.kind === 'out')); assert.equal(chi.heavy, true);
+});
+check('monthPlan: thu dự kiến 70tr, cố định 65tr tháng 1/2027; ghi lương → đã nhận', () => {
+  store.importJSON(FXI);
+  let p = store.monthPlan('2027-01', D27);
+  assert.equal(p.incomeExpected, 70e6); assert.equal(p.fixedExpected, 65e6); assert.equal(p.incomeReceived, 0);
+  store.logIncome('i-li', { due: '2027-01-05', date: '2027-01-05' });
+  store.addTransaction({ type: 'thu', amount: 500000, categoryId: 'duoc-cho', note: 'Mẹ cho', date: '2027-01-06', accountId: 'tien-mat' });
+  p = store.monthPlan('2027-01', new Date(2027, 0, 12));
+  assert.equal(p.incomeReceived, 25e6); assert.equal(p.incomeUnplanned, 500000);
+  assert.equal(p.items.find((i) => i.source.id === 'i-li').status, 'da-nhan');
+  assert.equal(p.items.find((i) => i.source.id === 'i-tuan').status, 'tre');
+});
+check('AC-I20 (lõi): bảo hiểm báo trước 7 ngày theo từng khoản; lương hôm nay có trong upcoming, logIncome tạo giao dịch khớp nguồn', () => {
+  store.importJSON(FXI);
+  const now = new Date(2027, 0, 8, 9);
+  const up = store.upcoming({ days: 2, now });
+  assert.ok(up.some((u) => u.recurring?.id === 'r-hp' && u.due === '2027-01-10'), 'học phí 7 ngày');
+  assert.ok(up.some((u) => u.recurring?.id === 'r-pvi' && u.due === '2027-01-15'), 'PVI báo trước 7 ngày');
+  assert.ok(!up.some((u) => u.kind === 'in'));
+  const ui = store.upcoming({ days: 2, now: new Date(2027, 0, 10, 9), includeIncome: true }).filter((u) => u.kind === 'in');
+  assert.ok(ui.some((u) => u.income.id === 'i-tuan' && u.status === 'hom-nay'));
+  const tx = store.logIncome('i-tuan', { due: '2027-01-10', date: '2027-01-10' });
+  assert.equal(tx.incomeId, 'i-tuan'); assert.equal(tx.type, 'thu'); assert.equal(tx.amount, 20e6); assert.equal(tx.accountId, 'tk-tuan');
+  assert.ok(!store.upcoming({ days: 2, now: new Date(2027, 0, 10, 9), includeIncome: true }).some((u) => u.income?.id === 'i-tuan' && u.due === '2027-01-10'));
+});
+check('profileCompletion: có vợ/chồng mà 1 nguồn → chưa xong; thêm nguồn hoặc singleEarner → xong', () => {
+  store.importJSON(MIN({ members: [{ id: 'me', name: 'Li', relation: 'ban-than', isSelf: true }, { id: 'h', name: 'Tuấn', relation: 'vo-chong' }], profile: { incomes: [{ id: 'a', amount: 20e6, day: 5 }] } }));
+  const done = () => store.profileCompletion().items.find((i) => i.key === 'incomes').done;
+  assert.equal(done(), false);
+  store.saveProfile({ singleEarner: true }); assert.equal(done(), true);
+  store.saveProfile({ singleEarner: false }); store.saveIncome({ incomeKind: 'luong', memberId: 'h', amount: 15e6, day: 10 }); assert.equal(done(), true);
+});
+check('AC-I23: .ics — months [8,1] ra RRULE YEARLY BYMONTH=8,1; once không có RRULE', () => {
+  store.importJSON(FXI);
+  const ics = store.icsFor(['r-hp']);
+  assert.ok(ics.includes('RRULE:FREQ=YEARLY;BYMONTH=8,1;BYMONTHDAY=10'));
+  const o = store.saveRecurring({ name: 'Sửa nhà', amount: 5e6, freq: 'once', startDate: '2027-03-01', categoryId: 'nha-cua' });
+  const ics2 = store.icsFor([o.id]);
+  assert.ok(!ics2.includes('RRULE')); assert.ok(ics2.includes('DTSTART;VALUE=DATE:20270301'));
+});
+check('spreadMonthsOf: học phí theo tháng [8,1] — kỳ T8 chia 5 tháng, kỳ T1 chia 7 tháng', () => {
+  store.importJSON(FXI);
+  const a = store.logRecurring('r-hp', { due: '2027-01-10', date: '2027-01-10' });
+  assert.equal(a.spreadMonths, 7);
+  const b = store.logRecurring('r-hp', { due: '2027-08-10', date: '2027-08-10' });
+  assert.equal(b.spreadMonths, 5);
 });
 console.log(`\nstore: ${pass} đạt, ${fail} lỗi`);
 if (fail) process.exit(1);
