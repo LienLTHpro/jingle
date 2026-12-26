@@ -1,6 +1,6 @@
 // Service worker Jingle — offline-first cho khung app.
 // Đổi VERSION mỗi lần phát hành để máy người dùng tải bản mới và xóa cache cũ.
-const VERSION = 'jingle-v2.1.0';
+const VERSION = 'jingle-v2.1.1';
 const SHELL_CACHE = `${VERSION}-shell`;
 const RUNTIME_CACHE = `${VERSION}-runtime`;
 const FONT_CACHE = 'jingle-fonts-v1';   // font ít đổi, giữ qua các phiên bản
