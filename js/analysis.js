@@ -21,7 +21,8 @@ import * as PRESETS from './data/presets.js';
 // ---------------------------------------------------------------- Ngày tháng (chuỗi 'YYYY-MM-DD', giờ địa phương)
 const pad = (n) => String(n).padStart(2, '0');
 export const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-export const toDate = (s) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+// chấp nhận cả 'YYYY-MM' (hạn mục tiêu lưu theo tháng) → ngày 1 của tháng
+export const toDate = (s) => { const [y, m, d] = String(s).split('-').map(Number); return new Date(y, (m || 1) - 1, d || 1); };
 const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
 const daysInMonth = (y, m) => new Date(y, m + 1, 0).getDate();
 const dayDiff = (a, b) => Math.round((toDate(b) - toDate(a)) / 86400000); // số ngày từ a tới b

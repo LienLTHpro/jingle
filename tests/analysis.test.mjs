@@ -347,6 +347,12 @@ test('goalProgress: TB 3 tháng, cần mỗi tháng, đúng nhịp', () => {
   assert.equal(g.needMonthly, 750000);
   assert.equal(g.onTrack, true);
 });
+test('R2/NT-15: hạn mục tiêu dạng YYYY-MM vẫn ra số cần/tháng (không mất "Cần …/tháng")', () => {
+  const V2 = JSON.parse(JSON.stringify(V)); V2.goals = V2.goals.map((g) => ({ ...g, targetDate: '2027-12' }));
+  const g = goalProgress({ store: V2, now: new Date(2026, 11, 20) })[0];
+  assert.equal(g.monthsLeft, 12);
+  assert.equal(g.needMonthly, 750000);
+});
 test('AC25 whatIf khớp tính tay ±1 tháng (3 ca)', () => {
   const now = new Date(2026, 11, 20);
   // Ca 1: lãi 0, còn 9tr, góp 1tr → 9 tháng; thêm 500k → 6 tháng
