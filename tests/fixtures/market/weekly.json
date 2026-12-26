@@ -1,0 +1,121 @@
+{
+  "weekOf": "2026-12-21",
+  "generatedAt": "2026-12-21T09:05:00+07:00",
+  "summary": "Đây là dữ liệu mẫu để dựng giao diện, không phải số liệu thật. Giả sử tuần qua lãi suất tiết kiệm 12 tháng đi ngang, phổ biến quanh 4,6–6,0%/năm. Chứng khoán hồi phục nhẹ, vàng miếng giữ giá cao và chênh lệch mua bán vẫn rộng. Tỷ giá USD ổn định, còn tiền số dao động mạnh như thường lệ.",
+  "highlights": [
+    "Dữ liệu mẫu: lãi suất huy động gần như không đổi so với tuần trước.",
+    "Dữ liệu mẫu: chênh lệch mua bán vàng miếng khoảng 2 triệu đồng/lượng.",
+    "Dữ liệu mẫu: Bitcoin có phiên biến động trên 3% trong tuần."
+  ],
+  "outlook": [
+    {
+      "topic": "Lãi suất",
+      "text": "Dữ liệu mẫu. Một công ty chứng khoán cho rằng lãi suất huy động có thể nhích nhẹ trong quý 1 do nhu cầu vốn dịp Tết.",
+      "source": {
+        "name": "Báo cáo CTCK (mẫu)",
+        "url": "https://cafef.vn/"
+      },
+      "date": "2026-12-20"
+    },
+    {
+      "topic": "Kinh tế",
+      "text": "Dữ liệu mẫu. Một tổ chức quốc tế dự báo tăng trưởng GDP Việt Nam năm 2027 quanh 6–6,5%.",
+      "source": {
+        "name": "Tổ chức quốc tế (mẫu)",
+        "url": "https://www.worldbank.org/"
+      },
+      "date": "2026-12-15"
+    },
+    {
+      "topic": "Vàng",
+      "text": "Dữ liệu mẫu. Một số ngân hàng đầu tư quốc tế cho rằng giá vàng thế giới có thể còn biến động lớn trong năm tới.",
+      "source": {
+        "name": "Reuters (mẫu)",
+        "url": "https://www.reuters.com/markets/"
+      },
+      "date": "2026-12-18"
+    }
+  ],
+  "channels": [
+    {
+      "id": "tiet-kiem",
+      "name": "Gửi tiết kiệm",
+      "risk": "thap",
+      "liquidity": "trung-binh",
+      "note": "Lãi biết trước. Rút trước hạn thường chỉ hưởng lãi không kỳ hạn."
+    },
+    {
+      "id": "vang",
+      "name": "Vàng",
+      "risk": "trung-binh",
+      "liquidity": "cao",
+      "note": "Dễ mua bán, nhưng chênh lệch mua bán có thể lớn, không sinh lãi."
+    },
+    {
+      "id": "chung-khoan",
+      "name": "Chứng khoán, chứng chỉ quỹ",
+      "risk": "cao",
+      "liquidity": "cao",
+      "note": "Giá lên xuống theo thị trường. Chứng chỉ quỹ chia rủi ro cho nhiều mã."
+    },
+    {
+      "id": "trai-phieu",
+      "name": "Trái phiếu",
+      "risk": "trung-binh",
+      "liquidity": "thap",
+      "note": "Rủi ro tuỳ tổ chức phát hành. Nên đọc kỹ điều khoản và xếp hạng tín nhiệm."
+    },
+    {
+      "id": "crypto",
+      "name": "Tiền số (coin)",
+      "risk": "rat-cao",
+      "liquidity": "cao",
+      "note": "Biến động rất mạnh, khung pháp lý tại Việt Nam còn đang hoàn thiện."
+    }
+  ],
+  "rates": {
+    "asOf": "2026-12-21",
+    "source": {
+      "name": "Website các ngân hàng",
+      "url": "https://www.vietcombank.com.vn/"
+    },
+    "note": "Gửi tại quầy, khách hàng cá nhân, lĩnh lãi cuối kỳ.",
+    "banks": [
+      {
+        "bank": "Vietcombank",
+        "term6": 2.9,
+        "term12": 4.6,
+        "asOf": "2026-12-25",
+        "url": "https://www.vietcombank.com.vn/"
+      },
+      {
+        "bank": "BIDV",
+        "term6": 3.0,
+        "term12": 4.7,
+        "asOf": "2026-12-25",
+        "url": "https://www.bidv.com.vn/"
+      },
+      {
+        "bank": "Techcombank",
+        "term6": 4.2,
+        "term12": 4.9,
+        "asOf": "2026-12-25",
+        "url": "https://techcombank.com/"
+      },
+      {
+        "bank": "VPBank",
+        "term6": 4.6,
+        "term12": 5.3,
+        "asOf": "2026-12-25",
+        "url": "https://www.vpbank.com.vn/"
+      },
+      {
+        "bank": "Cake by VPBank",
+        "term6": 5.3,
+        "term12": 6.0,
+        "asOf": "2026-12-25",
+        "url": "https://cake.vn/"
+      }
+    ]
+  }
+}

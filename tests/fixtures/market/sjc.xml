@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <title>CÔNG TY TNHH MTV VÀNG BẠC ĐÁ QUÝ SÀI GÒN - SJC</title>
+  <ratelist updated="07:30:12 AM 26/12/2026" unit="VNĐ">
+    <city name="Hồ Chí Minh">
+      <item buy="84.500" sell="86.500" type="Vàng SJC 1L - 10L - 1KG" />
+      <item buy="83.900" sell="85.200" type="Vàng nhẫn SJC 99,99 1 chỉ, 2 chỉ, 5 chỉ" />
+      <item buy="83.800" sell="85.000" type="Nữ trang 99,99%" />
+    </city>
+    <city name="Hà Nội">
+      <item buy="84.500" sell="86.520" type="Vàng SJC" />
+    </city>
+  </ratelist>
+</root>

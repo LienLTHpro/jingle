@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ExrateList>
+  <DateTime>12/26/2026 7:30:15 AM</DateTime>
+  <Exrate CurrencyCode="AUD" CurrencyName="AUSTRALIAN DOLLAR" Buy="15,812.40" Transfer="15,972.12" Sell="16,484.71" />
+  <Exrate CurrencyCode="EUR" CurrencyName="EURO" Buy="26,021.33" Transfer="26,284.17" Sell="27,448.90" />
+  <Exrate CurrencyCode="USD" CurrencyName="US DOLLAR" Buy="25,120.00" Transfer="25,150.00" Sell="25,480.00" />
+  <Exrate CurrencyCode="JPY" CurrencyName="JAPANESE YEN" Buy="158.05" Transfer="159.65" Sell="167.30" />
+  <Source>Joint Stock Commercial Bank for Foreign Trade of Vietnam - Vietcombank</Source>
+</ExrateList>
