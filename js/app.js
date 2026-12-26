@@ -46,16 +46,18 @@ function applyTheme() {
 // Cầu nối tạm: nếu tokens.css chưa có khối :root[data-theme=…] thì dựng từ khối @media (prefers-color-scheme: dark) sẵn có,
 // để lựa chọn "Sáng"/"Tối" ép được giao diện. Khi tokens.css đã có data-theme thì cầu nối tự bỏ qua.
 let themeBridged = false;
+// Chỉ khối biến ':root[data-theme="dark"]' (không phải luật lẻ như ':root[data-theme="dark"] .card--hero') mới tính là tokens.css đã hỗ trợ.
+const isThemeRoot = (sel) => !!sel && /^:root\[data-theme=["']?dark["']?\]$/.test(sel.trim());
 function bridgeTheme() {
   if (themeBridged) return;
   let light = '', dark = '', native = false;
   for (const sh of document.styleSheets) {
     let rules; try { rules = sh.cssRules; } catch { continue; }
     for (const r of rules) {
-      if (r.selectorText && r.selectorText.includes('data-theme')) native = true;
+      if (isThemeRoot(r.selectorText)) native = true;
       if (r.selectorText === ':root' && !light) light = r.style.cssText;
       if (r.media && /prefers-color-scheme:\s*dark/.test(r.media.mediaText)) {
-        for (const x of r.cssRules) { if (x.selectorText?.includes('data-theme')) native = true; if (x.selectorText === ':root') dark += x.style.cssText; }
+        for (const x of r.cssRules) { if (isThemeRoot(x.selectorText)) native = true; if (x.selectorText === ':root') dark += x.style.cssText; }
       }
     }
   }
