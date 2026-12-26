@@ -93,7 +93,8 @@ export function bindMoneyInput(input, onChange) {
   input.addEventListener('blur', () => {
     if (!HAS_WORD.test(input.value)) return;
     const n = parseMoney(input.value);
-    if (n) { input.value = fmtMoneyInput(n); preview(''); }
+    // giữ dòng xem trước khi rời ô: ẩn đi sẽ làm bố cục nhảy lên và chạm kế tiếp (VD chip chu kỳ) trượt sang chỗ khác
+    if (n) input.value = fmtMoneyInput(n);
   });
 }
 
