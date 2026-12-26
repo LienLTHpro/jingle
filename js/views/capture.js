@@ -48,7 +48,7 @@ function fallbackParse(text, { categories }) {
   else if (/\b(mua|tra|nop|an|chi|dong|do xang|di cho|het)\b/.test(t)) type = 'chi';
   let categoryId = null, best = 0;
   for (const c of categories) {
-    if (type && c.kind !== type) continue;
+    if (c.hidden || (type && c.kind !== type)) continue;
     for (const k of c.keywords || []) {
       const kk = strip(k);
       if (kk && t.includes(kk) && kk.length > best) { best = kk.length; categoryId = c.id; }
@@ -719,8 +719,10 @@ function renderConfirm(ctx, box, { draft, meta, raw, input, photo, missing, edit
   }
 
   // ---------- Hạng mục: 1 đang chọn + 3 khả dĩ + "Khác" ----------
+  // hạng mục đang hiện (đã sắp xếp); hạng mục ẩn chỉ hiện khi đang là hạng mục của khoản này
+  const pickList = (kind) => store.categories(kind).filter((c) => !c.hidden || c.id === draft.categoryId);
   function candidateCats(kind) {
-    const list = store.categories(kind);
+    const list = pickList(kind);
     const ids = [];
     const push = (id) => { if (id && !ids.includes(id) && list.some((c) => c.id === id)) ids.push(id); };
     push(draft.categoryId); push(originalCat);
@@ -757,9 +759,21 @@ function renderConfirm(ctx, box, { draft, meta, raw, input, photo, missing, edit
   }
   $('[data-allcats]').addEventListener('click', () => {
     const kind = draft.type === 'thu' ? 'thu' : 'chi';
-    const s = ui.sheet({ title: 'Chọn hạng mục', content: `<div class="cap-cats cap-cats--all" role="radiogroup" aria-label="Tất cả hạng mục">${store.categories(kind).map(catBtn).join('')}</div>` });
+    const s = ui.sheet({ title: 'Chọn hạng mục', content: `<div class="cap-cats cap-cats--all" role="radiogroup" aria-label="Tất cả hạng mục">${pickList(kind).map(catBtn).join('')}
+      <button type="button" class="cap-cat cap-cat--new" data-newcat><span class="cap-cat__ic">${ui.icon('plus', 20)}</span><span class="cap-cat__name">Hạng mục mới</span></button></div>
+      <button type="button" class="btn btn--ghost btn--block cap-cats__manage" data-managecats>Sửa, ẩn, sắp xếp hạng mục</button>` });
     s.el.classList.add('cap-picker');
     s.body.querySelectorAll('[data-cat]').forEach((b) => b.addEventListener('click', () => { s.close(); pickCat(b.dataset.cat); }));
+    // 2.2: tạo nhanh hạng mục ngay trong thẻ xác nhận, tạo xong chọn luôn
+    s.body.querySelector('[data-newcat]').addEventListener('click', async () => {
+      const m = await import('./category-editor.js');
+      m.openCategoryEditor(ctx, { kind, onSaved: (c) => { s.close(); pickCat(c.id); } });
+    });
+    s.body.querySelector('[data-managecats]').addEventListener('click', async () => {
+      const m = await import('./category-editor.js');
+      s.close();
+      m.openCategoriesManager(ctx, { kind, onChanged: () => renderCats() });
+    });
   });
 
   // ---------- Hàng "viên" chi tiết ----------

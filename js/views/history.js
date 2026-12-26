@@ -255,7 +255,7 @@ export function render(root, ctx) {
     let content = '', title = '';
     if (field === 'necessity') { title = 'Mức cần thiết'; content = `<div class="chips">${NEC.map(([id, n, i]) => `<button class="chip" data-v="${id}" data-l="${esc(n)}">${i} ${esc(n)}</button>`).join('')}</div>`; }
     if (field === 'forWho') { title = 'Chi cho ai'; content = `<div class="chips">${whoOptions().map(([id, n, i]) => `<button class="chip" data-v="${esc(id)}" data-l="${esc(n)}">${esc(i)} ${esc(n)}</button>`).join('')}</div>`; }
-    if (field === 'categoryId') { const kd = [...selKinds()][0] === 'thu' ? 'thu' : 'chi'; title = 'Đổi hạng mục'; content = `<div class="chips">${store.categories(kd).filter((c) => c.id !== 'tiet-kiem').map((c) => `<button class="chip" data-v="${esc(c.id)}" data-l="${esc(c.name)}">${esc(c.icon)} ${esc(c.name)}</button>`).join('')}</div>`; }
+    if (field === 'categoryId') { const kd = [...selKinds()][0] === 'thu' ? 'thu' : 'chi'; title = 'Đổi hạng mục'; content = `<div class="chips">${store.categories(kd, { visible: true }).filter((c) => c.id !== 'tiet-kiem').map((c) => `<button class="chip" data-v="${esc(c.id)}" data-l="${esc(c.name)}">${esc(c.icon)} ${esc(c.name)}</button>`).join('')}</div>`; }
     if (field === 'tags') {
       const tags = fn(store, 'tags') ? store.tags() : [];
       title = 'Gắn thẻ';
@@ -409,7 +409,7 @@ function renderReview(root, ctx, field) {
     ? [...members.map((m) => [m.id, m.isSelf ? 'Mình' : m.name, m.icon || '🙂']), ['ca-nha', 'Cả nhà', '🏠'], ['khac', 'Người khác', '🤝']]
     : NEC.map(([id, n, ic]) => [id, n, ic]);
   // hạng mục chi chọn được (bỏ Chi khác và Tiết kiệm: để dành là loại riêng)
-  const spendCats = store.categories('chi').filter((c) => c.id !== 'tiet-kiem' && !OTHER_CATS.includes(c.id));
+  const spendCats = store.categories('chi', { visible: true }).filter((c) => c.id !== 'tiet-kiem' && !OTHER_CATS.includes(c.id));
   // hạng mục dùng nhiều nhất làm dự phòng khi parser không gợi ý đủ 4
   const usage = new Map(); for (const t of spendTx()) if (!isOtherCat(t)) usage.set(t.categoryId, (usage.get(t.categoryId) || 0) + 1);
   const popular = [...usage.entries()].sort((a, b) => b[1] - a[1]).map(([id]) => id);

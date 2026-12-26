@@ -59,7 +59,7 @@ export function render(root, ctx) {
     const f = sh.body.querySelector('form');
     let getAmt = () => b.amount;
     const opts = () => {
-      if (b.scope === 'category') return store.categories('chi').filter((c) => c.id !== 'tiet-kiem').map((c) => ({ id: c.id, name: c.name, icon: c.icon }));
+      if (b.scope === 'category') return store.categories('chi', { visible: true }).filter((c) => c.id !== 'tiet-kiem').map((c) => ({ id: c.id, name: c.name, icon: c.icon }));
       if (b.scope === 'member') return [...D.members().map((m) => ({ id: m.id, name: m.name, icon: m.icon })), { id: 'ca-nha', name: 'Cả nhà', icon: '🏠' }];
       if (b.scope === 'necessity') return NECESSITY.map((n) => ({ id: n.id, name: n.name, icon: n.icon }));
       if (b.scope === 'tag') return D.tags().map((t) => ({ id: t.name, name: `# ${t.name}` }));

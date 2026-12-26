@@ -196,7 +196,7 @@ export function guessBucket(name, goals = []) {
 export function mountEditor(host, ctx, initial, opts = {}) {
   const { store, ui } = ctx;
   const income = Number(store.settings().monthlyIncome) || 0;
-  const chiCats = store.categories('chi');
+  const chiCats = store.categories('chi', { visible: true });
   const d = clone(initial);
   d.buckets = (d.buckets || []).map((b) => ({ ...b, id: b.id || rid(), categoryIds: [...(b.categoryIds || [])], goalIds: [...(Array.isArray(b.goalIds) ? b.goalIds : [])] }));
   const goals = (() => { try { return typeof store.goals === 'function' ? store.goals().filter((g) => g.status !== 'done') : []; } catch { return []; } })();

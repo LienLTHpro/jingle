@@ -193,7 +193,7 @@ export function render(root, ctx) {
 
   function pickCategory(i) {
     const x = S.items[i]; if (!x) return;
-    const cats = store.categories(x.type).filter((c) => c.id !== 'tiet-kiem');
+    const cats = store.categories(x.type, { visible: true }).filter((c) => c.id !== 'tiet-kiem');
     const s = ui.sheet({ title: 'Chọn hạng mục', content: `<div class="chips">${cats.map((c) => `<button class="chip" data-c="${esc(c.id)}" aria-pressed="${c.id === x.categoryId}">${esc(c.icon)} ${esc(c.name)}</button>`).join('')}</div>` });
     s.body.addEventListener('click', (e) => {
       const b = e.target.closest('[data-c]'); if (!b) return;

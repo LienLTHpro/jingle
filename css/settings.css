@@ -650,3 +650,24 @@ html.fx-lock, html.fx-lock body { overflow: hidden; }
 .ob-splash-tag { margin: var(--sp-2) 0 var(--sp-8); }
 .ob.brand-splash .ob-perks li span { background: rgba(255, 255, 255, .10); box-shadow: none; }
 .ob.brand-splash .ob-private { color: var(--on-brand-2); }
+
+/* ---------------------------------------------------------------- 2.2: quản lý hạng mục (category-editor.js) */
+.ce-top { display: flex; align-items: center; gap: var(--sp-2); margin-bottom: var(--sp-2); }
+.ce-top .set-cats__seg { flex: 1; margin-bottom: 0; }
+.ce-sortbtn { flex: none; }
+.ce-hint { margin: 0 0 var(--sp-2); }
+.ce-row .row { padding-left: 0; padding-right: 0; }
+.ce-row.is-hidden .row__icon, .ce-row.is-hidden .row__title { opacity: .55; }
+.ce-sort { display: inline-flex; gap: 4px; flex: none; }
+.ce-sort .icon-btn[disabled] { opacity: .3; }
+.ce-hidden-title { margin: var(--sp-4) 0 var(--sp-1); }
+.ce-more { display: flex; justify-content: space-between; gap: var(--sp-2); }
+.ce-more .btn { flex: 1; }
+.ce-del { color: var(--danger-ink); }
+.ce-sys { text-align: center; margin: 0; }
+.ce-why { margin: 0 0 var(--sp-3); color: var(--ink-2); font-size: var(--fs-md); }
+.ce-move { margin-bottom: var(--sp-2); }
+.ce-emoji { max-height: 148px; overflow-y: auto; }
+.cap-cat--new .cap-cat__ic { background: transparent; border: 1px dashed var(--line-strong); color: var(--primary-ink); }
+.cap-cat--new .cap-cat__name { color: var(--primary-ink); }
+.cap-cats__manage { margin-top: var(--sp-1); }

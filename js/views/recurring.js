@@ -82,7 +82,7 @@ export function render(root, ctx) {
   function edit(r0, prefill = null) {
     const isNew = !r0;
     const r = r0 ? { ...r0 } : blank(prefill || {});
-    const cats = () => store.categories(r.type === 'thu' ? 'thu' : 'chi');
+    const cats = () => store.categories(r.type === 'thu' ? 'thu' : 'chi').filter((c) => !c.hidden || c.id === r.categoryId);
     const accs = D.accounts();
     const mems = D.members();
     const sh = ui.sheet({ title: isNew ? 'Khoản định kỳ mới' : 'Sửa khoản định kỳ', content: '<form class="pf-form" novalidate></form>' });

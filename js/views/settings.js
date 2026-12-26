@@ -1,12 +1,12 @@
 // Trang Cài đặt bản 2 — gọn: thẻ Hồ sơ tài chính ở đầu, các nhóm hàng mở màn con hoặc sheet nhỏ.
 import { escapeHTML, money, moneyShort } from '../format.js';
 import { icon } from '../ui.js';
-import { formulaBarHTML, EMOJIS } from './formulas.js';
+import { formulaBarHTML } from './formulas.js';
+import { openCategoriesManager } from './category-editor.js';
 import { data, ring, switchHTML, monthlyOf, download } from './pf-kit.js';
 
 const esc = escapeHTML;
 const VERSION = '2.0';
-const slug = (s) => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30);
 
 // Module khóa của Team Nền tảng — tải lười, chưa có thì hiện "Sắp có".
 let lockMod; let lockTried = false;
@@ -93,7 +93,7 @@ export function render(root, ctx) {
             <span class="set-chev">${icon('chevron', 18)}</span>
           </button>
           ${row({ act: 'go', extra: ' data-to="budgets"', ic: '🚦', iconBg: 'warn-50', title: 'Hạn mức', sub: budgets.length ? `${budgets.length} hạn mức` : 'Đặt trần cho từng mục' })}
-          ${row({ act: 'categories', ic: '🏷️', iconBg: 'b4-50', title: 'Hạng mục', sub: `${store.categories('chi').length} chi · ${store.categories('thu').length} thu` })}
+          ${row({ act: 'categories', ic: '🏷️', iconBg: 'b4-50', title: 'Hạng mục', sub: `${store.categories('chi', { visible: true }).length} chi · ${store.categories('thu', { visible: true }).length} thu` })}
           ${row({ act: 'go', extra: ' data-to="members"', ic: '👨‍👩‍👧', iconBg: 'b6-50', title: 'Thành viên', sub: members.length > 1 ? members.map((m) => esc(m.name)).slice(0, 4).join(', ') : 'Thêm người nhà để biết chi cho ai' })}
         </div>
       </section>
@@ -197,61 +197,9 @@ export function render(root, ctx) {
     catch (e) { console.error(e); ui.toast('Chưa tạo được file lịch', { type: 'err' }); }
   }
 
+  // 2.2: thêm/sửa/ẩn/xoá/sắp xếp hạng mục — dùng chung với thẻ xác nhận và khởi tạo (category-editor.js)
   function categoriesSheet(kind = 'chi') {
-    const sh = ui.sheet({ title: 'Hạng mục', content: '<div class="set-cats"></div>' });
-    const box = sh.body.querySelector('.set-cats');
-    let k = kind;
-    const drawCats = () => {
-      const list = store.categories(k);
-      box.innerHTML = `<div class="segmented set-cats__seg"><button data-k="chi" aria-pressed="${k === 'chi'}">Chi</button><button data-k="thu" aria-pressed="${k === 'thu'}">Thu</button></div>
-        <ul class="list set-cats__list">${list.map((c) => {
-          const b = k === 'chi' ? store.bucketOf(c.id) : null;
-          return `<li><button class="row row--tap" data-cat="${esc(c.id)}"><span class="row__icon">${esc(c.icon)}</span>
-            <span class="row__main"><span class="row__title">${esc(c.name)}</span><span class="row__sub">${b ? `Hũ ${esc(b.name)} · ` : (k === 'chi' ? 'Chưa thuộc hũ nào · ' : '')}${esc((c.keywords || []).slice(0, 4).join(', ') || 'chưa có từ khóa')}</span></span>
-            <span class="set-chev">${icon('chevron', 18)}</span></button></li>`;
-        }).join('')}</ul>
-        <button class="btn btn--soft btn--block" data-new>${icon('plus', 18)} Thêm hạng mục ${k === 'chi' ? 'chi' : 'thu'}</button>`;
-    };
-    box.addEventListener('click', (e) => {
-      const seg = e.target.closest('[data-k]'); if (seg) { k = seg.dataset.k; drawCats(); return; }
-      const c = e.target.closest('[data-cat]'); if (c) { sh.close(); setTimeout(() => categoryEditSheet(store.category(c.dataset.cat), k), 200); return; }
-      if (e.target.closest('[data-new]')) { sh.close(); setTimeout(() => categoryEditSheet(null, k), 200); }
-    });
-    drawCats();
-  }
-
-  function categoryEditSheet(cat, kind) {
-    const isNew = !cat;
-    const c = cat ? { ...cat } : { id: null, name: '', icon: '🏷️', kind, keywords: [] };
-    const CAT_EMOJI = [...new Set(['🏷️', '🐶', '🎮', '☕', '🧘', '💇', '🎨', '⚽', '🍼', '🚌', ...EMOJIS])].slice(0, 30);
-    const sh = ui.sheet({
-      title: isNew ? 'Hạng mục mới' : 'Sửa hạng mục',
-      content: `<div class="field"><label for="cat-name">Tên hạng mục</label><input id="cat-name" class="input" maxlength="30" placeholder="VD: Thú cưng" value="${esc(c.name)}"></div>
-        <div class="field-label">Biểu tượng</div><div class="set-emoji-row set-emoji-row--wrap">${CAT_EMOJI.map((e) => `<button data-e="${e}" aria-pressed="${e === c.icon}">${e}</button>`).join('')}</div>
-        <div class="field"><span class="field-label">Loại</span><div class="segmented" data-kind><button data-v="chi" aria-pressed="${c.kind === 'chi'}">Khoản chi</button><button data-v="thu" aria-pressed="${c.kind === 'thu'}">Khoản thu</button></div></div>
-        <div class="field"><label for="cat-kw">Từ khóa nhận diện</label><textarea id="cat-kw" class="textarea" placeholder="VD: thức ăn chó, pate, thú y">${esc((c.keywords || []).join(', '))}</textarea>
-          <p class="hint">Cách nhau bằng dấu phẩy. Khi bạn nói có từ này, Jingle tự xếp vào hạng mục.</p></div>
-        ${isNew ? '<p class="hint set-cat-note">💡 Hạng mục chi mới cần được gán vào một hũ trong <b>Công thức</b> để tính hạn mức.</p>' : ''}
-        <div class="sheet__actions"><button class="btn btn--primary btn--block" data-save>Lưu</button></div>`,
-    });
-    const b = sh.body;
-    b.addEventListener('click', (e) => {
-      const em = e.target.closest('[data-e]'); if (em) { c.icon = em.dataset.e; b.querySelectorAll('[data-e]').forEach((x) => x.setAttribute('aria-pressed', String(x === em))); return; }
-      const kv = e.target.closest('[data-kind] [data-v]'); if (kv) { c.kind = kv.dataset.v; b.querySelectorAll('[data-kind] [data-v]').forEach((x) => x.setAttribute('aria-pressed', String(x === kv))); }
-    });
-    b.querySelector('[data-save]').onclick = () => {
-      const name = b.querySelector('#cat-name').value.trim();
-      if (!name) { ui.toast('Nhập tên hạng mục nhé', { type: 'err' }); return; }
-      const keywords = [...new Set(b.querySelector('#cat-kw').value.split(/[,;\n]/).map((x) => x.trim().toLowerCase()).filter(Boolean))].slice(0, 40);
-      let id = c.id;
-      if (!id) { const base = slug(name) || 'hang-muc'; id = base; let n = 2; while (store.category(id)) id = `${base}-${n++}`; }
-      store.saveCategory({ ...c, id, name, keywords });
-      ui.toast(isNew ? 'Đã thêm hạng mục' : 'Đã lưu hạng mục', { type: 'ok' });
-      sh.close();
-      if (isNew && c.kind === 'chi') {
-        ui.toast('Nhớ gán hạng mục mới vào một hũ nhé', { action: 'Mở công thức', onAction: () => openFormulaForEdit(), duration: 5000 });
-      }
-    };
+    openCategoriesManager(ctx, { kind, onChanged: () => draw() });
   }
 
   function openFormulaForEdit() {
