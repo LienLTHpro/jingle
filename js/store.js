@@ -7,7 +7,7 @@ import {
   KNOWN_PLACES, SUBSCRIPTION_HINTS, NECESSITY, ACCOUNT_KINDS,
   TX_TYPES, isSaving, isRealIncome, isConsume, spreadMonthsOf, monthShare,
   COMMON_FIXED, INCOME_KINDS, OCCASIONAL_INCOME_KINDS, normalizeIncome, incomeKindOf,
-  certaintyOf, defaultCertainty, isBaseIncomeOf, incomeBaseOf, expectedAmountOf, incomeEstimateOf,
+  certaintyOf, defaultCertainty, isBaseIncomeOf, baseAmountOf, incomeBaseOf, expectedAmountOf, incomeEstimateOf,
 } from './data/presets.js';
 import * as SCH from './schedule.js';
 import { moneyShort } from './format.js';
@@ -1246,7 +1246,7 @@ export function runAutoLog(now = new Date()) {
   const today = todayStr(now);
   const out = [];
   for (const x of state.profile.incomes) {
-    if (x.active === false || x.autoLog !== 'auto' || !(Number(x.amount) > 0)) continue;
+    if (x.active === false || x.autoLog !== 'auto' || !(Number(x.amount) > 0) || x.cashflow === false || incomeKindOf(x.incomeKind).noForecast) continue;
     const from = x.lastLoggedDue ? addDays(x.lastLoggedDue, 1) : addDays(today, -60);
     for (const due of dueDates(x, from, today)) { if (!handled(x, due)) out.push(logIncome(x.id, { due, date: due })); }
   }
@@ -1866,7 +1866,13 @@ const TEMPLATE = new Map(COMMON_FIXED.map((c) => [c.id, c]));
 function strip12(list, today = todayStr()) {
   const cells = Array.from({ length: 12 }, (_, i) => ({ month: i + 1, amount: 0, count: 0 }));
   const end = addDays(ymAdd(today.slice(0, 7), 12) + '-01', -1);
-  for (const r of list) for (const d of dueDates(r, today.slice(0, 7) + '-01', end)) { const c = cells[Number(d.slice(5, 7)) - 1]; c.amount += Number(r.amount) || 0; c.count++; }
+  for (const r of list) {
+    const isIn = r.type === 'thu' && r.incomeKind;
+    for (const d of (isIn ? incomeDues : dueDates)(r, today.slice(0, 7) + '-01', end)) {
+      const c = cells[Number(d.slice(5, 7)) - 1];
+      c.amount += isIn ? incomeItemAmount(r, d).amount : Number(r.amount) || 0; c.count++;
+    }
+  }
   return cells;
 }
 /**
@@ -1896,6 +1902,14 @@ export function recurringGroups({ type = 'chi', active = true, now = new Date() 
   }
   return [...map.values()].map((g) => {
     const nexts = g.items.map((x) => nextDue(x, today)).filter(Boolean).sort();
+    // nguồn thu (V2 §2.1 a): không quy đều — monthly = phần thu nhập nền; thưởng & thu khác dự kiến 12 tháng ở extrasYear
+    if (type === 'thu') {
+      const strip = strip12(g.items, today);
+      const base = Math.round(g.items.reduce((s, x) => s + baseAmountOf(x, { today }), 0));
+      const extrasYear = Math.round(g.items.filter((x) => !isBaseIncomeOf(x, { today }) && x.cashflow !== false && certaintyOf(x) !== 'chua-chac')
+        .reduce((s, x) => s + incomeDues(x, today.slice(0, 7) + '-01', addDays(ymAdd(today.slice(0, 7), 12) + '-01', -1)).reduce((a, d) => a + expectedAmount(x, d, { now }), 0), 0));
+      return { ...g, count: g.items.length, monthly: base, base, extrasYear, nextDue: nexts[0] || null, strip };
+    }
     return { ...g, count: g.items.length, monthly: Math.round(g.items.reduce((s, x) => s + SCH.perMonth(x, { today }), 0)), nextDue: nexts[0] || null, strip: strip12(g.items, today) };
   });
 }
