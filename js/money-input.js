@@ -188,6 +188,15 @@ export function attachMoneyInput(input, opts = {}) {
     readEl.textContent = t;
   }
   function emit() { self.onChange?.(num); }
+  // Đặt con trỏ; Safari iOS đôi khi đẩy con trỏ về cuối sau khi đổi value, nên đặt lại ở khung hình kế tiếp nếu bị lệch
+  function placeCaret(c) {
+    if (document.activeElement !== input) return;
+    try { input.setSelectionRange(c, c); } catch { /* bỏ qua */ }
+    const want = input.value;
+    requestAnimationFrame(() => {
+      if (document.activeElement === input && input.value === want && c !== want.length && input.selectionStart === want.length) { try { input.setSelectionRange(c, c); } catch { /* bỏ qua */ } }
+    });
+  }
   function apply(raw, caret) {
     if (HAS_WORD.test(raw)) {
       // gõ/dán kèm chữ: giữ nguyên chữ, xem trước con số
@@ -204,7 +213,7 @@ export function attachMoneyInput(input, opts = {}) {
     msgBad = false; readEl?.classList.remove('is-bad');
     const r = reformat(raw, caret);
     input.value = r.value;
-    if (document.activeElement === input) { try { input.setSelectionRange(r.caret, r.caret); } catch { /* bỏ qua */ } }
+    placeCaret(r.caret);
     num = r.number;
     showRead(); emit();
   }
