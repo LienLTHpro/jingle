@@ -1,13 +1,13 @@
 // Service worker Kipi — offline-first cho khung app.
 // Đổi VERSION mỗi lần phát hành để máy người dùng tải bản mới và xóa cache cũ.
-const VERSION = 'kipi-v2.3.1';
+const VERSION = 'kipi-v2.3.2';
 const SHELL_CACHE = `${VERSION}-shell`;
 const RUNTIME_CACHE = `${VERSION}-runtime`;
 const FONT_CACHE = 'kipi-fonts-v1';    // font ít đổi, giữ qua các phiên bản
 const CDN_CACHE = 'kipi-cdn-v1';       // tesseract.js + dữ liệu ngôn ngữ (~10MB), giữ qua các phiên bản
 const KEEP = new Set([SHELL_CACHE, RUNTIME_CACHE, FONT_CACHE, CDN_CACHE]);
 
-// Đường dẫn tương đối theo vị trí sw.js (chạy dưới /jingle/ trên GitHub Pages: đường dẫn kho giữ tên cũ để app đã cài không mất).
+// Đường dẫn tương đối theo vị trí sw.js (chạy dưới /kipi/ trên GitHub Pages).
 // Toàn bộ file khung (kiểm bằng `ls icons css js js/data js/views data`). KHÔNG cache tests/ (NT-17).
 const SHELL = [
   './',
